@@ -272,6 +272,12 @@ export const ProcurementView: React.FC = () => {
   const [selectedPoIds, setSelectedPoIds] = useState<string[]>([]);
   const [isBatchApprovingPo, setIsBatchApprovingPo] = useState<boolean>(false);
 
+  // Bersihkan seleksi massal saat proyek atau jabatan berubah agar bebas stale state
+  useEffect(() => {
+    setSelectedNeedIds([]);
+    setSelectedPoIds([]);
+  }, [activeProjectId, activeRole]);
+
   const selectedPoIdSet = useMemo(() => new Set(selectedPoIds), [selectedPoIds]);
   const approvableFilteredPos = useMemo(
     () =>
@@ -1896,7 +1902,7 @@ export const ProcurementView: React.FC = () => {
       {/* MODAL 2: TERIMA BARANG PO (PARSIAL / PENUH)                           */}
       {/* ===================================================================== */}
       {receiveTargetPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
           <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
@@ -2080,7 +2086,7 @@ export const ProcurementView: React.FC = () => {
       {/* MODAL 3: BAYAR PO 1-KLIK (TERTAUT MUTASI DANA PO_PENGADAAN)           */}
       {/* ===================================================================== */}
       {payTargetPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
           <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
@@ -2312,7 +2318,7 @@ export const ProcurementView: React.FC = () => {
       {/* MODAL 4: RIWAYAT, AUDIT 3-WAY & KOREKSI BATAL/GANTI PO                */}
       {/* ===================================================================== */}
       {historyEntry && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
           <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <div>
@@ -2533,7 +2539,7 @@ export const ProcurementView: React.FC = () => {
       {/* MODAL 5: TAMBAH / UBAH TOKO REKANAN                                   */}
       {/* ===================================================================== */}
       {storeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">

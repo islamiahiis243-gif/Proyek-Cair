@@ -1,5 +1,5 @@
 import React, { useRef, useId } from 'react';
-import { formatRupiahInput, parseRupiahInput, terbilangRupiah } from '../lib/numberFormat';
+import { formatRupiahInput, terbilangRupiah } from '../lib/numberFormat';
 
 export interface CurrencyInputProps {
   value: number | null | undefined;

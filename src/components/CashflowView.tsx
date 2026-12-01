@@ -190,6 +190,12 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   const [isMassPayModalOpen, setIsMassPayModalOpen] = useState<boolean>(false);
   const [isBatchApprovingCash, setIsBatchApprovingCash] = useState<boolean>(false);
 
+  // Bersihkan seleksi massal saat proyek, jabatan, atau tab berubah
+  useEffect(() => {
+    setSelectedRowIds([]);
+    setSelectedReceiptKeys([]);
+  }, [activeProjectId, activeRole, activeTab]);
+
   const selectedRowIdSet = useMemo(() => new Set(selectedRowIds), [selectedRowIds]);
 
   const batchCashApprovalEval = useMemo(() => {
@@ -2989,7 +2995,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           MODAL RINCIAN, RIWAYAT AUDIT & KOREKSI (TERMASUK INSTRUKSI PENGAWAS)
       ===================================================================== */}
       {detailTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
           <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden text-xs">
             <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
               <div className="font-bold text-sm flex items-center gap-2">
@@ -3145,7 +3151,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           MODAL PENGAMAN PENGESAHAN TTE ATAS TRANSAKSI BUKTI MENYUSUL
       ===================================================================== */}
       {tteConfirmTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
           <div className="w-full max-w-md rounded-2xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
@@ -3187,7 +3193,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           MODAL PERTANGGUNGJAWABAN (LPJ) PANJAR — 3 SKENARIO BEBAS DOUBLE-COUNTING
       ===================================================================== */}
       {lpjTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto">
           <form
             onSubmit={handleConfirmLpj}
             className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden text-xs my-auto"
@@ -3370,7 +3376,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           MODAL LENGKAPI BUKTI KUITANSI (TUNGGAL & KOLEKTIF)
       ===================================================================== */}
       {proofTargets.length > 0 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
           <form
             onSubmit={handleSubmitProofCompletion}
             className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
@@ -3463,7 +3469,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           MODAL KONFIRMASI BATAL KAS
       ===================================================================== */}
       {batalTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
           <form
             onSubmit={handleConfirmBatal}
             className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
@@ -3512,7 +3518,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           MODAL GANTI / REVISI KAS (MEMPERTAHANKAN TANGGAL ASLI!)
       ===================================================================== */}
       {gantiTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto">
           <form
             onSubmit={handleConfirmGanti}
             className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-3.5 text-xs my-auto"
@@ -3661,7 +3667,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
 
       {/* Modal Batal & Ganti Dokumen Resmi Kas */}
       {batalDocTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
           <form
             onSubmit={handleConfirmBatalDoc}
             className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
@@ -3698,7 +3704,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       )}
 
       {gantiDocTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
           <form
             onSubmit={handleConfirmGantiDoc}
             className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
@@ -3742,57 +3748,63 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
         </div>
       )}
 
-      {/* Album Kuitansi & Nota Proyek Terpadu */}
-      <ProjectReceiptAlbumModal
-        isOpen={isAlbumOpen}
-        onClose={() => setIsAlbumOpen(false)}
-        albumItems={projectAlbumItems}
-        currentUser={user}
-        projectId={activeProjectId || tenantBranding.projectId}
-        onOpenReceiptViewer={(primary, related) => {
-          setViewerPrimaryStock(primary);
-          setViewerRelatedStock(related);
-          setViewerPrimaryCash(null);
-          setViewerRelatedCash([]);
-          setViewerScope('BELANJA_BARANG');
-          setViewerOpen(true);
-        }}
-        onOpenCashReceiptViewer={(cash, relatedCash, relatedStock, scope) => {
-          setViewerPrimaryCash(cash);
-          setViewerRelatedCash(relatedCash);
-          setViewerPrimaryStock(relatedStock[0] || null);
-          setViewerRelatedStock(relatedStock);
-          setViewerScope(scope);
-          setViewerOpen(true);
-        }}
-        onDataChanged={async () => {
-          await refreshData();
-          await refreshProjectReceipts();
-        }}
-      />
+      {/* Album Kuitansi & Nota Proyek Terpadu (Conditional Mount untuk INP Optimal) */}
+      {isAlbumOpen && (
+        <ProjectReceiptAlbumModal
+          isOpen={isAlbumOpen}
+          onClose={() => setIsAlbumOpen(false)}
+          albumItems={projectAlbumItems}
+          currentUser={user}
+          projectId={activeProjectId || tenantBranding.projectId}
+          onOpenReceiptViewer={(primary, related) => {
+            setViewerPrimaryStock(primary);
+            setViewerRelatedStock(related);
+            setViewerPrimaryCash(null);
+            setViewerRelatedCash([]);
+            setViewerScope('BELANJA_BARANG');
+            setViewerOpen(true);
+          }}
+          onOpenCashReceiptViewer={(cash, relatedCash, relatedStock, scope) => {
+            setViewerPrimaryCash(cash);
+            setViewerRelatedCash(relatedCash);
+            setViewerPrimaryStock(relatedStock[0] || null);
+            setViewerRelatedStock(relatedStock);
+            setViewerScope(scope);
+            setViewerOpen(true);
+          }}
+          onDataChanged={async () => {
+            await refreshData();
+            await refreshProjectReceipts();
+          }}
+        />
+      )}
 
       {/* Viewer HD Foto / PDF Bukti */}
-      <ReceiptViewerModal
-        isOpen={viewerOpen}
-        onClose={() => setViewerOpen(false)}
-        primaryMutation={viewerPrimaryStock}
-        allMutationsInReceipt={viewerRelatedStock}
-        primaryCashMutation={viewerPrimaryCash}
-        allCashMutationsInReceipt={viewerRelatedCash}
-        receiptScope={viewerScope}
-      />
+      {viewerOpen && (
+        <ReceiptViewerModal
+          isOpen={viewerOpen}
+          onClose={() => setViewerOpen(false)}
+          primaryMutation={viewerPrimaryStock}
+          allMutationsInReceipt={viewerRelatedStock}
+          primaryCashMutation={viewerPrimaryCash}
+          allCashMutationsInReceipt={viewerRelatedCash}
+          receiptScope={viewerScope}
+        />
+      )}
 
       {/* Modal Pengaturan Ekspor PDF Kas (4 Preset 1-Klik) */}
-      <ExportSettingsModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        targetType="CASH"
-        title="Buku Mutasi Kas & Rekonsiliasi Dana Proyek"
-        totalOriginalCount={cashMutations.length}
-        initialIncludeFinancials={true}
-        initialCashPreset={exportInitialPreset}
-        onConfirmExport={handleConfirmExportCash}
-      />
+      {isExportModalOpen && (
+        <ExportSettingsModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          targetType="CASH"
+          title="Buku Mutasi Kas & Rekonsiliasi Dana Proyek"
+          totalOriginalCount={cashMutations.length}
+          initialIncludeFinancials={true}
+          initialCashPreset={exportInitialPreset}
+          onConfirmExport={handleConfirmExportCash}
+        />
+      )}
     </div>
   );
 };

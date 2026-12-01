@@ -11,8 +11,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Plus,
-  Trash2,
-  Layers,
   Sparkles,
   HelpCircle,
   FileText,
@@ -462,7 +460,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/70 animate-in fade-in duration-200">
       <div className="relative w-full max-w-4xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
         {/* Header Modal */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50">
@@ -1198,7 +1196,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 
       {/* MODAL PRATINJAU MEMBESAR NOTA (Zoomable Preview & Inspect) */}
       {inspectingReceipt && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 animate-in fade-in duration-200">
           <div className="relative w-full max-w-5xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
             {/* Header Modal Inspeksi */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60">
@@ -1483,7 +1481,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 
       {/* DIALOG KONFIRMASI PENAUTAN (Muncul Sebelum Form Terapkan) */}
       {isConfirmingLink && inspectingReceipt && (
-        <div className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-950/80 animate-in zoom-in-95 duration-150">
           <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
             <div className="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto shadow-inner">
               <Link2 className="w-6 h-6" />

@@ -21,7 +21,7 @@ import {
 import { formatRupiah } from '../lib/pdfGenerator';
 import { resolveStockApprovalTargetTab } from '../lib/cashflowEngine';
 import { getSupabaseClient } from '../lib/supabase';
-import { ImpersonateRole, AppMode } from '../types';
+import { ImpersonateRole } from '../types';
 
 export const Header: React.FC = () => {
   const {

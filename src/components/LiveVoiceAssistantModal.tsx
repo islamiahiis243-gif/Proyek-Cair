@@ -9,17 +9,12 @@ import {
   X,
   CheckCircle2,
   AlertCircle,
-  Boxes,
   Wallet,
-  ArrowRight,
-  TrendingUp,
-  MessageSquare,
   Camera,
   Paperclip,
   Image as ImageIcon,
   Building2,
   Clock,
-  ShieldCheck,
   Receipt,
   RefreshCw,
   Activity,
@@ -1379,7 +1374,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
               <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center backdrop-blur-xs">
                 <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
               </div>
-              <span className="tracking-wide">Live AI Assistant</span>
+              <span className="tracking-wide">Asisten AI Langsung</span>
               <span className="text-[10px] font-medium bg-black/25 px-2 py-0.5 rounded-full border border-white/10">
                 Bicara / Ketik
               </span>
@@ -1416,7 +1411,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
           2. MODAL DIALOG PERCAKAPAN LANGSUNG (LIVE ASSISTANT DIALOG)
           ========================================================================= */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 animate-in fade-in duration-150">
           <div className="relative w-full sm:max-w-xl h-[88vh] sm:h-[620px] bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden transition-colors">
             {/* =========================================================================
                 KAMERA PEMINDAI NOTA INTERAKTIF LANGSUNG (LIVE VIEWFINDER OVERLAY)

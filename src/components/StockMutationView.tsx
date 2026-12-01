@@ -162,6 +162,14 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   // State Aksi Massal Dokumen Resmi Stok (Tab 4: Sahkan Massal)
   const [selectedStockDocIds, setSelectedStockDocIds] = useState<string[]>([]);
   const [isBatchApprovingDocs, setIsBatchApprovingDocs] = useState<boolean>(false);
+
+  // Integrasi Multi-Proyek & Ganti Jabatan: bersihkan seleksi massal agar tidak bocor lintas proyek/role
+  useEffect(() => {
+    setSelectedWarehouseIds([]);
+    setSelectedStockDocIds([]);
+    setSelectedMutationIds([]);
+    setWarehouseVisibleLimit(50);
+  }, [activeProjectId, activeRole]);
   const [isReceiptViewerOpen, setIsReceiptViewerOpen] = useState<boolean>(false);
   const [viewerPrimaryMutation, setViewerPrimaryMutation] = useState<MutasiBarang | null>(null);
   const [viewerRelatedMutations, setViewerRelatedMutations] = useState<MutasiBarang[]>([]);
@@ -1176,6 +1184,11 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     () => evaluateWarehouseMassSelection(selectedWarehouseMaterials),
     [selectedWarehouseMaterials]
   );
+
+  // Reset batas tampilan Tab 1 saat filter atau pencarian berubah
+  useEffect(() => {
+    setWarehouseVisibleLimit(50);
+  }, [deferredWarehouseSearchQuery, deferredWarehouseFilter]);
 
   // Daftar Dokumen Resmi Mutasi Barang (Tab 4 — tersaring ketat sesuai privasi POV)
   const stockDocuments = useMemo(() => {
@@ -5042,7 +5055,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
       {/* Modal Pop-up Rincian Jejak Audit (Pembatalan / Penggantian) */}
       {auditDetailMutation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 animate-in fade-in duration-200">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
