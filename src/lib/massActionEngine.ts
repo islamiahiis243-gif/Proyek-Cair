@@ -1,0 +1,474 @@
+import {
+  AsalBarang,
+  BebanBiaya,
+  JenisMutasiBarang,
+  MetodePembayaran,
+  MutasiBarang,
+  MutasiKas,
+  PhysicalMaterialItem,
+  StatusBuktiKas,
+} from '../types';
+import {
+  UnreconciledStockReceiptItem,
+  deriveBebanBiayaFromCategory,
+} from './cashflowEngine';
+import { isClientProvidedRemark } from './stockMutationEngine';
+
+// ============================================================================
+// 1. GUDANG: EVALUASI & PAYLOAD CATAT MASUK / PAKAI SEKALIGUS
+// ============================================================================
+
+export type WarehouseMassPrimaryAction = 'MASUK' | 'KELUAR' | 'BOTH';
+
+export interface WarehouseMassItemDraft {
+  materialId: string;
+  namaBarang: string;
+  satuan: string;
+  stokFisik: number;
+  sisaBelumTiba: number;
+  qty: number;
+  hargaSatuanBeli: number;
+  isJatahKlienDominant: boolean;
+}
+
+export interface WarehouseMassSelectionEval {
+  selectedCount: number;
+  eligibleForIn: PhysicalMaterialItem[];
+  eligibleForOut: PhysicalMaterialItem[];
+  skippedForOut: PhysicalMaterialItem[];
+  allFulfilled: boolean;
+  canQuickOut: boolean;
+  primaryAction: WarehouseMassPrimaryAction;
+  smartPrimaryLabel: string;
+  smartHint: string;
+}
+
+/**
+ * Mengevaluasi material gudang yang dicentang pengguna untuk menentukan
+ * Smart Suggestion tombol utama di Bilah Aksi Melayang (Aturan AGENTS.md #4).
+ */
+export function evaluateWarehouseMassSelection(
+  selectedMaterials: PhysicalMaterialItem[]
+): WarehouseMassSelectionEval {
+  const valid = (selectedMaterials || []).filter(Boolean);
+  const selectedCount = valid.length;
+
+  const eligibleForIn = valid;
+  const eligibleForOut = valid.filter((m) => (Number(m.stok_fisik) || 0) > 0);
+  const skippedForOut = valid.filter((m) => (Number(m.stok_fisik) || 0) <= 0);
+
+  const allFulfilled =
+    selectedCount > 0 &&
+    valid.every((m) => {
+      const target = Number(m.total_qty_boq) || 0;
+      const masuk = Number(m.total_qty_masuk) || 0;
+      return target > 0 && masuk >= target;
+    });
+
+  const canQuickOut = eligibleForOut.length > 0;
+
+  let primaryAction: WarehouseMassPrimaryAction = 'MASUK';
+  let smartPrimaryLabel = `Catat Masuk (${selectedCount} Item)`;
+  let smartHint = 'Catat kedatangan sekaligus dalam 1 Surat Jalan / Nota.';
+
+  if (selectedCount === 0) {
+    smartPrimaryLabel = 'Pilih Material';
+    smartHint = 'Centang 1 atau lebih material di tabel.';
+  } else if (allFulfilled && eligibleForOut.length === selectedCount) {
+    // Seluruh item terpilih sudah terpenuhi 100% dan punya stok -> tawarkan Pakai sebagai aksi utama!
+    primaryAction = 'KELUAR';
+    smartPrimaryLabel = `Keluarkan / Pakai (${eligibleForOut.length} Item)`;
+    smartHint = 'Seluruh item terpilih sudah tiba & tersedia di gudang — siap dikeluarkan dalam 1 Bon Lapangan.';
+  } else if (eligibleForOut.length === 0) {
+    // Seluruh item stoknya masih 0 -> hanya Catat Masuk yang relevan
+    primaryAction = 'MASUK';
+    smartPrimaryLabel = `Catat Masuk (${selectedCount} Item)`;
+    smartHint = 'Stok seluruh item terpilih masih 0 — catat kedatangan sekaligus dalam 1 Surat Jalan.';
+  } else {
+    // Campuran: sebagian bisa masuk, sebagian punya stok untuk dipakai
+    primaryAction = 'BOTH';
+    smartPrimaryLabel = `Catat Masuk (${selectedCount})`;
+    smartHint =
+      skippedForOut.length > 0
+        ? `${eligibleForOut.length} item punya stok siap pakai (${skippedForOut.length} item stok 0 otomatis dilewati jika pilih Pakai).`
+        : 'Seluruh item bisa dicatat masuk maupun langsung dipakai ke lapangan.';
+  }
+
+  return {
+    selectedCount,
+    eligibleForIn,
+    eligibleForOut,
+    skippedForOut,
+    allFulfilled,
+    canQuickOut,
+    primaryAction,
+    smartPrimaryLabel,
+    smartHint,
+  };
+}
+
+/**
+ * Membangun daftar draft awal per baris untuk Modal Catat Masuk / Pakai Sekaligus.
+ */
+export function buildInitialWarehouseMassDrafts(
+  materials: PhysicalMaterialItem[],
+  mode: JenisMutasiBarang
+): WarehouseMassItemDraft[] {
+  const source =
+    mode === 'KELUAR'
+      ? materials.filter((m) => (Number(m.stok_fisik) || 0) > 0)
+      : materials;
+
+  return source.map((pm) => {
+    const target = Number(pm.total_qty_boq) || 0;
+    const masuk = Number(pm.total_qty_masuk) || 0;
+    const stok = Math.max(0, Number(pm.stok_fisik) || 0);
+    const sisaBelumTiba = Math.max(0, Number((target - masuk).toFixed(3)));
+
+    const imkLines = (pm.budget_lines || []).filter((bl) =>
+      isClientProvidedRemark(bl.keterangan)
+    );
+    const isJatahKlienDominant =
+      pm.budget_lines.length > 0 && imkLines.length === pm.budget_lines.length;
+
+    const fallbackPrice =
+      Number(pm.harga_beli_terakhir) ||
+      Number(pm.harga_beli_rata_rata) ||
+      0;
+
+    const defaultQty =
+      mode === 'MASUK'
+        ? sisaBelumTiba > 0
+          ? sisaBelumTiba
+          : 1
+        : Math.min(stok, Math.max(1, Math.min(stok, 1)));
+
+    return {
+      materialId: pm.id,
+      namaBarang: pm.nama_barang,
+      satuan: pm.satuan,
+      stokFisik: stok,
+      sisaBelumTiba,
+      qty: defaultQty,
+      hargaSatuanBeli: isJatahKlienDominant ? 0 : Math.round(fallbackPrice),
+      isJatahKlienDominant,
+    };
+  });
+}
+
+export interface BatchStockMutationHeaderInput {
+  mode: JenisMutasiBarang;
+  tanggalIso: string;
+  pic: string;
+  asalBarang?: AsalBarang;
+  namaToko?: string;
+  nomorDokumen?: string; // No. Surat Jalan / Nota (MASUK) atau No. Bon (KELUAR)
+  tujuanKeperluan?: string; // Khusus KELUAR (misal: "Pengecoran Kolom Lt. 1")
+  catatan?: string;
+  createdByName?: string;
+}
+
+export interface BatchStockPayloadBuildResult {
+  valid: boolean;
+  error?: string;
+  payloads: Array<Omit<MutasiBarang, 'id' | 'stok_sebelum' | 'stok_sesudah'>>;
+  totalEstimatedRp: number;
+}
+
+/**
+ * Memvalidasi & membangun array payload MutasiBarang untuk eksekusi massal.
+ * Menjamin:
+ * - Anti stok minus pada mode KELUAR
+ * - Kesamaan nomor nota & nama toko pada mode MASUK agar otomatis jadi 1 kartu rekonsiliasi di Kas
+ * - Jatah Klien otomatis Rp 0 dengan status_harga 'JATAH_KLIEN' & owner_type 'IMK'
+ */
+export function buildBatchStockMutationPayloads(
+  drafts: WarehouseMassItemDraft[],
+  header: BatchStockMutationHeaderInput
+): BatchStockPayloadBuildResult {
+  if (!drafts || drafts.length === 0) {
+    return { valid: false, error: 'Minimal 1 material harus dipilih.', payloads: [], totalEstimatedRp: 0 };
+  }
+
+  const pic = (header.pic || '').trim();
+  if (!pic) {
+    return {
+      valid: false,
+      error: header.mode === 'MASUK' ? 'Nama penerima / petugas gudang wajib diisi.' : 'Nama mandor / penerima lapangan wajib diisi.',
+      payloads: [],
+      totalEstimatedRp: 0,
+    };
+  }
+
+  if (header.mode === 'KELUAR' && !(header.tujuanKeperluan || '').trim()) {
+    return {
+      valid: false,
+      error: 'Tujuan pekerjaan / area pemakaian wajib diisi (misal: Pengecoran Kolom Lt. 1).',
+      payloads: [],
+      totalEstimatedRp: 0,
+    };
+  }
+
+  const payloads: Array<Omit<MutasiBarang, 'id' | 'stok_sebelum' | 'stok_sesudah'>> = [];
+  let totalEstimatedRp = 0;
+
+  const isClientSupply = header.mode === 'MASUK' && header.asalBarang === 'KLIEN';
+  const cleanDocNo = (header.nomorDokumen || '').trim();
+  const cleanStore = (header.namaToko || '').trim();
+  const cleanNotes = (header.catatan || '').trim();
+
+  for (const row of drafts) {
+    const qty = Number(row.qty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return {
+        valid: false,
+        error: `Jumlah untuk "${row.namaBarang}" harus lebih dari 0.`,
+        payloads: [],
+        totalEstimatedRp: 0,
+      };
+    }
+
+    if (header.mode === 'KELUAR' && qty > row.stokFisik + 1e-6) {
+      return {
+        valid: false,
+        error: `Stok "${row.namaBarang}" tidak mencukupi (tersedia ${row.stokFisik.toLocaleString('id-ID')} ${row.satuan}, diminta ${qty.toLocaleString('id-ID')} ${row.satuan}).`,
+        payloads: [],
+        totalEstimatedRp: 0,
+      };
+    }
+
+    if (header.mode === 'MASUK') {
+      const rowIsClient = isClientSupply || row.isJatahKlienDominant;
+      const unitPrice = rowIsClient ? 0 : Math.max(0, Math.round(Number(row.hargaSatuanBeli) || 0));
+      const lineTotal = unitPrice * qty;
+      totalEstimatedRp += lineTotal;
+
+      const statusHarga: MutasiBarang['status_harga'] = rowIsClient
+        ? 'JATAH_KLIEN'
+        : unitPrice > 0
+        ? 'TERCATAT'
+        : 'NOTA_MENYUSUL';
+
+      payloads.push({
+        barang_id: row.materialId,
+        nama_barang: row.namaBarang,
+        jenis: 'MASUK',
+        jumlah: qty,
+        satuan: row.satuan,
+        tujuan_keperluan: rowIsClient
+          ? 'Penerimaan Material Jatah Klien (Batch)'
+          : `Penerimaan Material Gudang${cleanStore ? ` — ${cleanStore}` : ''}`,
+        pic_penerima_penyerah: pic,
+        nomor_surat_jalan: cleanDocNo || undefined,
+        nomor_nota: !rowIsClient && cleanDocNo ? cleanDocNo : undefined,
+        tanggal: header.tanggalIso,
+        tanggal_nota: header.tanggalIso,
+        catatan: cleanNotes || undefined,
+        source_name: rowIsClient ? 'Jatah Klien (IMK)' : cleanStore || 'Toko / Suplier',
+        nama_toko: rowIsClient ? undefined : cleanStore || 'Toko / Suplier',
+        owner_type: rowIsClient ? 'IMK' : 'KONTRAKTOR',
+        asal_barang: rowIsClient ? 'KLIEN' : header.asalBarang || 'KONTRAKTOR',
+        beban_biaya: rowIsClient ? 'KLIEN' : 'PROYEK_BOQ',
+        harga_satuan_beli: unitPrice,
+        status_harga: statusHarga,
+        created_by_name: header.createdByName,
+      });
+    } else {
+      const purpose = (header.tujuanKeperluan || '').trim();
+      payloads.push({
+        barang_id: row.materialId,
+        nama_barang: row.namaBarang,
+        jenis: 'KELUAR',
+        jumlah: qty,
+        satuan: row.satuan,
+        tujuan_keperluan: purpose,
+        purpose,
+        pic_penerima_penyerah: pic,
+        recipient_name: pic,
+        destination_name: purpose,
+        nomor_surat_jalan: cleanDocNo || undefined,
+        tanggal: header.tanggalIso,
+        catatan: cleanNotes || undefined,
+        beban_biaya: 'PROYEK_BOQ',
+        created_by_name: header.createdByName,
+      });
+    }
+  }
+
+  return { valid: true, payloads, totalEstimatedRp: Math.round(totalEstimatedRp) };
+}
+
+// ============================================================================
+// 2. ARUS KAS: EVALUASI & PAYLOAD BAYAR BANYAK NOTA SEKALIGUS
+// ============================================================================
+
+export type BatchReceiptPaymentAction = 'BAYAR_SEKALIGUS' | 'ISI_KAS_DULU';
+
+export interface BatchReceiptPaymentEval {
+  selectedCount: number;
+  totalAmountRp: number;
+  currentBalanceRp: number;
+  projectedBalanceAfterRp: number;
+  isBalanceSufficient: boolean;
+  shortfallRp: number;
+  talanganCount: number;
+  contractorCount: number;
+  uniqueStores: string[];
+  primaryAction: BatchReceiptPaymentAction;
+  smartButtonLabel: string;
+}
+
+/**
+ * Mengevaluasi daftar nota gudang belum terbayar yang dicentang di Arus Kas.
+ * Jika saldo kas proyek tidak cukup, Smart Button otomatis menyarankan "Isi Kas Dulu".
+ */
+export function evaluateBatchReceiptPayment(
+  selectedReceipts: UnreconciledStockReceiptItem[],
+  currentCashBalanceRp: number
+): BatchReceiptPaymentEval {
+  const valid = (selectedReceipts || []).filter(Boolean);
+  const selectedCount = valid.length;
+  const totalAmountRp = Math.round(
+    valid.reduce((sum, rc) => sum + Math.max(0, Number(rc.totalAmountRp) || 0), 0)
+  );
+  const currentBalanceRp = Math.round(Number(currentCashBalanceRp) || 0);
+  const isBalanceSufficient = selectedCount > 0 && currentBalanceRp >= totalAmountRp && totalAmountRp > 0;
+  const shortfallRp = Math.max(0, totalAmountRp - currentBalanceRp);
+  const projectedBalanceAfterRp = currentBalanceRp - totalAmountRp;
+
+  const talanganCount = valid.filter((r) => r.isTalangan).length;
+  const contractorCount = selectedCount - talanganCount;
+  const uniqueStores = Array.from(
+    new Set(valid.map((r) => (r.storeName || 'Toko / Suplier').trim()).filter(Boolean))
+  );
+
+  const primaryAction: BatchReceiptPaymentAction =
+    currentBalanceRp <= 0 || shortfallRp > 0 ? 'ISI_KAS_DULU' : 'BAYAR_SEKALIGUS';
+
+  const smartButtonLabel =
+    primaryAction === 'ISI_KAS_DULU'
+      ? `Isi Kas Dulu (Kurang Rp ${shortfallRp.toLocaleString('id-ID')})`
+      : `Bayar ${selectedCount} Nota (Rp ${totalAmountRp.toLocaleString('id-ID')})`;
+
+  return {
+    selectedCount,
+    totalAmountRp,
+    currentBalanceRp,
+    projectedBalanceAfterRp,
+    isBalanceSufficient,
+    shortfallRp,
+    talanganCount,
+    contractorCount,
+    uniqueStores,
+    primaryAction,
+    smartButtonLabel,
+  };
+}
+
+export interface BatchReceiptPaymentFormInput {
+  tanggalIso: string;
+  pic: string;
+  paymentMethod: MetodePembayaran;
+  catatan?: string;
+}
+
+export interface BatchReceiptCashPayloadResult {
+  valid: boolean;
+  error?: string;
+  payloads: Array<Omit<MutasiKas, 'id' | 'saldo_setelah'>>;
+  totalAmountRp: number;
+}
+
+/**
+ * Membangun array payload MutasiKas untuk melunasi banyak nota gudang sekaligus.
+ * Setiap nota menghasilkan 1 transaksi kas tertaut penuh (source_module: 'MUTASI_BARANG',
+ * receipt_id, source_entity_id, source_entity_no, nomor_kuitansi, nama_toko)
+ * sehingga langsung terekonsiliasi sempurna dengan Gudang & Laporan Terpadu.
+ */
+export function buildBatchReceiptCashPayloads(
+  selectedReceipts: UnreconciledStockReceiptItem[],
+  currentCashBalanceRp: number,
+  form: BatchReceiptPaymentFormInput
+): BatchReceiptCashPayloadResult {
+  if (!selectedReceipts || selectedReceipts.length === 0) {
+    return { valid: false, error: 'Pilih minimal 1 nota untuk dibayar.', payloads: [], totalAmountRp: 0 };
+  }
+
+  const pic = (form.pic || '').trim();
+  if (!pic) {
+    return { valid: false, error: 'Nama kasir / pembayar (PIC) wajib diisi.', payloads: [], totalAmountRp: 0 };
+  }
+
+  const evaluation = evaluateBatchReceiptPayment(selectedReceipts, currentCashBalanceRp);
+  if (evaluation.totalAmountRp <= 0) {
+    return {
+      valid: false,
+      error: 'Total nominal nota terpilih Rp 0. Lengkapi harga nota terlebih dahulu di Gudang.',
+      payloads: [],
+      totalAmountRp: 0,
+    };
+  }
+
+  if (!evaluation.isBalanceSufficient) {
+    return {
+      valid: false,
+      error: `Saldo kas proyek tidak cukup (kurang Rp ${evaluation.shortfallRp.toLocaleString('id-ID')}). Silakan isi kas terlebih dahulu.`,
+      payloads: [],
+      totalAmountRp: evaluation.totalAmountRp,
+    };
+  }
+
+  const cleanNote = (form.catatan || '').trim();
+  const payloads: Array<Omit<MutasiKas, 'id' | 'saldo_setelah'>> = [];
+
+  for (const rc of selectedReceipts) {
+    const amount = Math.round(Number(rc.totalAmountRp) || 0);
+    if (amount <= 0) {
+      return {
+        valid: false,
+        error: `Nota ${rc.receiptNo} (${rc.storeName}) memiliki nominal Rp 0 dan tidak dapat dibayar otomatis.`,
+        payloads: [],
+        totalAmountRp: evaluation.totalAmountRp,
+      };
+    }
+
+    const kategori = rc.isTalangan ? 'Talangan Klien' : 'Material';
+    const bebanBiaya: BebanBiaya = deriveBebanBiayaFromCategory('KELUAR', kategori);
+    const hasAttachments = Array.isArray(rc.attachmentUrls) && rc.attachmentUrls.length > 0;
+    const statusBukti: StatusBuktiKas = hasAttachments ? 'REKONSILIASI_NOTA' : 'BUKTI_MENYUSUL';
+
+    payloads.push({
+      jenis: 'KELUAR',
+      jumlah_rp: amount,
+      untuk_apa: `Pelunasan Nota ${rc.receiptNo} — ${rc.storeName} (${rc.itemSummary})`,
+      kategori_keperluan: kategori,
+      beban_biaya: bebanBiaya,
+      pic,
+      nomor_kuitansi: rc.receiptNo,
+      tanggal: form.tanggalIso,
+      catatan: cleanNote
+        ? `${cleanNote} [Bayar Massal ${selectedReceipts.length} Nota]`
+        : `Pembayaran massal (${selectedReceipts.length} nota gudang)`,
+      payment_method: form.paymentMethod || 'TUNAI',
+      status_bukti: statusBukti,
+      nama_toko: rc.storeName,
+      toko_kontak: rc.storeContact || undefined,
+      tanggal_nota: rc.receiptDate || form.tanggalIso,
+      total_nota_fisik: amount,
+      lampiran_nota_urls: hasAttachments ? [...rc.attachmentUrls] : [],
+      receipt_id: rc.receiptId || undefined,
+      is_kasbon: false,
+      status_kasbon: 'TIDAK_BERLAKU',
+      nominal_lpj: 0,
+      source_module: 'MUTASI_BARANG',
+      source_entity_id: rc.receiptId || rc.mutationIds?.[0] || undefined,
+      source_entity_no: rc.receiptNo,
+    });
+  }
+
+  return {
+    valid: true,
+    payloads,
+    totalAmountRp: evaluation.totalAmountRp,
+  };
+}

@@ -46,6 +46,7 @@ import {
   CreditCard,
   Coins,
   Briefcase,
+  PlusCircle,
 } from 'lucide-react';
 import { CurrencyInput } from './CurrencyInput';
 import { formatRupiah, formatDateTime, generateCashflowPDF } from '../lib/pdfGenerator';
@@ -55,8 +56,10 @@ import {
   CashExportPresetKey,
 } from './ExportSettingsModal';
 import { CashMutationWizardModal } from './CashMutationWizardModal';
+import { MassReceiptPaymentModal } from './MassReceiptPaymentModal';
 import { ReceiptViewerModal } from './ReceiptViewerModal';
 import { ProjectReceiptAlbumModal } from './ProjectReceiptAlbumModal';
+import { evaluateBatchReceiptPayment } from '../lib/massActionEngine';
 import {
   BEBAN_BIAYA_LABELS,
   CASH_IN_CATEGORIES,
@@ -178,6 +181,10 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   // Seleksi Kolektif & Sorot Baris Navigasi Pengganti
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
+
+  // Seleksi Aksi Massal Bayar Banyak Nota Gudang Sekaligus (Tab 2)
+  const [selectedReceiptKeys, setSelectedReceiptKeys] = useState<string[]>([]);
+  const [isMassPayModalOpen, setIsMassPayModalOpen] = useState<boolean>(false);
 
   // State Notifikasi & Galat
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -1567,6 +1574,26 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold uppercase tracking-wider text-[10px]">
+                        {cashEvalContext.authority === 'EKSEKUTOR' && (
+                          <th className="py-3 px-2.5 text-center w-9">
+                            <input
+                              type="checkbox"
+                              aria-label="Pilih semua nota gudang belum dibayar"
+                              checked={
+                                unreconciledReceipts.length > 0 &&
+                                unreconciledReceipts.every((rc) => selectedReceiptKeys.includes(rc.key))
+                              }
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedReceiptKeys(unreconciledReceipts.map((rc) => rc.key));
+                                } else {
+                                  setSelectedReceiptKeys([]);
+                                }
+                              }}
+                              className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                            />
+                          </th>
+                        )}
                         <th className="py-3 px-3.5 text-center w-10">No</th>
                         <th className="py-3 px-3.5">Tanggal Nota</th>
                         <th className="py-3 px-3.5">Nama Toko &amp; No. Nota</th>
@@ -1579,13 +1606,44 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {unreconciledReceipts.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-10 text-center text-slate-500 dark:text-slate-400 font-medium">
+                          <td
+                            colSpan={cashEvalContext.authority === 'EKSEKUTOR' ? 8 : 7}
+                            className="py-10 text-center text-slate-500 dark:text-slate-400 font-medium"
+                          >
                             Semua nota belanja gudang Kontraktor telah direkonsiliasi dan terbayar di buku kas.
                           </td>
                         </tr>
                       ) : (
-                        unreconciledReceipts.map((rc, idx) => (
-                          <tr key={rc.key} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                        unreconciledReceipts.map((rc, idx) => {
+                          const isSelectedRc = selectedReceiptKeys.includes(rc.key);
+                          return (
+                          <tr
+                            key={rc.key}
+                            className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${
+                              isSelectedRc ? 'bg-rose-50/60 dark:bg-rose-950/25' : ''
+                            }`}
+                          >
+                            {cashEvalContext.authority === 'EKSEKUTOR' && (
+                              <td className="py-3 px-2.5 text-center">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Pilih nota ${rc.receiptNo} dari ${rc.storeName}`}
+                                  checked={isSelectedRc}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedReceiptKeys((prev) =>
+                                        prev.includes(rc.key) ? prev : [...prev, rc.key]
+                                      );
+                                    } else {
+                                      setSelectedReceiptKeys((prev) =>
+                                        prev.filter((k) => k !== rc.key)
+                                      );
+                                    }
+                                  }}
+                                  className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                                />
+                              </td>
+                            )}
                             <td className="py-3 px-3.5 text-center font-mono text-slate-500">{idx + 1}</td>
                             <td className="py-3 px-3.5 font-mono text-[11px] whitespace-nowrap text-slate-700 dark:text-slate-300">
                               {formatDateTime(rc.receiptDate).split(',')[0]}
@@ -1658,11 +1716,75 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                               )}
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
                 </div>
+
+                {/* Smart Floating Action Bar — Bayar Banyak Nota Sekaligus */}
+                {cashEvalContext.authority === 'EKSEKUTOR' && selectedReceiptKeys.length > 0 && (() => {
+                  const selectedList = unreconciledReceipts.filter((rc) =>
+                    selectedReceiptKeys.includes(rc.key)
+                  );
+                  const batchEval = evaluateBatchReceiptPayment(selectedList, currentCashBalance);
+                  if (batchEval.selectedCount === 0) return null;
+                  return (
+                    <div className="px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border-t border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-bottom-2 duration-150">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-600 text-white">
+                            {batchEval.selectedCount} Nota Dipilih
+                          </span>
+                          <span className="text-xs font-mono font-extrabold text-white">
+                            Total {formatRupiah(batchEval.totalAmountRp)}
+                          </span>
+                          <span className="text-[11px] text-slate-300">
+                            · {batchEval.uniqueStores.length} toko · Saldo kas:{' '}
+                            <strong className="font-mono">{formatRupiah(batchEval.currentBalanceRp)}</strong>
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        {batchEval.primaryAction === 'ISI_KAS_DULU' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openWizard({
+                                jenis: 'MASUK',
+                                amount: batchEval.shortfallRp,
+                                purpose: `Isi kas untuk pelunasan ${batchEval.selectedCount} nota gudang`,
+                              })
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <PlusCircle className="w-4 h-4" />
+                            <span>Isi Kas Dulu (Kurang {formatRupiah(batchEval.shortfallRp)})</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setIsMassPayModalOpen(true)}
+                            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <ArrowUpRight className="w-4 h-4" />
+                            <span>
+                              Bayar {batchEval.selectedCount} Nota ({formatRupiah(batchEval.totalAmountRp)})
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedReceiptKeys([])}
+                          className="px-2.5 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* TABEL B1: KONTROL PANJAR / KASBON LAPANGAN */}
@@ -2751,6 +2873,33 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
         remainingClientAdvanceRp={clientAdvanceSummary.sisaPiutangRp}
         onSubmitCash={addCashMutation}
         onSuccessNotice={(msg) => setNoticeMessage(msg)}
+      />
+
+      {/* =====================================================================
+          MODAL BAYAR BANYAK NOTA SEKALIGUS (AKSI MASSAL ARUS KAS)
+      ===================================================================== */}
+      <MassReceiptPaymentModal
+        isOpen={isMassPayModalOpen}
+        onClose={() => setIsMassPayModalOpen(false)}
+        selectedReceipts={unreconciledReceipts.filter((rc) =>
+          selectedReceiptKeys.includes(rc.key)
+        )}
+        currentCashBalanceRp={currentCashBalance}
+        defaultPicName={user?.name || ''}
+        onSubmitCash={addCashMutation}
+        onOpenTopUpCash={(shortfallRp) => {
+          openWizard({
+            jenis: 'MASUK',
+            amount: shortfallRp,
+            purpose: `Isi kas untuk pelunasan ${selectedReceiptKeys.length} nota gudang`,
+          });
+        }}
+        onSuccessNotice={(msg) => setNoticeMessage(msg)}
+        onComplete={() => {
+          setSelectedReceiptKeys([]);
+          refreshData();
+          refreshProjectReceipts();
+        }}
       />
 
       {/* =====================================================================
