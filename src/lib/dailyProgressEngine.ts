@@ -748,3 +748,59 @@ export function checkClientRequestMaterialArrived(
     satuan: uom,
   };
 }
+
+/**
+ * Menyusun Ringkasan Eksekutif otomatis dalam Bahasa Indonesia yang rapi
+ * berdasarkan pekerjaan, tenaga kerja, K3, kendala, dan permohonan klien
+ * sehingga user lapangan tidak perlu repot mengarang paragraf setiap hari.
+ */
+export function buildAutoExecutiveSummary(params: {
+  reportDate: string;
+  projectName?: string;
+  overallStatus: DailyOverallStatus;
+  workItems: DailyWorkItem[];
+  totalWorkers: number;
+  issuesCount: number;
+  hseStatus: DailyHseStatus;
+  clientRequestsCount: number;
+}): string {
+  const doneItems = (params.workItems || [])
+    .filter((w) => w.uraian_pekerjaan.trim() && w.status === 'SELESAI')
+    .map((w) => w.uraian_pekerjaan.trim());
+  const ongoingItems = (params.workItems || [])
+    .filter((w) => w.uraian_pekerjaan.trim() && w.status !== 'SELESAI')
+    .map((w) => w.uraian_pekerjaan.trim());
+
+  const parts: string[] = [];
+  const statusText =
+    params.overallStatus === 'LANCAR'
+      ? 'berjalan lancar sesuai rencana'
+      : params.overallStatus === 'ADA_HAMBATAN'
+      ? 'berjalan dengan beberapa hambatan terkendali'
+      : 'memerlukan perhatian dan eskalasi segera';
+
+  parts.push(
+    `Pelaksanaan pekerjaan${params.projectName ? ` ${params.projectName}` : ''} tanggal ${params.reportDate} ${statusText}.`
+  );
+
+  if (doneItems.length > 0) {
+    parts.push(`Pekerjaan selesai: ${doneItems.slice(0, 3).join(', ')}.`);
+  }
+  if (ongoingItems.length > 0) {
+    parts.push(`Pekerjaan berjalan/lanjutan: ${ongoingItems.slice(0, 3).join(', ')}.`);
+  }
+  if (params.totalWorkers > 0) {
+    parts.push(`Total tenaga kerja aktif ${params.totalWorkers} personel.`);
+  }
+  if (params.issuesCount > 0) {
+    parts.push(`Tercatat ${params.issuesCount} kendala lapangan beserta tindak lanjutnya.`);
+  }
+  if (params.clientRequestsCount > 0) {
+    parts.push(`Terdapat ${params.clientRequestsCount} permohonan dukungan kepada klien.`);
+  }
+  if (params.hseStatus === 'NIHIL_KECELAKAAN') {
+    parts.push('Kondisi K3 terjaga dengan status Nihil Kecelakaan.');
+  }
+
+  return parts.join(' ');
+}
