@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ClipboardCheck,
   Plus,
@@ -55,6 +55,27 @@ export const DailyProgressView: React.FC = () => {
   const [modalReadOnly, setModalReadOnly] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [actionDialog, setActionDialog] = useState<
+    | null
+    | { kind: 'VOID'; report: DailyProgressReport; input: string }
+    | {
+        kind: 'CLIENT_REQ_NOTE';
+        reportId: string;
+        requestId: string;
+        nextStatus: DailyClientRequestStatus;
+        label: string;
+        input: string;
+      }
+  >(null);
+
+  // Reset state saat proyek atau peran aktif berubah (mencegah kebocoran modal/filter lintas proyek)
+  useEffect(() => {
+    setModalOpen(false);
+    setEditingReport(null);
+    setActionDialog(null);
+    setSearchQuery('');
+    setStatusFilter('ALL');
+  }, [activeProjectId, activeRole]);
 
   const isViewer = activeRole === 'Viewer/Pengamat';
   const canCreate = !isViewer && (rolePermissions.canIssue || activeRole === 'Clerk' || activeRole === 'Foreman' || activeRole === 'Spv.');
@@ -135,13 +156,8 @@ export const DailyProgressView: React.FC = () => {
     }
   };
 
-  const handleVoid = async (report: DailyProgressReport) => {
-    const reason = window.prompt(`Masukkan alasan pembatalan laporan ${report.report_no}:`);
-    if (!reason || !reason.trim()) return;
-    setBusyId(report.id);
-    const res = await batalDailyProgressReport(report.id, reason);
-    setBusyId(null);
-    showToast(res.success ? 'ok' : 'err', res.message);
+  const handleVoid = (report: DailyProgressReport) => {
+    setActionDialog({ kind: 'VOID', report, input: '' });
   };
 
   const handleQuickUpdateClientReq = async (
@@ -149,13 +165,48 @@ export const DailyProgressView: React.FC = () => {
     requestId: string,
     nextStatus: DailyClientRequestStatus
   ) => {
-    const note =
-      nextStatus === 'DISETUJUI' || nextStatus === 'DITOLAK'
-        ? window.prompt(`Catatan tanggapan dari ${clientLabel} (opsional):`) ?? undefined
-        : undefined;
+    if (nextStatus === 'DISETUJUI' || nextStatus === 'DITOLAK') {
+      setActionDialog({
+        kind: 'CLIENT_REQ_NOTE',
+        reportId,
+        requestId,
+        nextStatus,
+        label: nextStatus === 'DISETUJUI' ? 'Disetujui / Terpenuhi' : 'Ditolak / Ditunda',
+        input: '',
+      });
+      return;
+    }
     setBusyId(requestId);
-    const res = await updateDailyClientRequestStatus(reportId, requestId, nextStatus, note);
+    const res = await updateDailyClientRequestStatus(reportId, requestId, nextStatus);
     setBusyId(null);
+    showToast(res.success ? 'ok' : 'err', res.message);
+  };
+
+  const handleConfirmActionDialog = async () => {
+    if (!actionDialog) return;
+    if (actionDialog.kind === 'VOID') {
+      const reason = actionDialog.input.trim();
+      if (!reason) {
+        showToast('err', 'Alasan pembatalan wajib diisi.');
+        return;
+      }
+      setBusyId(actionDialog.report.id);
+      const res = await batalDailyProgressReport(actionDialog.report.id, reason);
+      setBusyId(null);
+      setActionDialog(null);
+      showToast(res.success ? 'ok' : 'err', res.message);
+      return;
+    }
+    setBusyId(actionDialog.requestId);
+    const note = actionDialog.input.trim() || undefined;
+    const res = await updateDailyClientRequestStatus(
+      actionDialog.reportId,
+      actionDialog.requestId,
+      actionDialog.nextStatus,
+      note
+    );
+    setBusyId(null);
+    setActionDialog(null);
     showToast(res.success ? 'ok' : 'err', res.message);
   };
 
@@ -560,6 +611,56 @@ export const DailyProgressView: React.FC = () => {
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {/* Dialog Konfirmasi Ringan Non-Blocking (Pengganti window.prompt) */}
+      {actionDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              {actionDialog.kind === 'VOID'
+                ? `Batalkan Laporan ${actionDialog.report.report_no}`
+                : `Tandai Permohonan: ${actionDialog.label}`}
+            </h3>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+              {actionDialog.kind === 'VOID'
+                ? 'Laporan tidak akan dihapus permanen dan tetap tersimpan sebagai arsip audit.'
+                : `Tambahkan catatan tanggapan dari ${clientLabel} (opsional) sebelum menyimpan status.`}
+            </p>
+            <textarea
+              rows={3}
+              autoFocus
+              value={actionDialog.input}
+              onChange={(e) => setActionDialog({ ...actionDialog, input: e.target.value })}
+              placeholder={
+                actionDialog.kind === 'VOID'
+                  ? 'Tulis alasan pembatalan (wajib)...'
+                  : `Catatan tanggapan ${clientLabel} (opsional)...`
+              }
+              className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            />
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setActionDialog(null)}
+                className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmActionDialog}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold text-white ${
+                  actionDialog.kind === 'VOID'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
+              >
+                {actionDialog.kind === 'VOID' ? 'Batalkan Laporan' : 'Simpan Status'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -52,6 +52,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     currentCashBalance,
     cashSummaryMetrics,
     procurementSummary,
+    dailyProgressKpi,
     cashAccess,
     cashWriteAccess,
     stockWriteAccess,
@@ -743,6 +744,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </button>
                     )}
+
+                    {/* 6. Laporan Progres Harian (13 Poin + Permohonan ke Klien) */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsActionMenuOpen(false);
+                        setCurrentView('daily-progress');
+                      }}
+                      className="w-full text-left p-3 rounded-xl border border-sky-100 dark:border-sky-950/60 bg-sky-50/40 dark:bg-sky-950/20 hover:bg-sky-100/60 dark:hover:bg-sky-950/50 hover:border-sky-300 dark:hover:border-sky-800 transition-all cursor-pointer group flex items-start gap-3"
+                    >
+                      <div className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
+                        <FileText className="w-4 h-4 text-sky-100" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-bold text-sky-900 dark:text-sky-300">
+                            + Laporan Progres Harian
+                          </span>
+                          <span className="text-[9px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-900/60 text-sky-700 dark:text-sky-300">
+                            {dailyProgressKpi.openClientRequestsCount > 0
+                              ? `${dailyProgressKpi.openClientRequestsCount} Permohonan`
+                              : dailyProgressKpi.latestReportDate === new Date().toISOString().slice(0, 10)
+                              ? 'Sudah Lapor'
+                              : 'Belum Lapor'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+                          Catat progres fisik, tenaga, K3, cuaca, foto & permohonan ke klien
+                        </p>
+                      </div>
+                    </button>
                   </div>
                 </div>
               )}

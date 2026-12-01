@@ -88,13 +88,13 @@ export const WORK_STATUS_LABEL: Record<DailyWorkStatus, string> = {
 
 export const EQUIPMENT_STATUS_LABEL: Record<DailyEquipmentStatus, string> = {
   BEROPERASI: 'Beroperasi',
-  STANDBY: 'Siaga (Standby)',
+  STANDBY: 'Siaga',
   RUSAK: 'Rusak / Perbaikan',
 };
 
 export const HSE_STATUS_LABEL: Record<DailyHseStatus, string> = {
-  NIHIL_KECELAKAAN: 'Nihil Kecelakaan (Zero Accident)',
-  NEAR_MISS: 'Hampir Celaka (Near Miss)',
+  NIHIL_KECELAKAAN: 'Nihil Kecelakaan',
+  NEAR_MISS: 'Nyaris Celaka',
   INSIDEN: 'Ada Insiden K3',
 };
 
@@ -171,6 +171,67 @@ export function suggestNextDayNumber(existingReports: DailyProgressReport[]): nu
 }
 
 /**
+ * Memastikan apakah baris mutasi barang merupakan pasokan/jatah klien (kompatibel lintas tenant & data lama).
+ */
+function isClientOwnedMutation(m: MutasiBarang): boolean {
+  return (
+    m.asal_barang === 'KLIEN' ||
+    m.owner_type === 'KLIEN' ||
+    (m.owner_type as string) === 'IMK'
+  );
+}
+
+/**
+ * Validasi ketat transisi pengesahan berantai Laporan Progres Harian (anti-bypass tahapan & otoritas peran).
+ */
+export function validateDailyProgressTransition(
+  currentStatus: StatusDokumenWorkflow,
+  nextStatus: StatusDokumenWorkflow,
+  activeRole: ImpersonateRole,
+  rolePermissions?: CustomRolePermissions | null
+): { ok: boolean; reason?: string } {
+  if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+    return { ok: false, reason: 'Peran Viewer/Pengamat tidak memiliki wewenang pengesahan laporan.' };
+  }
+  if (currentStatus === 'BATAL' || currentStatus === 'DIGANTI') {
+    return { ok: false, reason: 'Laporan yang sudah dibatalkan/diganti tidak dapat diproses lagi.' };
+  }
+  if (currentStatus === 'MENGETAHUI') {
+    return { ok: false, reason: 'Laporan sudah disahkan penuh (TTE QR).' };
+  }
+
+  const canCheck =
+    rolePermissions?.canCheck ?? (activeRole === 'Foreman' || activeRole === 'Spv.');
+  const canApprove =
+    rolePermissions?.canApprove ??
+    (activeRole === 'Spv.' || activeRole === 'Dept. Manager' || activeRole === 'KTT/Proj. Manager');
+  const canAcknowledge =
+    rolePermissions?.canAcknowledge ??
+    (activeRole === 'KTT/Proj. Manager' || activeRole === 'CEO/Direktur');
+
+  if (currentStatus === 'DITERBITKAN' && nextStatus === 'DIPERIKSA') {
+    return canCheck
+      ? { ok: true }
+      : { ok: false, reason: `Jabatan ${activeRole} tidak memiliki wewenang memeriksa laporan.` };
+  }
+  if (currentStatus === 'DIPERIKSA' && nextStatus === 'DISETUJUI') {
+    return canApprove
+      ? { ok: true }
+      : { ok: false, reason: `Jabatan ${activeRole} tidak memiliki wewenang menyetujui laporan.` };
+  }
+  if (currentStatus === 'DISETUJUI' && nextStatus === 'MENGETAHUI') {
+    return canAcknowledge
+      ? { ok: true }
+      : { ok: false, reason: `Jabatan ${activeRole} tidak memiliki wewenang mengesahkan (TTE) laporan.` };
+  }
+
+  return {
+    ok: false,
+    reason: `Transisi tidak valid (${currentStatus} → ${nextStatus}). Pengesahan wajib berurutan tanpa melompati tahap.`,
+  };
+}
+
+/**
  * Poin #6: Menarik otomatis log material masuk & terpakai pada tanggal laporan
  * dari modul Mutasi Barang (zero duplicate input, 100% aman untuk POV Klien — tanpa harga beli).
  */
@@ -222,7 +283,7 @@ export function extractDailyMaterialSummary(
     if (m.jenis === 'MASUK') {
       entry.qty_masuk = Number((entry.qty_masuk + qty).toFixed(3));
       totalMasukEvents += 1;
-      if (m.asal_barang === 'KLIEN' || m.owner_type === 'KLIEN' || m.owner_type === 'IMK') {
+      if (isClientOwnedMutation(m)) {
         entry.sources.add(`Jatah ${clientLabel}`);
       } else {
         entry.sources.add('Pasokan Kontraktor');

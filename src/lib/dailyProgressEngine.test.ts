@@ -10,6 +10,7 @@ import {
   generateDailyReportNo,
   suggestNextDayNumber,
   summarizeDailyProgressMetrics,
+  validateDailyProgressTransition,
 } from './dailyProgressEngine';
 import { DailyProgressReport, MutasiBarang } from '../types';
 
@@ -224,4 +225,14 @@ test('5. evaluateDailyReportRow menghasilkan Smart-Button tepat sesuai peran & t
 
   const finalDoc = makeReport({ status_dokumen: 'MENGETAHUI' });
   assert.equal(evaluateDailyReportRow(finalDoc, 'Viewer/Pengamat').type, 'UNDUH_PDF');
+});
+
+test('6. validateDailyProgressTransition menolak lompat tahap & peran tidak berwenang (anti-bypass)', () => {
+  assert.equal(validateDailyProgressTransition('DITERBITKAN', 'MENGETAHUI', 'CEO/Direktur').ok, false);
+  assert.equal(validateDailyProgressTransition('DITERBITKAN', 'DIPERIKSA', 'Clerk').ok, false);
+  assert.equal(validateDailyProgressTransition('DITERBITKAN', 'DIPERIKSA', 'Viewer/Pengamat').ok, false);
+  assert.equal(validateDailyProgressTransition('DITERBITKAN', 'DIPERIKSA', 'Foreman').ok, true);
+  assert.equal(validateDailyProgressTransition('DIPERIKSA', 'DISETUJUI', 'Spv.').ok, true);
+  assert.equal(validateDailyProgressTransition('DISETUJUI', 'MENGETAHUI', 'CEO/Direktur').ok, true);
+  assert.equal(validateDailyProgressTransition('MENGETAHUI', 'DIPERIKSA', 'Foreman').ok, false);
 });

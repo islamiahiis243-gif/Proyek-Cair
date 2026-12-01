@@ -1029,10 +1029,10 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {[
-                    { key: 'toolbox_meeting_done', label: 'Toolbox Meeting / P5M' },
+                    { key: 'toolbox_meeting_done', label: 'Pengarahan K3 Pagi (P5M)' },
                     { key: 'apd_wajib_lengkap', label: 'APD Wajib Lengkap' },
                     { key: 'izin_kerja_ptw_aktif', label: 'Izin Kerja (PTW) Aktif' },
-                    { key: 'housekeeping_baik', label: 'Housekeeping Rapi' },
+                    { key: 'housekeeping_baik', label: 'Kebersihan & Kerapian Area' },
                   ].map((chk) => (
                     <label
                       key={chk.key}
@@ -1263,7 +1263,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Rencana Kerja Esok Hari (Look-Ahead)
+                    Rencana Kerja Esok Hari
                   </h3>
                   {!readOnly && (
                     <button

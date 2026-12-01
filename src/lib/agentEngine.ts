@@ -349,6 +349,20 @@ export function parseAgentQuery(rawQuery: string, context: AgentContextSnapshot)
         data: { targetView: 'procurement' }
       };
     }
+    if (
+      text.includes('laporan harian') ||
+      text.includes('progres harian') ||
+      text.includes('progress harian') ||
+      text.includes('permohonan klien')
+    ) {
+      return {
+        type: 'NAVIGATE',
+        confidence: 0.96,
+        spokenResponse: 'Membuka modul Laporan Progres Harian & Permohonan Klien.',
+        actionRequired: false,
+        data: { targetView: 'daily-progress' }
+      };
+    }
     if (text.includes('laporan') || text.includes('berita acara') || text.includes('dokumen')) {
       return {
         type: 'NAVIGATE',

@@ -22,6 +22,7 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   MUTASI_STOK: 'Berita Acara Mutasi Barang',
   MUTASI_KAS: 'Berita Acara Mutasi Dana',
   PO_PENGADAAN: 'Surat Pesanan (PO Toko)',
+  LAPORAN_HARIAN: 'Laporan Progres Harian (13 Poin)',
   GABUNGAN_PROYEK: 'Laporan Proyek Terpadu',
   INVENTARIS_LENGKAP: 'Laporan Inventaris Lengkap',
 };
@@ -52,6 +53,7 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
 }) => {
   const {
     documents,
+    dailyProgressReports,
     verifyingDocId,
     setVerifyingDocId,
     setCurrentView,
@@ -69,10 +71,41 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
   const canReadDocuments = Boolean(activeProject?.permissions.includes('document.read') ?? true);
 
   // Saring arsip sesuai sudut pandang pihak aktif (Pengamat/Klien tidak pernah bisa membuka MUTASI_KAS / KONTRAKTOR)
-  const visibleDocuments = useMemo(
-    () => filterDocumentsForPov(documents, isViewer || !canViewFinancials ? 'KLIEN' : 'KONTRAKTOR'),
-    [documents, isViewer, canViewFinancials]
-  );
+  // Sertakan juga Laporan Progres Harian yang sudah sah TTE / aktif agar kode QR PROYEKCAIR-LPH terverifikasi mulus
+  const visibleDocuments = useMemo(() => {
+    const baseDocs = filterDocumentsForPov(
+      documents,
+      isViewer || !canViewFinancials ? 'KLIEN' : 'KONTRAKTOR'
+    );
+    const dailyDocs: DokumenLaporan[] = (dailyProgressReports || []).map((r) => ({
+      id: r.report_no,
+      db_id: r.id,
+      judul: `Laporan Progres Harian · ${r.report_date}${r.day_number ? ` (Hari ke-${r.day_number})` : ''}`,
+      jenis: 'LAPORAN_HARIAN' as any,
+      status: r.is_batal ? 'REVOKED' : 'ISSUED',
+      periode_awal: r.report_date,
+      periode_akhir: r.report_date,
+      dibuat_pada: r.created_at || `${r.report_date}T00:00:00Z`,
+      penandatangan_nama: r.created_by_name || 'Pelaksana Lapangan',
+      penandatangan_jabatan: 'Pelaksana Lapangan',
+      penandatangan_email: '',
+      hash_keamanan: r.tte_qr_code || '',
+      total_transaksi: (r.work_items?.length || 0) + (r.client_requests?.length || 0),
+      ringkasan_nilai_rp: 0,
+      qr_payload: r.tte_qr_code || r.report_no,
+      lifecycle_status: r.is_batal ? 'REVOKED' : 'ACTIVE',
+      revoked_at: r.is_batal ? r.updated_at || r.created_at || null : null,
+      audience_pov: 'UMUM',
+      status_dokumen: r.status_dokumen,
+      diperiksa_oleh: r.diperiksa_oleh,
+      disetujui_oleh: r.disetujui_oleh,
+      mengetahui_oleh: r.mengetahui_oleh,
+      tte_qr_code: r.tte_qr_code,
+      is_batal: r.is_batal,
+      alasan_batal_ganti: r.alasan_batal,
+    }));
+    return [...baseDocs, ...dailyDocs];
+  }, [documents, dailyProgressReports, isViewer, canViewFinancials]);
 
   const [inputSearchDoc, setInputSearchDoc] = useState('');
   const [searchError, setSearchError] = useState('');
@@ -91,7 +124,7 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
     if (!docQuery) return;
 
     const localFound = visibleDocuments.find(
-      (d) => d.id === docQuery || d.db_id === docQuery
+      (d) => d.id === docQuery || d.db_id === docQuery || d.tte_qr_code === docQuery
     );
     if (localFound) return;
 
@@ -167,7 +200,12 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
   const currentDoc =
     publicDocMapped ||
     (verifyingDocId
-      ? visibleDocuments.find((d) => d.id === verifyingDocId || d.db_id === verifyingDocId) || null
+      ? visibleDocuments.find(
+          (d) =>
+            d.id === verifyingDocId ||
+            d.db_id === verifyingDocId ||
+            d.tte_qr_code === verifyingDocId
+        ) || null
       : visibleDocuments[0] || null);
 
   const activeDocId = currentDoc?.id || '';

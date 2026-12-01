@@ -33,6 +33,7 @@ import {
   DailyProgressKpiSummary,
   evaluateDailyReportRow,
   summarizeDailyProgressMetrics,
+  validateDailyProgressTransition,
 } from '../lib/dailyProgressEngine';
 import {
   getStoredConfig,
@@ -2949,6 +2950,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!client) {
         return { success: false, message: 'Koneksi Supabase belum aktif.' };
       }
+      if (input.id) {
+        const existing = dailyProgressReports.find((r) => r.id === input.id);
+        if (existing && (existing.is_batal || existing.status_dokumen === 'MENGETAHUI')) {
+          return {
+            success: false,
+            message: 'Laporan yang sudah disahkan (TTE) atau dibatalkan terkunci dan tidak dapat diubah.',
+          };
+        }
+      }
 
       const nowIso = new Date().toISOString();
       const actorName = user.name || activeRole || 'Pelaksana';
@@ -3010,6 +3020,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const target = dailyProgressReports.find((r) => r.id === reportId);
       if (!target) return { success: false, message: 'Laporan tidak ditemukan.' };
       if (target.is_batal) return { success: false, message: 'Laporan sudah dibatalkan.' };
+      const transitionCheck = validateDailyProgressTransition(
+        target.status_dokumen,
+        nextStatus,
+        activeRole,
+        rolePermissions
+      );
+      if (!transitionCheck.ok) {
+        return { success: false, message: transitionCheck.reason || 'Transisi pengesahan ditolak.' };
+      }
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
