@@ -111,13 +111,13 @@ const MODULES: ModuleItem[] = [
     id: 'daily-progress-report',
     title: 'Laporan Progres Harian',
     category: 'Progres & Lapangan Harian',
-    status: 'UPCOMING',
-    badge: 'Tahap 2 (Segera Hadir)',
+    status: 'ACTIVE',
+    badge: 'Aktif & Siap Pakai',
     icon: HardHat,
     color: 'rose',
     description:
-      'Penyusunan Laporan Harian Konstruksi (standar PUPR/SMKK): capaian fisik tertaut BOQ, tenaga kerja, status alat, log cuaca, kendala & mitigasi, K3, lampiran foto lapangan, hingga PDF pengesahan TTE QR.',
-    actionView: null
+      'Penyusunan Laporan Harian Konstruksi (13 poin standar PUPR/SMKK): capaian fisik tertaut BOQ, tenaga kerja, peralatan, log material otomatis dari gudang, K3, cuaca, kendala, foto lapangan, permohonan ke klien, hingga PDF pengesahan TTE QR.',
+    actionView: 'daily-progress'
   },
   {
     id: 'progress-billing',

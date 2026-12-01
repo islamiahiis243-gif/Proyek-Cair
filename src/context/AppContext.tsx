@@ -26,7 +26,14 @@ import {
   PurchaseOrderItem,
   SupplierStore,
   CustomRolePermissions,
+  DailyProgressReport,
+  DailyClientRequestStatus,
 } from '../types';
+import {
+  DailyProgressKpiSummary,
+  evaluateDailyReportRow,
+  summarizeDailyProgressMetrics,
+} from '../lib/dailyProgressEngine';
 import {
   getStoredConfig,
   getStoredUser,
@@ -183,6 +190,27 @@ interface AppContextType {
   supplierStores: SupplierStore[];
   documents: DokumenLaporan[];
   projectReceipts: ProjectReceipt[];
+  dailyProgressReports: DailyProgressReport[];
+  dailyProgressSchemaReady: boolean;
+  dailyProgressKpi: DailyProgressKpiSummary;
+  pendingDailyProgressApprovalCount: number;
+  saveDailyProgressReport: (
+    input: Omit<DailyProgressReport, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> & { id?: string }
+  ) => Promise<{ success: boolean; message: string; report?: DailyProgressReport }>;
+  advanceDailyProgressWorkflow: (
+    reportId: string,
+    nextStatus: StatusDokumenWorkflow
+  ) => Promise<{ success: boolean; message: string }>;
+  updateDailyClientRequestStatus: (
+    reportId: string,
+    requestId: string,
+    status: DailyClientRequestStatus,
+    tanggapanKlien?: string
+  ) => Promise<{ success: boolean; message: string }>;
+  batalDailyProgressReport: (
+    reportId: string,
+    reason: string
+  ) => Promise<{ success: boolean; message: string }>;
   refreshProjectReceipts: () => Promise<void>;
   saveProjectStore: (store: Partial<SupplierStore> & { nama_toko: string }) => Promise<{ success: boolean; message: string; store?: SupplierStore | null }>;
   createPurchaseOrder: (input: CreatePurchaseOrderInput) => Promise<{ success: boolean; message: string; po?: PurchaseOrder }>;
@@ -507,6 +535,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [supplierStores, setSupplierStores] = useState<SupplierStore[]>([]);
   const [documents, setDocuments] = useState<DokumenLaporan[]>([]);
   const [projectReceipts, setProjectReceipts] = useState<ProjectReceipt[]>([]);
+  const [dailyProgressReports, setDailyProgressReports] = useState<DailyProgressReport[]>([]);
+  const [dailyProgressSchemaReady, setDailyProgressSchemaReady] = useState<boolean>(true);
 
   const cashWriteAccess = appMode === 'IMPERSONATE'
     ? rolePermissions.canIssue
@@ -1103,6 +1133,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStockMutations(stockRows.reverse());
     setCashMutations(cashRows.reverse());
     setDocuments(docRows);
+
+    // Muat Laporan Progres Harian (tahan banting terhadap PGRST205 bila migrasi SQL belum diterapkan di cloud)
+    try {
+      const { data: dprRows, error: dprErr } = await client
+        .from('daily_progress_reports')
+        .select('*')
+        .eq('project_id', activeProjectId)
+        .order('report_date', { ascending: false })
+        .order('created_at', { ascending: false });
+
+      if (dprErr) {
+        const isMissingTable =
+          dprErr.code === 'PGRST205' ||
+          dprErr.code === '42P01' ||
+          /daily_progress_reports/i.test(dprErr.message || '');
+        if (isMissingTable) {
+          setDailyProgressSchemaReady(false);
+          try {
+            const localRaw = localStorage.getItem(`pc_daily_progress_fallback_${activeProjectId}`);
+            setDailyProgressReports(localRaw ? JSON.parse(localRaw) : []);
+          } catch {
+            setDailyProgressReports([]);
+          }
+        } else {
+          setDailyProgressReports([]);
+        }
+      } else {
+        setDailyProgressSchemaReady(true);
+        const mappedDpr: DailyProgressReport[] = (dprRows || []).map((r: any) => ({
+          id: r.id,
+          workspace_id: r.workspace_id || undefined,
+          project_id: r.project_id,
+          report_date: r.report_date,
+          report_no: r.report_no,
+          day_number: r.day_number ?? null,
+          location: r.location || undefined,
+          overall_status: r.overall_status || 'LANCAR',
+          executive_summary: r.executive_summary || '',
+          work_items: Array.isArray(r.work_items) ? r.work_items : [],
+          manpower_logs: Array.isArray(r.manpower_logs) ? r.manpower_logs : [],
+          equipment_logs: Array.isArray(r.equipment_logs) ? r.equipment_logs : [],
+          issues_logs: Array.isArray(r.issues_logs) ? r.issues_logs : [],
+          hse_data: r.hse_data && typeof r.hse_data === 'object' ? r.hse_data : {},
+          weather_logs: Array.isArray(r.weather_logs) ? r.weather_logs : [],
+          next_day_plan: Array.isArray(r.next_day_plan) ? r.next_day_plan : [],
+          photo_attachments: Array.isArray(r.photo_attachments) ? r.photo_attachments : [],
+          client_requests: Array.isArray(r.client_requests) ? r.client_requests : [],
+          status_dokumen: (r.status_dokumen as StatusDokumenWorkflow) || 'DITERBITKAN',
+          created_by: r.created_by || undefined,
+          created_by_name: r.created_by_name || undefined,
+          diperiksa_oleh: r.diperiksa_oleh || undefined,
+          disetujui_oleh: r.disetujui_oleh || undefined,
+          mengetahui_oleh: r.mengetahui_oleh || undefined,
+          client_acknowledged_by: r.client_acknowledged_by || undefined,
+          client_acknowledged_at: r.client_acknowledged_at || undefined,
+          tte_qr_code: r.tte_qr_code || undefined,
+          is_batal: Boolean(r.is_batal),
+          alasan_batal: r.alasan_batal || undefined,
+          created_at: r.created_at || undefined,
+          updated_at: r.updated_at || undefined,
+        }));
+        setDailyProgressReports(mappedDpr);
+      }
+    } catch {
+      setDailyProgressSchemaReady(false);
+    }
+
     setDataError(null);
     setDataReady(true);
   };
@@ -2844,11 +2941,252 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [documents, activeRole, rolePermissions]
   );
 
+  const dailyProgressKpi = useMemo(
+    () => summarizeDailyProgressMetrics(dailyProgressReports),
+    [dailyProgressReports]
+  );
+
+  const pendingDailyProgressApprovalCount = useMemo(() => {
+    if (activeRole === 'Viewer/Pengamat') return 0;
+    return dailyProgressReports.filter((r) => {
+      const action = evaluateDailyReportRow(r, activeRole, rolePermissions);
+      return action.type === 'PERIKSA' || action.type === 'SETUJUI' || action.type === 'SAHKAN';
+    }).length;
+  }, [dailyProgressReports, activeRole, rolePermissions]);
+
+  const persistDailyProgressFallback = useCallback(
+    (nextList: DailyProgressReport[]) => {
+      setDailyProgressReports(nextList);
+      try {
+        if (activeProjectId) {
+          localStorage.setItem(`pc_daily_progress_fallback_${activeProjectId}`, JSON.stringify(nextList));
+        }
+      } catch {}
+    },
+    [activeProjectId]
+  );
+
+  const saveDailyProgressReport = useCallback(
+    async (
+      input: Omit<DailyProgressReport, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> & {
+        id?: string;
+      }
+    ): Promise<{ success: boolean; message: string; report?: DailyProgressReport }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Viewer/Pengamat hanya dapat melihat dan mengunduh laporan.' };
+      }
+      if (!activeProjectId) {
+        return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      }
+
+      const nowIso = new Date().toISOString();
+      const actorName = user.name || activeRole || 'Pelaksana';
+
+      const payload: Record<string, any> = {
+        workspace_id: activeWorkspaceId || null,
+        project_id: activeProjectId,
+        report_date: input.report_date,
+        report_no: input.report_no,
+        day_number: input.day_number ?? null,
+        location: input.location || null,
+        overall_status: input.overall_status || 'LANCAR',
+        executive_summary: input.executive_summary || '',
+        work_items: input.work_items || [],
+        manpower_logs: input.manpower_logs || [],
+        equipment_logs: input.equipment_logs || [],
+        issues_logs: input.issues_logs || [],
+        hse_data: input.hse_data || {},
+        weather_logs: input.weather_logs || [],
+        next_day_plan: input.next_day_plan || [],
+        photo_attachments: input.photo_attachments || [],
+        client_requests: input.client_requests || [],
+        status_dokumen: input.status_dokumen || 'DITERBITKAN',
+        created_by: user.id || null,
+        created_by_name: input.created_by_name || actorName,
+        updated_at: nowIso,
+      };
+
+      const client = getSupabaseClient();
+      if (!client || !dailyProgressSchemaReady) {
+        const localId = input.id || `dpr-local-${Date.now()}`;
+        const localReport: DailyProgressReport = {
+          ...(payload as any),
+          id: localId,
+          created_at: nowIso,
+        };
+        const nextList = input.id
+          ? dailyProgressReports.map((r) => (r.id === input.id ? { ...r, ...localReport } : r))
+          : [localReport, ...dailyProgressReports];
+        persistDailyProgressFallback(nextList);
+        return {
+          success: true,
+          message: input.id
+            ? 'Laporan harian diperbarui (penyimpanan lokal sementara).'
+            : 'Laporan harian tersimpan (penyimpanan lokal sementara sampai migrasi SQL dijalankan).',
+          report: localReport,
+        };
+      }
+
+      try {
+        if (input.id) {
+          const { data, error } = await client
+            .from('daily_progress_reports')
+            .update(payload)
+            .eq('id', input.id)
+            .select()
+            .single();
+          if (error) throw error;
+          await refreshData();
+          return { success: true, message: 'Laporan Progres Harian berhasil diperbarui.', report: data as DailyProgressReport };
+        } else {
+          const { data, error } = await client
+            .from('daily_progress_reports')
+            .insert(payload)
+            .select()
+            .single();
+          if (error) throw error;
+          await refreshData();
+          return { success: true, message: 'Laporan Progres Harian berhasil diterbitkan.', report: data as DailyProgressReport };
+        }
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal menyimpan Laporan Progres Harian.' };
+      }
+    },
+    [activeRole, activeProjectId, activeWorkspaceId, user, dailyProgressSchemaReady, dailyProgressReports, persistDailyProgressFallback]
+  );
+
+  const advanceDailyProgressWorkflow = useCallback(
+    async (reportId: string, nextStatus: StatusDokumenWorkflow): Promise<{ success: boolean; message: string }> => {
+      const target = dailyProgressReports.find((r) => r.id === reportId);
+      if (!target) return { success: false, message: 'Laporan tidak ditemukan.' };
+      if (target.is_batal) return { success: false, message: 'Laporan sudah dibatalkan.' };
+
+      const actorStamp = `${user.name || activeRole} (${activeRole})`;
+      const updates: Partial<DailyProgressReport> = {
+        status_dokumen: nextStatus,
+        updated_at: new Date().toISOString(),
+      };
+      if (nextStatus === 'DIPERIKSA') updates.diperiksa_oleh = actorStamp;
+      if (nextStatus === 'DISETUJUI') updates.disetujui_oleh = actorStamp;
+      if (nextStatus === 'MENGETAHUI') {
+        updates.mengetahui_oleh = actorStamp;
+        const hash = await computeDeterministicSha256({
+          report_no: target.report_no,
+          report_date: target.report_date,
+          project_id: target.project_id,
+          actorStamp,
+        });
+        updates.tte_qr_code = `PROYEKCAIR-LPH:${target.report_no}:${hash.slice(0, 12).toUpperCase()}`;
+      }
+
+      const client = getSupabaseClient();
+      if (!client || !dailyProgressSchemaReady) {
+        const nextList = dailyProgressReports.map((r) => (r.id === reportId ? { ...r, ...updates } : r));
+        persistDailyProgressFallback(nextList);
+        return { success: true, message: `Status laporan diperbarui menjadi ${nextStatus}.` };
+      }
+
+      try {
+        const { error } = await client
+          .from('daily_progress_reports')
+          .update(updates)
+          .eq('id', reportId);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: `Status laporan berhasil dinaikkan ke ${nextStatus}.` };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal memproses pengesahan laporan.' };
+      }
+    },
+    [dailyProgressReports, user, activeRole, dailyProgressSchemaReady, persistDailyProgressFallback]
+  );
+
+  const updateDailyClientRequestStatus = useCallback(
+    async (
+      reportId: string,
+      requestId: string,
+      status: DailyClientRequestStatus,
+      tanggapanKlien?: string
+    ): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Viewer/Pengamat hanya dapat melihat status permohonan.' };
+      }
+      const target = dailyProgressReports.find((r) => r.id === reportId);
+      if (!target) return { success: false, message: 'Laporan tidak ditemukan.' };
+
+      const updatedRequests = (target.client_requests || []).map((req) =>
+        req.id === requestId
+          ? { ...req, status, tanggapan_klien: tanggapanKlien ?? req.tanggapan_klien }
+          : req
+      );
+
+      const client = getSupabaseClient();
+      if (!client || !dailyProgressSchemaReady) {
+        const nextList = dailyProgressReports.map((r) =>
+          r.id === reportId ? { ...r, client_requests: updatedRequests, updated_at: new Date().toISOString() } : r
+        );
+        persistDailyProgressFallback(nextList);
+        return { success: true, message: 'Status permohonan ke klien diperbarui.' };
+      }
+
+      try {
+        const { error } = await client
+          .from('daily_progress_reports')
+          .update({ client_requests: updatedRequests, updated_at: new Date().toISOString() })
+          .eq('id', reportId);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Status permohonan ke klien berhasil diperbarui.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal memperbarui status permohonan.' };
+      }
+    },
+    [activeRole, dailyProgressReports, dailyProgressSchemaReady, persistDailyProgressFallback]
+  );
+
+  const batalDailyProgressReport = useCallback(
+    async (reportId: string, reason: string): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Viewer/Pengamat tidak dapat membatalkan laporan.' };
+      }
+      const cleanReason = reason.trim();
+      if (!cleanReason) return { success: false, message: 'Alasan pembatalan wajib diisi.' };
+
+      const updates = {
+        is_batal: true,
+        status_dokumen: 'BATAL' as StatusDokumenWorkflow,
+        alasan_batal: cleanReason,
+        updated_at: new Date().toISOString(),
+      };
+
+      const client = getSupabaseClient();
+      if (!client || !dailyProgressSchemaReady) {
+        const nextList = dailyProgressReports.map((r) => (r.id === reportId ? { ...r, ...updates } : r));
+        persistDailyProgressFallback(nextList);
+        return { success: true, message: 'Laporan dibatalkan dan disimpan sebagai arsip audit.' };
+      }
+
+      try {
+        const { error } = await client
+          .from('daily_progress_reports')
+          .update(updates)
+          .eq('id', reportId);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Laporan berhasil dibatalkan (arsip audit tetap terjaga).' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal membatalkan laporan.' };
+      }
+    },
+    [activeRole, dailyProgressReports, dailyProgressSchemaReady, persistDailyProgressFallback]
+  );
+
   const pendingApprovalCount =
     pendingStockApprovalCount +
     pendingCashApprovalCount +
     pendingPoApprovalCount +
-    pendingDocumentApprovalCount;
+    pendingDocumentApprovalCount +
+    pendingDailyProgressApprovalCount;
 
   const cashActionBadgeCount = useMemo(() => {
     if (activeRole === 'Viewer/Pengamat') return 0;
@@ -2882,6 +3220,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         supplierStores,
         documents,
         projectReceipts,
+        dailyProgressReports,
+        dailyProgressSchemaReady,
+        dailyProgressKpi,
+        pendingDailyProgressApprovalCount,
+        saveDailyProgressReport,
+        advanceDailyProgressWorkflow,
+        updateDailyClientRequestStatus,
+        batalDailyProgressReport,
         refreshProjectReceipts,
         saveProjectStore,
         createPurchaseOrder,

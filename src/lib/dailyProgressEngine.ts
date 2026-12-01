@@ -1,0 +1,500 @@
+import {
+  CustomRolePermissions,
+  DailyClientRequest,
+  DailyClientRequestCategory,
+  DailyClientRequestStatus,
+  DailyEquipmentStatus,
+  DailyHseChecklist,
+  DailyHseStatus,
+  DailyNextPlanItem,
+  DailyOverallStatus,
+  DailyProgressReport,
+  DailyWeatherCondition,
+  DailyWorkItem,
+  DailyWorkStatus,
+  ImpersonateRole,
+  MutasiBarang,
+  StatusDokumenWorkflow,
+} from '../types';
+
+export interface DailyMaterialLogSummaryItem {
+  nama_barang: string;
+  satuan: string;
+  qty_masuk: number;
+  qty_keluar: number;
+  sumber_label: string;
+  catatan_ringkas: string;
+}
+
+export interface DailyMaterialDaySummary {
+  reportDate: string;
+  totalMasukEvents: number;
+  totalKeluarEvents: number;
+  items: DailyMaterialLogSummaryItem[];
+}
+
+export interface DailyProgressKpiSummary {
+  totalReports: number;
+  latestReportDate: string | null;
+  pendingApprovalCount: number;
+  openClientRequestsCount: number;
+  urgentClientRequestsCount: number;
+  zeroIncidentDays: number;
+  totalManHoursLatest: number;
+  totalWorkersLatest: number;
+}
+
+export interface DailyReportSmartAction {
+  type: 'PERIKSA' | 'SETUJUI' | 'SAHKAN' | 'UNDUH_PDF' | 'DETAIL';
+  label: string;
+  nextStatus?: StatusDokumenWorkflow;
+  tone: 'amber' | 'indigo' | 'emerald' | 'slate';
+  hint: string;
+}
+
+export interface OpenClientRequestAggregate {
+  reportId: string;
+  reportNo: string;
+  reportDate: string;
+  request: DailyClientRequest;
+}
+
+export const OVERALL_STATUS_META: Record<
+  DailyOverallStatus,
+  { label: string; shortLabel: string; badgeClass: string }
+> = {
+  LANCAR: {
+    label: 'Lancar Sesuai Rencana',
+    shortLabel: 'Lancar',
+    badgeClass: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
+  },
+  ADA_HAMBATAN: {
+    label: 'Ada Hambatan Terkendali',
+    shortLabel: 'Ada Hambatan',
+    badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
+  },
+  KRITIS: {
+    label: 'Kritis / Perlu Eskalasi',
+    shortLabel: 'Kritis',
+    badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30',
+  },
+};
+
+export const WORK_STATUS_LABEL: Record<DailyWorkStatus, string> = {
+  SELESAI: 'Selesai',
+  BERJALAN: 'Berjalan',
+  TERTUNDA: 'Tertunda',
+};
+
+export const EQUIPMENT_STATUS_LABEL: Record<DailyEquipmentStatus, string> = {
+  BEROPERASI: 'Beroperasi',
+  STANDBY: 'Siaga (Standby)',
+  RUSAK: 'Rusak / Perbaikan',
+};
+
+export const HSE_STATUS_LABEL: Record<DailyHseStatus, string> = {
+  NIHIL_KECELAKAAN: 'Nihil Kecelakaan (Zero Accident)',
+  NEAR_MISS: 'Hampir Celaka (Near Miss)',
+  INSIDEN: 'Ada Insiden K3',
+};
+
+export const WEATHER_CONDITION_LABEL: Record<DailyWeatherCondition, string> = {
+  CERAH: 'Cerah',
+  BERAWAN: 'Berawan',
+  HUJAN_RINGAN: 'Hujan Ringan',
+  HUJAN_DERAS: 'Hujan Deras',
+  ANGIN_KENCANG: 'Angin Kencang',
+};
+
+export const CLIENT_REQUEST_CATEGORY_LABEL: Record<DailyClientRequestCategory, string> = {
+  MATERIAL_JATAH_KLIEN: 'Material Jatah Klien',
+  PEMINJAMAN_ALAT: 'Peminjaman / Dukungan Alat',
+  IZIN_KERJA_PTW: 'Izin Kerja (PTW) & Akses Area',
+  KEPUTUSAN_TEKNIS: 'Keputusan Teknis / Revisi',
+  LAINNYA: 'Permohonan Lainnya',
+};
+
+export const CLIENT_REQUEST_STATUS_LABEL: Record<DailyClientRequestStatus, string> = {
+  DIAJUKAN: 'Diajukan',
+  DIPROSES: 'Diproses Klien',
+  DISETUJUI: 'Disetujui / Terpenuhi',
+  DITOLAK: 'Ditolak / Ditunda',
+};
+
+export function createDefaultHseChecklist(): DailyHseChecklist {
+  return {
+    status_k3: 'NIHIL_KECELAKAAN',
+    toolbox_meeting_done: true,
+    apd_wajib_lengkap: true,
+    izin_kerja_ptw_aktif: true,
+    housekeeping_baik: true,
+    standar_k3_proyek: 'Standar K3 Konstruksi (SMKK / PUPR)',
+    catatan_k3_mutu: '',
+  };
+}
+
+/**
+ * Menghasilkan nomor referensi laporan harian standar & multi-tenant.
+ * Format: LPH-{PROJECT_CODE}-{YYYYMMDD}-{SEQ}
+ */
+export function generateDailyReportNo(
+  existingReports: DailyProgressReport[],
+  reportDate: string,
+  projectCode?: string
+): string {
+  const cleanCode = (projectCode || 'PRY')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6) || 'PRY';
+  const datePart = (reportDate || new Date().toISOString().slice(0, 10)).replace(/-/g, '').slice(0, 8);
+  const prefix = `LPH-${cleanCode}-${datePart}-`;
+
+  let maxSeq = 0;
+  for (const r of existingReports) {
+    if (r.report_no?.startsWith(prefix)) {
+      const tail = Number(r.report_no.slice(prefix.length));
+      if (Number.isFinite(tail) && tail > maxSeq) maxSeq = tail;
+    }
+  }
+  const nextSeq = String(maxSeq + 1).padStart(2, '0');
+  return `${prefix}${nextSeq}`;
+}
+
+/**
+ * Menghitung nomor hari kalender laporan berikutnya berdasarkan laporan aktif sebelumnya.
+ */
+export function suggestNextDayNumber(existingReports: DailyProgressReport[]): number {
+  const active = existingReports.filter((r) => !r.is_batal);
+  if (active.length === 0) return 1;
+  const maxDay = active.reduce((max, r) => Math.max(max, Number(r.day_number) || 0), 0);
+  return maxDay > 0 ? maxDay + 1 : active.length + 1;
+}
+
+/**
+ * Poin #6: Menarik otomatis log material masuk & terpakai pada tanggal laporan
+ * dari modul Mutasi Barang (zero duplicate input, 100% aman untuk POV Klien — tanpa harga beli).
+ */
+export function extractDailyMaterialSummary(
+  stockMutations: MutasiBarang[],
+  reportDate: string,
+  clientName?: string
+): DailyMaterialDaySummary {
+  const targetDate = (reportDate || '').slice(0, 10);
+  const clientLabel = (clientName || 'Klien').trim();
+  const byKey = new Map<
+    string,
+    {
+      nama_barang: string;
+      satuan: string;
+      qty_masuk: number;
+      qty_keluar: number;
+      sources: Set<string>;
+      purposes: Set<string>;
+    }
+  >();
+
+  let totalMasukEvents = 0;
+  let totalKeluarEvents = 0;
+
+  for (const m of stockMutations || []) {
+    if (m.is_batal || m.is_ganti) continue;
+    const txDate = (m.tanggal || '').slice(0, 10);
+    if (!targetDate || txDate !== targetDate) continue;
+
+    const name = (m.nama_barang || 'Material').trim();
+    const uom = (m.satuan || 'Unit').trim();
+    const key = `${name.toLowerCase()}__${uom.toLowerCase()}`;
+
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = {
+        nama_barang: name,
+        satuan: uom,
+        qty_masuk: 0,
+        qty_keluar: 0,
+        sources: new Set<string>(),
+        purposes: new Set<string>(),
+      };
+      byKey.set(key, entry);
+    }
+
+    const qty = Number(m.jumlah) || 0;
+    if (m.jenis === 'MASUK') {
+      entry.qty_masuk = Number((entry.qty_masuk + qty).toFixed(3));
+      totalMasukEvents += 1;
+      if (m.asal_barang === 'KLIEN' || m.owner_type === 'KLIEN' || m.owner_type === 'IMK') {
+        entry.sources.add(`Jatah ${clientLabel}`);
+      } else {
+        entry.sources.add('Pasokan Kontraktor');
+      }
+    } else if (m.jenis === 'KELUAR') {
+      entry.qty_keluar = Number((entry.qty_keluar + qty).toFixed(3));
+      totalKeluarEvents += 1;
+      if (m.tujuan_keperluan?.trim()) {
+        entry.purposes.add(m.tujuan_keperluan.trim());
+      }
+    }
+  }
+
+  const items: DailyMaterialLogSummaryItem[] = Array.from(byKey.values())
+    .sort((a, b) => a.nama_barang.localeCompare(b.nama_barang, 'id'))
+    .map((e) => ({
+      nama_barang: e.nama_barang,
+      satuan: e.satuan,
+      qty_masuk: e.qty_masuk,
+      qty_keluar: e.qty_keluar,
+      sumber_label: Array.from(e.sources).join(', ') || 'Gudang Proyek',
+      catatan_ringkas: Array.from(e.purposes).slice(0, 2).join('; ') || '-',
+    }));
+
+  return {
+    reportDate: targetDate,
+    totalMasukEvents,
+    totalKeluarEvents,
+    items,
+  };
+}
+
+/**
+ * Smart Carry-Over: menarik otomatis pekerjaan tertunda/berjalan (< 100%)
+ * dan permohonan klien (Poin #13) yang belum selesai dari laporan terakhir
+ * agar tidak ada pekerjaan atau permohonan yang terlupakan esok harinya.
+ */
+export function carryOverOpenItemsFromPreviousReport(
+  previousReport: DailyProgressReport | null | undefined
+): {
+  carryOverWorkPlans: DailyNextPlanItem[];
+  carryOverClientRequests: DailyClientRequest[];
+  suggestedWorkItems: DailyWorkItem[];
+} {
+  if (!previousReport || previousReport.is_batal) {
+    return {
+      carryOverWorkPlans: [],
+      carryOverClientRequests: [],
+      suggestedWorkItems: [],
+    };
+  }
+
+  const carryOverWorkPlans: DailyNextPlanItem[] = [];
+  const suggestedWorkItems: DailyWorkItem[] = [];
+
+  // 1. Tarik dari rencana esok hari milik laporan kemarin -> jadi daftar pekerjaan hari ini
+  for (const plan of previousReport.next_day_plan || []) {
+    if (!plan.rencana_pekerjaan?.trim()) continue;
+    suggestedWorkItems.push({
+      id: `work-co-${Math.random().toString(36).slice(2, 8)}`,
+      area_zona: plan.area_zona || 'Area Proyek',
+      uraian_pekerjaan: plan.rencana_pekerjaan,
+      target_rencana: plan.target_output || '',
+      realisasi_volume: 0,
+      satuan: 'ls',
+      progress_persen: 0,
+      status: 'BERJALAN',
+      catatan: 'Tindak lanjut rencana kerja kemarin',
+    });
+  }
+
+  // 2. Tarik pekerjaan kemarin yang masih BERJALAN / TERTUNDA (< 100%)
+  for (const w of previousReport.work_items || []) {
+    if (w.status === 'TERTUNDA' || (w.status === 'BERJALAN' && (Number(w.progress_persen) || 0) < 100)) {
+      carryOverWorkPlans.push({
+        id: `plan-co-${Math.random().toString(36).slice(2, 8)}`,
+        area_zona: w.area_zona,
+        rencana_pekerjaan: `Lanjutan: ${w.uraian_pekerjaan}`,
+        target_output: w.target_rencana || `Sisa progres dari ${w.progress_persen || 0}%`,
+        dari_carry_over: true,
+      });
+    }
+  }
+
+  // 3. Tarik Permohonan ke Klien (Poin #13) yang statusnya masih DIAJUKAN / DIPROSES
+  const carryOverClientRequests: DailyClientRequest[] = (previousReport.client_requests || [])
+    .filter((req) => req.status === 'DIAJUKAN' || req.status === 'DIPROSES')
+    .map((req) => ({
+      ...req,
+      id: `req-co-${Math.random().toString(36).slice(2, 8)}`,
+      dari_carry_over: true,
+    }));
+
+  return {
+    carryOverWorkPlans,
+    carryOverClientRequests,
+    suggestedWorkItems,
+  };
+}
+
+/**
+ * Menghitung total pekerja & total jam kerja (man-hours) pada 1 laporan.
+ */
+export function computeManpowerTotals(report: DailyProgressReport): {
+  totalWorkers: number;
+  totalNormalHours: number;
+  totalOvertimeHours: number;
+  totalManHours: number;
+} {
+  let totalWorkers = 0;
+  let totalNormalHours = 0;
+  let totalOvertimeHours = 0;
+
+  for (const m of report.manpower_logs || []) {
+    const count = Math.max(0, Number(m.jumlah_orang) || 0);
+    const normal = Math.max(0, Number(m.jam_normal) || 0);
+    const ot = Math.max(0, Number(m.jam_lembur) || 0);
+    totalWorkers += count;
+    totalNormalHours += count * normal;
+    totalOvertimeHours += count * ot;
+  }
+
+  return {
+    totalWorkers,
+    totalNormalHours: Number(totalNormalHours.toFixed(1)),
+    totalOvertimeHours: Number(totalOvertimeHours.toFixed(1)),
+    totalManHours: Number((totalNormalHours + totalOvertimeHours).toFixed(1)),
+  };
+}
+
+/**
+ * Mengagregasi KPI utama modul Laporan Progres Harian.
+ */
+export function summarizeDailyProgressMetrics(
+  reports: DailyProgressReport[]
+): DailyProgressKpiSummary {
+  const active = (reports || [])
+    .filter((r) => !r.is_batal)
+    .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''));
+
+  const latest = active[0] || null;
+  const latestManpower = latest
+    ? computeManpowerTotals(latest)
+    : { totalWorkers: 0, totalManHours: 0 };
+
+  let pendingApprovalCount = 0;
+  let openClientRequestsCount = 0;
+  let urgentClientRequestsCount = 0;
+  let zeroIncidentDays = 0;
+
+  for (const r of active) {
+    if (r.status_dokumen === 'DITERBITKAN' || r.status_dokumen === 'DIPERIKSA' || r.status_dokumen === 'DISETUJUI') {
+      pendingApprovalCount += 1;
+    }
+    if ((r.hse_data?.status_k3 || 'NIHIL_KECELAKAAN') === 'NIHIL_KECELAKAAN') {
+      zeroIncidentDays += 1;
+    }
+    for (const req of r.client_requests || []) {
+      if (req.status === 'DIAJUKAN' || req.status === 'DIPROSES') {
+        openClientRequestsCount += 1;
+        if (req.prioritas === 'MENDESAK') urgentClientRequestsCount += 1;
+      }
+    }
+  }
+
+  return {
+    totalReports: active.length,
+    latestReportDate: latest?.report_date || null,
+    pendingApprovalCount,
+    openClientRequestsCount,
+    urgentClientRequestsCount,
+    zeroIncidentDays,
+    totalManHoursLatest: latestManpower.totalManHours,
+    totalWorkersLatest: latestManpower.totalWorkers,
+  };
+}
+
+/**
+ * Mengumpulkan semua Permohonan ke Klien (Poin #13) yang masih terbuka lintas laporan.
+ */
+export function collectOpenClientRequests(
+  reports: DailyProgressReport[]
+): OpenClientRequestAggregate[] {
+  const result: OpenClientRequestAggregate[] = [];
+  const active = (reports || [])
+    .filter((r) => !r.is_batal)
+    .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''));
+
+  for (const r of active) {
+    for (const req of r.client_requests || []) {
+      if (req.status === 'DIAJUKAN' || req.status === 'DIPROSES') {
+        result.push({
+          reportId: r.id,
+          reportNo: r.report_no,
+          reportDate: r.report_date,
+          request: req,
+        });
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Smart-Button per baris laporan sesuai peran & status workflow dokumen.
+ */
+export function evaluateDailyReportRow(
+  report: DailyProgressReport,
+  activeRole: ImpersonateRole,
+  rolePermissions?: CustomRolePermissions | null
+): DailyReportSmartAction {
+  if (report.is_batal || report.status_dokumen === 'BATAL') {
+    return {
+      type: 'DETAIL',
+      label: 'Lihat Arsip',
+      tone: 'slate',
+      hint: 'Laporan dibatalkan (arsip audit).',
+    };
+  }
+
+  const canCheck =
+    rolePermissions?.canCheck ?? (activeRole === 'Foreman' || activeRole === 'Spv.');
+  const canApprove =
+    rolePermissions?.canApprove ??
+    (activeRole === 'Spv.' || activeRole === 'Dept. Manager' || activeRole === 'KTT/Proj. Manager');
+  const canAcknowledge =
+    rolePermissions?.canAcknowledge ??
+    (activeRole === 'KTT/Proj. Manager' || activeRole === 'CEO/Direktur');
+
+  if (report.status_dokumen === 'DITERBITKAN' && canCheck) {
+    return {
+      type: 'PERIKSA',
+      label: 'Periksa Laporan',
+      nextStatus: 'DIPERIKSA',
+      tone: 'amber',
+      hint: 'Menunggu pemeriksaan lapangan sebelum diteruskan untuk persetujuan.',
+    };
+  }
+
+  if (report.status_dokumen === 'DIPERIKSA' && canApprove) {
+    return {
+      type: 'SETUJUI',
+      label: 'Setujui Laporan',
+      nextStatus: 'DISETUJUI',
+      tone: 'indigo',
+      hint: 'Sudah diperiksa — siap disetujui pimpinan lapangan.',
+    };
+  }
+
+  if (report.status_dokumen === 'DISETUJUI' && canAcknowledge) {
+    return {
+      type: 'SAHKAN',
+      label: 'Sahkan (TTE)',
+      nextStatus: 'MENGETAHUI',
+      tone: 'emerald',
+      hint: 'Finalisasi & terbitkan QR verifikasi resmi untuk Klien.',
+    };
+  }
+
+  if (report.status_dokumen === 'MENGETAHUI') {
+    return {
+      type: 'UNDUH_PDF',
+      label: 'Unduh PDF Resmi',
+      tone: 'emerald',
+      hint: 'Laporan telah disahkan penuh dan siap dikirim ke Klien.',
+    };
+  }
+
+  return {
+    type: 'DETAIL',
+    label: 'Buka Laporan',
+    tone: 'slate',
+    hint: 'Lihat rincian 13 poin laporan harian.',
+  };
+}

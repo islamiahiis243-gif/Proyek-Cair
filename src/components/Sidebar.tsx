@@ -5,6 +5,7 @@ import {
   Boxes,
   WalletCards,
   ShoppingBag,
+  ClipboardCheck,
   KeyRound,
   Building2,
   Settings,
@@ -90,6 +91,8 @@ export const Sidebar: React.FC = () => {
     pendingStockApprovalCount,
     pendingCashApprovalCount,
     pendingPoApprovalCount,
+    pendingDailyProgressApprovalCount,
+    dailyProgressKpi,
     user,
     canViewFinancials,
   } = useApp();
@@ -191,6 +194,15 @@ export const Sidebar: React.FC = () => {
         ? { text: `${procurementSummary.needOrderItemsCount} Pesan`, tone: 'amber' as BadgeTone }
         : null;
 
+    const dailyProgressBadge =
+      dailyProgressKpi.urgentClientRequestsCount > 0
+        ? { text: `${dailyProgressKpi.urgentClientRequestsCount} Mendesak`, tone: 'rose' as BadgeTone }
+        : pendingDailyProgressApprovalCount > 0
+        ? { text: `${pendingDailyProgressApprovalCount} Antrean`, tone: approvalRoleTone }
+        : dailyProgressKpi.openClientRequestsCount > 0
+        ? { text: `${dailyProgressKpi.openClientRequestsCount} Mohon`, tone: 'indigo' as BadgeTone }
+        : null;
+
     navItems = [
       { id: 'dashboard', label: 'Dasbor & Analitik', icon: LayoutDashboard },
       { id: 'rfin-b-input', label: 'Aktivasi RFIN-B', icon: KeyRound },
@@ -200,6 +212,13 @@ export const Sidebar: React.FC = () => {
         icon: Boxes,
         badge: stockBadge?.text || null,
         badgeTone: stockBadge?.tone,
+      },
+      {
+        id: 'daily-progress',
+        label: 'Laporan Harian',
+        icon: ClipboardCheck,
+        badge: dailyProgressBadge?.text || null,
+        badgeTone: dailyProgressBadge?.tone,
       },
       ...(hasFinancialAccess
         ? [

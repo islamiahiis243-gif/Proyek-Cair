@@ -414,3 +414,147 @@ export interface ProjectReceiptAlbumItem {
   status_verifikasi?: string;
   created_at?: string;
 }
+
+// ============================================================================
+// MODUL LAPORAN PROGRES HARIAN (13 POIN STANDAR KONSTRUKSI)
+// ============================================================================
+
+export type DailyOverallStatus = 'LANCAR' | 'ADA_HAMBATAN' | 'KRITIS';
+export type DailyWorkStatus = 'SELESAI' | 'BERJALAN' | 'TERTUNDA';
+export type DailyEquipmentStatus = 'BEROPERASI' | 'STANDBY' | 'RUSAK';
+export type DailyHseStatus = 'NIHIL_KECELAKAAN' | 'NEAR_MISS' | 'INSIDEN';
+export type DailyWeatherCondition = 'CERAH' | 'BERAWAN' | 'HUJAN_RINGAN' | 'HUJAN_DERAS' | 'ANGIN_KENCANG';
+export type DailyWeatherImpact = 'NORMAL' | 'HENTI_KERJA';
+export type DailyClientRequestCategory =
+  | 'MATERIAL_JATAH_KLIEN'
+  | 'PEMINJAMAN_ALAT'
+  | 'IZIN_KERJA_PTW'
+  | 'KEPUTUSAN_TEKNIS'
+  | 'LAINNYA';
+export type DailyClientRequestStatus = 'DIAJUKAN' | 'DIPROSES' | 'DISETUJUI' | 'DITOLAK';
+
+export interface DailyWorkItem {
+  id: string;
+  area_zona: string;
+  uraian_pekerjaan: string;
+  boq_item_id?: string | null;
+  kode_boq?: string;
+  metode_alat?: string;
+  target_rencana?: string;
+  realisasi_volume: number;
+  satuan: string;
+  progress_persen: number;
+  status: DailyWorkStatus;
+  catatan?: string;
+}
+
+export interface DailyManpowerEntry {
+  id: string;
+  jabatan_keahlian: string;
+  jumlah_orang: number;
+  jam_normal: number;
+  jam_lembur: number;
+  keterangan?: string;
+}
+
+export interface DailyEquipmentEntry {
+  id: string;
+  nama_alat: string;
+  jumlah_unit: number;
+  status: DailyEquipmentStatus;
+  jam_operasi: number;
+  keterangan?: string;
+}
+
+export interface DailyIssueEntry {
+  id: string;
+  area_pekerjaan: string;
+  kendala: string;
+  dampak?: string;
+  tindakan_korektif: string;
+  pic?: string;
+  status: 'TERBUKA' | 'SELESAI';
+}
+
+export interface DailyHseChecklist {
+  status_k3: DailyHseStatus;
+  toolbox_meeting_done: boolean;
+  apd_wajib_lengkap: boolean;
+  izin_kerja_ptw_aktif: boolean;
+  housekeeping_baik: boolean;
+  standar_k3_proyek?: string;
+  catatan_k3_mutu?: string;
+}
+
+export interface DailyWeatherEntry {
+  id: string;
+  rentang_jam: string; // misal: "07:00 - 12:00"
+  kondisi: DailyWeatherCondition;
+  dampak: DailyWeatherImpact;
+  durasi_henti_menit?: number;
+  catatan?: string;
+}
+
+export interface DailyNextPlanItem {
+  id: string;
+  area_zona: string;
+  rencana_pekerjaan: string;
+  target_output?: string;
+  kebutuhan_sumber_daya?: string;
+  dari_carry_over?: boolean;
+}
+
+export interface DailyPhotoAttachment {
+  id: string;
+  url: string;
+  caption: string;
+  area?: string;
+  taken_at?: string;
+}
+
+export interface DailyClientRequest {
+  id: string;
+  kategori: DailyClientRequestCategory;
+  uraian_permohonan: string;
+  spesifikasi_jumlah?: string;
+  kebutuhan_tanggal?: string; // YYYY-MM-DD
+  prioritas: 'NORMAL' | 'MENDESAK';
+  status: DailyClientRequestStatus;
+  tanggapan_klien?: string;
+  pic_tindak_lanjut?: string;
+  dari_carry_over?: boolean;
+}
+
+export interface DailyProgressReport {
+  id: string;
+  workspace_id?: string;
+  project_id: string;
+  report_date: string; // YYYY-MM-DD
+  report_no: string;
+  day_number?: number | null;
+  location?: string;
+  overall_status: DailyOverallStatus;
+  executive_summary: string;
+  work_items: DailyWorkItem[];
+  manpower_logs: DailyManpowerEntry[];
+  equipment_logs: DailyEquipmentEntry[];
+  issues_logs: DailyIssueEntry[];
+  hse_data: DailyHseChecklist;
+  weather_logs: DailyWeatherEntry[];
+  next_day_plan: DailyNextPlanItem[];
+  photo_attachments: DailyPhotoAttachment[];
+  client_requests: DailyClientRequest[];
+  status_dokumen: StatusDokumenWorkflow;
+  created_by?: string;
+  created_by_name?: string;
+  diperiksa_oleh?: string;
+  disetujui_oleh?: string;
+  mengetahui_oleh?: string;
+  client_acknowledged_by?: string;
+  client_acknowledged_at?: string;
+  tte_qr_code?: string;
+  is_batal?: boolean;
+  alasan_batal?: string;
+  created_at?: string;
+  updated_at?: string;
+}

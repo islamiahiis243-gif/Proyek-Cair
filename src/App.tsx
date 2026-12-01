@@ -24,6 +24,9 @@ const CashflowView = lazy(() =>
 const ProcurementView = lazy(() =>
   import('./components/ProcurementView').then((m) => ({ default: m.ProcurementView }))
 );
+const DailyProgressView = lazy(() =>
+  import('./components/DailyProgressView').then((m) => ({ default: m.DailyProgressView }))
+);
 const ReportsView = lazy(() =>
   import('./components/ReportsView').then((m) => ({ default: m.ReportsView }))
 );
@@ -152,6 +155,7 @@ const MainApp: React.FC = () => {
                     preselectedType={preselectedStockType}
                   />
                 )}
+                {currentView === 'daily-progress' && <DailyProgressView />}
                 {currentView === 'reports' && <ReportsView />}
                 {currentView === 'verification' && <VerificationPortal />}
                 {currentView === 'settings' && <SettingsView />}

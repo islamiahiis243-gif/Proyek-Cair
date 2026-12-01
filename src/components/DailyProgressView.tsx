@@ -1,0 +1,598 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ClipboardCheck,
+  Plus,
+  Search,
+  FileDown,
+  ShieldCheck,
+  Users,
+  Send,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  Eye,
+  Edit3,
+  Ban,
+  Camera,
+  Package,
+  Database,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { DailyClientRequestStatus, DailyProgressReport } from '../types';
+import {
+  CLIENT_REQUEST_CATEGORY_LABEL,
+  CLIENT_REQUEST_STATUS_LABEL,
+  OVERALL_STATUS_META,
+  collectOpenClientRequests,
+  computeManpowerTotals,
+  evaluateDailyReportRow,
+  extractDailyMaterialSummary,
+} from '../lib/dailyProgressEngine';
+import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
+import { DailyProgressModal } from './DailyProgressModal';
+
+export const DailyProgressView: React.FC = () => {
+  const {
+    dailyProgressReports,
+    dailyProgressSchemaReady,
+    dailyProgressKpi,
+    saveDailyProgressReport,
+    advanceDailyProgressWorkflow,
+    updateDailyClientRequestStatus,
+    batalDailyProgressReport,
+    items,
+    stockMutations,
+    tenantBranding,
+    activeProjectId,
+    activeRole,
+    rolePermissions,
+    user,
+  } = useApp();
+
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'CLIENT_REQUESTS'>('REPORTS');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'BATAL'>('ALL');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingReport, setEditingReport] = useState<DailyProgressReport | null>(null);
+  const [modalReadOnly, setModalReadOnly] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const isViewer = activeRole === 'Viewer/Pengamat';
+  const canCreate = !isViewer && (rolePermissions.canIssue || activeRole === 'Clerk' || activeRole === 'Foreman' || activeRole === 'Spv.');
+  const clientLabel = (tenantBranding.clientName || 'Klien').trim();
+
+  const openClientRequests = useMemo(
+    () => collectOpenClientRequests(dailyProgressReports),
+    [dailyProgressReports]
+  );
+
+  const filteredReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return dailyProgressReports.filter((r) => {
+      if (statusFilter === 'BATAL') {
+        if (!r.is_batal) return false;
+      } else {
+        if (r.is_batal) return false;
+        if (statusFilter === 'PENDING' && r.status_dokumen === 'MENGETAHUI') return false;
+        if (statusFilter === 'APPROVED' && r.status_dokumen !== 'MENGETAHUI') return false;
+      }
+      if (!q) return true;
+      return (
+        (r.report_no || '').toLowerCase().includes(q) ||
+        (r.report_date || '').toLowerCase().includes(q) ||
+        (r.executive_summary || '').toLowerCase().includes(q) ||
+        (r.location || '').toLowerCase().includes(q) ||
+        (r.work_items || []).some((w) => w.uraian_pekerjaan.toLowerCase().includes(q))
+      );
+    });
+  }, [dailyProgressReports, searchQuery, statusFilter]);
+
+  const showToast = (type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    window.setTimeout(() => setToast(null), 4500);
+  };
+
+  const handleOpenNew = () => {
+    setEditingReport(null);
+    setModalReadOnly(false);
+    setModalOpen(true);
+  };
+
+  const handleOpenDetail = (report: DailyProgressReport, readOnlyMode: boolean) => {
+    setEditingReport(report);
+    setModalReadOnly(readOnlyMode || isViewer || Boolean(report.is_batal));
+    setModalOpen(true);
+  };
+
+  const handleDownloadPdf = async (report: DailyProgressReport) => {
+    setBusyId(report.id);
+    try {
+      const matSummary = extractDailyMaterialSummary(stockMutations, report.report_date, clientLabel);
+      await generateDailyProgressPDF(report, matSummary, tenantBranding, {
+        printedBy: user.name || activeRole,
+      });
+    } catch (err: any) {
+      showToast('err', err?.message || 'Gagal membuat PDF Laporan Harian.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSmartAction = async (report: DailyProgressReport) => {
+    const action = evaluateDailyReportRow(report, activeRole, rolePermissions);
+    if (action.type === 'UNDUH_PDF') {
+      await handleDownloadPdf(report);
+      return;
+    }
+    if (action.type === 'DETAIL') {
+      handleOpenDetail(report, true);
+      return;
+    }
+    if (action.nextStatus) {
+      setBusyId(report.id);
+      const res = await advanceDailyProgressWorkflow(report.id, action.nextStatus);
+      setBusyId(null);
+      showToast(res.success ? 'ok' : 'err', res.message);
+    }
+  };
+
+  const handleVoid = async (report: DailyProgressReport) => {
+    const reason = window.prompt(`Masukkan alasan pembatalan laporan ${report.report_no}:`);
+    if (!reason || !reason.trim()) return;
+    setBusyId(report.id);
+    const res = await batalDailyProgressReport(report.id, reason);
+    setBusyId(null);
+    showToast(res.success ? 'ok' : 'err', res.message);
+  };
+
+  const handleQuickUpdateClientReq = async (
+    reportId: string,
+    requestId: string,
+    nextStatus: DailyClientRequestStatus
+  ) => {
+    const note =
+      nextStatus === 'DISETUJUI' || nextStatus === 'DITOLAK'
+        ? window.prompt(`Catatan tanggapan dari ${clientLabel} (opsional):`) ?? undefined
+        : undefined;
+    setBusyId(requestId);
+    const res = await updateDailyClientRequestStatus(reportId, requestId, nextStatus, note);
+    setBusyId(null);
+    showToast(res.success ? 'ok' : 'err', res.message);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+              Laporan Progres Harian
+            </h1>
+            <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
+              13 Poin Standar Proyek
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            Pelaksana: <strong className="text-slate-800 dark:text-slate-200">{tenantBranding.contractorName}</strong> ·
+            Klien: <strong className="text-slate-800 dark:text-slate-200">{clientLabel}</strong> ·
+            Proyek: <strong className="text-slate-800 dark:text-slate-200">{tenantBranding.projectName}</strong>
+          </p>
+        </div>
+
+        {canCreate && (
+          <button
+            type="button"
+            onClick={handleOpenNew}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" />
+            Buat Laporan Hari Ini
+          </button>
+        )}
+      </div>
+
+      {/* Info Banner if DB Migration hasn't been executed yet */}
+      {!dailyProgressSchemaReady && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-800 dark:text-amber-300">
+          <Database className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-semibold">Mode Penyimpanan Lokal Sementara Aktif</p>
+            <p className="mt-0.5 opacity-90">
+              Tabel <code className="font-mono">daily_progress_reports</code> belum diterapkan di Supabase cloud. Anda tetap dapat membuat, menguji, dan mengunduh PDF Laporan Harian secara penuh; jalankan berkas migrasi <code className="font-mono">supabase/migrations/20261201000000_daily_progress_reports_schema.sql</code> di SQL Editor Supabase untuk sinkronisasi cloud lintas perangkat.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+            toast.type === 'ok'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Total Laporan Aktif</span>
+            <ClipboardCheck className="h-4 w-4 text-blue-500" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
+            {dailyProgressKpi.totalReports}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Terakhir: {dailyProgressKpi.latestReportDate || 'Belum ada laporan'}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Menunggu Pengesahan</span>
+            <Clock className="h-4 w-4 text-amber-500" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
+            {dailyProgressKpi.pendingApprovalCount}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Alur berantai hingga TTE QR resmi
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Permohonan ke {clientLabel}</span>
+            <Send className="h-4 w-4 text-purple-500" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-slate-900 dark:text-white">
+              {dailyProgressKpi.openClientRequestsCount}
+            </span>
+            {dailyProgressKpi.urgentClientRequestsCount > 0 && (
+              <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                {dailyProgressKpi.urgentClientRequestsCount} Mendesak
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Material, alat, izin kerja & keputusan teknis
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>K3 Nihil Kecelakaan</span>
+            <ShieldCheck className="h-4 w-4 text-emerald-500" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+            {dailyProgressKpi.zeroIncidentDays} Hari
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Tenaga terakhir: {dailyProgressKpi.totalWorkersLatest} org ({dailyProgressKpi.totalManHoursLatest} jam-org)
+          </p>
+        </div>
+      </div>
+
+      {/* Main Sub-Tabs & Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('REPORTS')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'REPORTS'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            Daftar Laporan Harian ({dailyProgressKpi.totalReports})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('CLIENT_REQUESTS')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'CLIENT_REQUESTS'
+                ? 'bg-purple-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>Permohonan ke {clientLabel} Terbuka</span>
+            {openClientRequests.length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  activeTab === 'CLIENT_REQUESTS'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                }`}
+              >
+                {openClientRequests.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {activeTab === 'REPORTS' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nomor, tanggal, uraian..."
+                className="w-52 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as any)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            >
+              <option value="ALL">Semua Aktif</option>
+              <option value="PENDING">Menunggu Pengesahan</option>
+              <option value="APPROVED">Sudah Disahkan (TTE)</option>
+              <option value="BATAL">Arsip Dibatalkan</option>
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* TAB 1: LIST OF DAILY PROGRESS REPORTS */}
+      {activeTab === 'REPORTS' && (
+        <div className="space-y-3">
+          {filteredReports.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
+              <ClipboardCheck className="mx-auto h-10 w-10 text-slate-400" />
+              <h3 className="mt-3 text-sm font-bold text-slate-800 dark:text-slate-100">
+                Belum ada Laporan Progres Harian
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Mulai catat capaian fisik, tenaga kerja, K3, cuaca, foto dokumentasi, dan permohonan ke {clientLabel} dalam satu dokumen standar.
+              </p>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={handleOpenNew}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                >
+                  <Plus className="h-4 w-4" /> Buat Laporan Pertama
+                </button>
+              )}
+            </div>
+          ) : (
+            filteredReports.map((report) => {
+              const overall = OVERALL_STATUS_META[report.overall_status] || OVERALL_STATUS_META.LANCAR;
+              const smart = evaluateDailyReportRow(report, activeRole, rolePermissions);
+              const mp = computeManpowerTotals(report);
+              const matSummary = extractDailyMaterialSummary(stockMutations, report.report_date, clientLabel);
+              const openReqs = (report.client_requests || []).filter(
+                (x) => x.status === 'DIAJUKAN' || x.status === 'DIPROSES'
+              ).length;
+
+              const smartBtnClass =
+                smart.tone === 'amber'
+                  ? 'bg-amber-600 text-white hover:bg-amber-700'
+                  : smart.tone === 'indigo'
+                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                  : smart.tone === 'emerald'
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700';
+
+              return (
+                <div
+                  key={report.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-colors hover:border-blue-400/50 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+                          {report.report_no}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          · {report.report_date}
+                          {report.day_number ? ` (Hari ke-${report.day_number})` : ''}
+                        </span>
+                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${overall.badgeClass}`}>
+                          {overall.shortLabel}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          {report.status_dokumen}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-slate-700 dark:text-slate-300">
+                        {report.executive_summary || 'Belum ada ringkasan eksekutif.'}
+                      </p>
+
+                      {/* Chips Ringkasan Lintas Modul */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                          <CheckCircle2 className="h-3 w-3 text-blue-500" />
+                          {report.work_items?.length || 0} Pekerjaan
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                          <Users className="h-3 w-3 text-teal-500" />
+                          {mp.totalWorkers} Org · {mp.totalManHours} Jam
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                          <Package className="h-3 w-3 text-emerald-500" />
+                          {matSummary.items.length} Material Gudang
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                          <Camera className="h-3 w-3 text-sky-500" />
+                          {report.photo_attachments?.length || 0} Foto
+                        </span>
+                        {openReqs > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-purple-500/15 px-2 py-0.5 font-semibold text-purple-700 dark:text-purple-300">
+                            <Send className="h-3 w-3" />
+                            {openReqs} Permohonan Klien
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Smart Action & Secondary Buttons */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busyId === report.id}
+                        onClick={() => handleSmartAction(report)}
+                        title={smart.hint}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold shadow-sm transition-colors disabled:opacity-60 ${smartBtnClass}`}
+                      >
+                        {smart.label}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === report.id}
+                        onClick={() => handleDownloadPdf(report)}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                        title="Unduh PDF Resmi"
+                      >
+                        <FileDown className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDetail(report, true)}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                        title="Lihat Detail"
+                      >
+                        <Eye className="h-4 w-4" />
+                      </button>
+                      {!isViewer && !report.is_batal && report.status_dokumen !== 'MENGETAHUI' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDetail(report, false)}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            title="Ubah Laporan"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleVoid(report)}
+                            className="rounded-lg border border-rose-500/20 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                            title="Batalkan Laporan (Arsip Audit)"
+                          >
+                            <Ban className="h-4 w-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: OPEN CLIENT REQUESTS TRACKER (POIN #13) */}
+      {activeTab === 'CLIENT_REQUESTS' && (
+        <div className="space-y-3">
+          {openClientRequests.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" />
+              <h3 className="mt-3 text-sm font-bold text-slate-800 dark:text-slate-100">
+                Tidak ada permohonan terbuka ke {clientLabel}
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Semua permohonan material, peminjaman alat, izin kerja, atau keputusan teknis telah tuntas atau belum ada pengajuan baru.
+              </p>
+            </div>
+          ) : (
+            openClientRequests.map(({ reportId, reportNo, reportDate, request }) => (
+              <div
+                key={`${reportId}-${request.id}`}
+                className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-purple-500/25 bg-white p-4 dark:bg-slate-900"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-purple-500/15 px-2.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                      {CLIENT_REQUEST_CATEGORY_LABEL[request.kategori]}
+                    </span>
+                    {request.prioritas === 'MENDESAK' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                        <AlertTriangle className="h-3 w-3" /> Mendesak
+                      </span>
+                    )}
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {CLIENT_REQUEST_STATUS_LABEL[request.status]}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500">
+                      {reportNo} ({reportDate})
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    {request.uraian_permohonan}
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {request.spesifikasi_jumlah ? `Spesifikasi: ${request.spesifikasi_jumlah} · ` : ''}
+                    Target dibutuhkan: {request.kebutuhan_tanggal || '-'}
+                    {request.tanggapan_klien ? ` · Tanggapan: ${request.tanggapan_klien}` : ''}
+                  </p>
+                </div>
+
+                {!isViewer && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {request.status === 'DIAJUKAN' && (
+                      <button
+                        type="button"
+                        disabled={busyId === request.id}
+                        onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DIPROSES')}
+                        className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+                      >
+                        Tandai Diproses
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyId === request.id}
+                      onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DISETUJUI')}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Disetujui / Terpenuhi
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === request.id}
+                      onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DITOLAK')}
+                      className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10"
+                    >
+                      Ditolak
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Conditionally mounted 13-point composer/detail modal */}
+      {modalOpen && (
+        <DailyProgressModal
+          existingReports={dailyProgressReports}
+          editingReport={editingReport}
+          readOnly={modalReadOnly}
+          items={items}
+          stockMutations={stockMutations}
+          branding={tenantBranding}
+          activeProjectId={activeProjectId}
+          actorName={user.name || activeRole}
+          onClose={() => setModalOpen(false)}
+          onSave={saveDailyProgressReport}
+        />
+      )}
+    </div>
+  );
+};

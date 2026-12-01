@@ -1,0 +1,227 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  carryOverOpenItemsFromPreviousReport,
+  collectOpenClientRequests,
+  computeManpowerTotals,
+  createDefaultHseChecklist,
+  evaluateDailyReportRow,
+  extractDailyMaterialSummary,
+  generateDailyReportNo,
+  suggestNextDayNumber,
+  summarizeDailyProgressMetrics,
+} from './dailyProgressEngine';
+import { DailyProgressReport, MutasiBarang } from '../types';
+
+const makeReport = (overrides: Partial<DailyProgressReport> = {}): DailyProgressReport => ({
+  id: 'rep-1',
+  project_id: 'proj-1',
+  report_date: '2026-12-01',
+  report_no: 'LPH-PRJ-20261201-01',
+  day_number: 1,
+  overall_status: 'LANCAR',
+  executive_summary: 'Pemasangan struktur atap selesai 80%.',
+  work_items: [],
+  manpower_logs: [],
+  equipment_logs: [],
+  issues_logs: [],
+  hse_data: createDefaultHseChecklist(),
+  weather_logs: [],
+  next_day_plan: [],
+  photo_attachments: [],
+  client_requests: [],
+  status_dokumen: 'DITERBITKAN',
+  ...overrides,
+});
+
+test('1. generateDailyReportNo & suggestNextDayNumber menghasilkan nomor multi-tenant berurutan', () => {
+  const existing = [
+    makeReport({ report_no: 'LPH-GDG-20261201-01', day_number: 4 }),
+    makeReport({ id: 'rep-2', report_no: 'LPH-GDG-20261201-02', day_number: 5 }),
+  ];
+  assert.equal(generateDailyReportNo(existing, '2026-12-01', 'GDG-01'), 'LPH-GDG01-20261201-01');
+  assert.equal(generateDailyReportNo(existing, '2026-12-01', 'GDG'), 'LPH-GDG-20261201-03');
+  assert.equal(suggestNextDayNumber(existing), 6);
+});
+
+test('2. extractDailyMaterialSummary menarik log material harian POV-safe tanpa harga beli & abaikan baris batal', () => {
+  const mutations: MutasiBarang[] = [
+    {
+      id: 'm1',
+      barang_id: 'b1',
+      nama_barang: 'Atap Spandek 0.35mm',
+      jenis: 'MASUK',
+      jumlah: 50,
+      satuan: 'lembar',
+      tujuan_keperluan: 'Pengiriman tahap 1',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-12-01T08:00:00Z',
+      stok_sebelum: 0,
+      stok_sesudah: 50,
+      asal_barang: 'KONTRAKTOR',
+      harga_satuan_beli: 300000,
+    },
+    {
+      id: 'm2',
+      barang_id: 'b1',
+      nama_barang: 'Atap Spandek 0.35mm',
+      jenis: 'KELUAR',
+      jumlah: 20,
+      satuan: 'lembar',
+      tujuan_keperluan: 'Pemasangan atap zona utara',
+      pic_penerima_penyerah: 'Mandor A',
+      tanggal: '2026-12-01T13:00:00Z',
+      stok_sebelum: 50,
+      stok_sesudah: 30,
+    },
+    {
+      id: 'm3',
+      barang_id: 'b2',
+      nama_barang: 'Semen Portland',
+      jenis: 'MASUK',
+      jumlah: 100,
+      satuan: 'sak',
+      tujuan_keperluan: 'Drop jatah klien',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-12-01T09:00:00Z',
+      stok_sebelum: 0,
+      stok_sesudah: 100,
+      asal_barang: 'KLIEN',
+    },
+    {
+      id: 'm4',
+      barang_id: 'b2',
+      nama_barang: 'Semen Portland',
+      jenis: 'MASUK',
+      jumlah: 999,
+      satuan: 'sak',
+      tujuan_keperluan: 'Dibatalkan',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-12-01T10:00:00Z',
+      stok_sebelum: 0,
+      stok_sesudah: 0,
+      is_batal: true,
+    },
+  ];
+
+  const summary = extractDailyMaterialSummary(mutations, '2026-12-01', 'PT Klien Nusantara');
+  assert.equal(summary.totalMasukEvents, 2);
+  assert.equal(summary.totalKeluarEvents, 1);
+  assert.equal(summary.items.length, 2);
+
+  const spandek = summary.items.find((x) => x.nama_barang === 'Atap Spandek 0.35mm')!;
+  assert.equal(spandek.qty_masuk, 50);
+  assert.equal(spandek.qty_keluar, 20);
+  assert.equal(spandek.sumber_label, 'Pasokan Kontraktor');
+  assert.equal('harga_satuan_beli' in spandek, false);
+
+  const semen = summary.items.find((x) => x.nama_barang === 'Semen Portland')!;
+  assert.equal(semen.qty_masuk, 100);
+  assert.equal(semen.sumber_label, 'Jatah PT Klien Nusantara');
+});
+
+test('3. carryOverOpenItemsFromPreviousReport menarik pekerjaan belum tuntas & permohonan klien terbuka saja', () => {
+  const prev = makeReport({
+    work_items: [
+      {
+        id: 'w1',
+        area_zona: 'Zona A',
+        uraian_pekerjaan: 'Pengecoran lantai',
+        realisasi_volume: 100,
+        satuan: 'm2',
+        progress_persen: 100,
+        status: 'SELESAI',
+      },
+      {
+        id: 'w2',
+        area_zona: 'Zona B',
+        uraian_pekerjaan: 'Pemasangan rangka baja',
+        realisasi_volume: 40,
+        satuan: 'm2',
+        progress_persen: 60,
+        status: 'BERJALAN',
+      },
+    ],
+    next_day_plan: [
+      {
+        id: 'p1',
+        area_zona: 'Zona C',
+        rencana_pekerjaan: 'Instalasi panel listrik',
+      },
+    ],
+    client_requests: [
+      {
+        id: 'r1',
+        kategori: 'PEMINJAMAN_ALAT',
+        uraian_permohonan: 'Peminjaman forklift 3 ton',
+        prioritas: 'MENDESAK',
+        status: 'DIAJUKAN',
+      },
+      {
+        id: 'r2',
+        kategori: 'IZIN_KERJA_PTW',
+        uraian_permohonan: 'PTW kerja ketinggian',
+        prioritas: 'NORMAL',
+        status: 'DISETUJUI',
+      },
+    ],
+  });
+
+  const carried = carryOverOpenItemsFromPreviousReport(prev);
+  assert.equal(carried.suggestedWorkItems.length, 1);
+  assert.equal(carried.suggestedWorkItems[0].uraian_pekerjaan, 'Instalasi panel listrik');
+  assert.equal(carried.carryOverWorkPlans.length, 1);
+  assert.ok(carried.carryOverWorkPlans[0].rencana_pekerjaan.includes('Pemasangan rangka baja'));
+  assert.equal(carried.carryOverClientRequests.length, 1);
+  assert.equal(carried.carryOverClientRequests[0].uraian_permohonan, 'Peminjaman forklift 3 ton');
+});
+
+test('4. computeManpowerTotals, summarizeDailyProgressMetrics & collectOpenClientRequests akurat', () => {
+  const r1 = makeReport({
+    id: 'r1',
+    report_date: '2026-12-01',
+    manpower_logs: [
+      { id: 'mp1', jabatan_keahlian: 'Tukang', jumlah_orang: 5, jam_normal: 8, jam_lembur: 2 },
+      { id: 'mp2', jabatan_keahlian: 'Mandor', jumlah_orang: 1, jam_normal: 8, jam_lembur: 0 },
+    ],
+    client_requests: [
+      {
+        id: 'cr1',
+        kategori: 'MATERIAL_JATAH_KLIEN',
+        uraian_permohonan: 'Pengiriman kabel NYY',
+        prioritas: 'MENDESAK',
+        status: 'DIPROSES',
+      },
+    ],
+  });
+
+  const mp = computeManpowerTotals(r1);
+  assert.equal(mp.totalWorkers, 6);
+  assert.equal(mp.totalManHours, 58);
+
+  const kpi = summarizeDailyProgressMetrics([r1]);
+  assert.equal(kpi.totalReports, 1);
+  assert.equal(kpi.pendingApprovalCount, 1);
+  assert.equal(kpi.openClientRequestsCount, 1);
+  assert.equal(kpi.urgentClientRequestsCount, 1);
+  assert.equal(kpi.zeroIncidentDays, 1);
+
+  const openReqs = collectOpenClientRequests([r1]);
+  assert.equal(openReqs.length, 1);
+  assert.equal(openReqs[0].request.uraian_permohonan, 'Pengiriman kabel NYY');
+});
+
+test('5. evaluateDailyReportRow menghasilkan Smart-Button tepat sesuai peran & tahap pengesahan', () => {
+  const issued = makeReport({ status_dokumen: 'DITERBITKAN' });
+  assert.equal(evaluateDailyReportRow(issued, 'Foreman').type, 'PERIKSA');
+  assert.equal(evaluateDailyReportRow(issued, 'Viewer/Pengamat').type, 'DETAIL');
+
+  const checked = makeReport({ status_dokumen: 'DIPERIKSA' });
+  assert.equal(evaluateDailyReportRow(checked, 'Spv.').type, 'SETUJUI');
+
+  const approved = makeReport({ status_dokumen: 'DISETUJUI' });
+  assert.equal(evaluateDailyReportRow(approved, 'CEO/Direktur').type, 'SAHKAN');
+
+  const finalDoc = makeReport({ status_dokumen: 'MENGETAHUI' });
+  assert.equal(evaluateDailyReportRow(finalDoc, 'Viewer/Pengamat').type, 'UNDUH_PDF');
+});

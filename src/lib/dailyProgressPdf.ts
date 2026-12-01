@@ -1,0 +1,532 @@
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import QRCode from 'qrcode';
+import { DailyProgressReport, TenantBranding } from '../types';
+import {
+  CLIENT_REQUEST_CATEGORY_LABEL,
+  CLIENT_REQUEST_STATUS_LABEL,
+  DailyMaterialDaySummary,
+  EQUIPMENT_STATUS_LABEL,
+  HSE_STATUS_LABEL,
+  OVERALL_STATUS_META,
+  WEATHER_CONDITION_LABEL,
+  WORK_STATUS_LABEL,
+  computeManpowerTotals,
+} from './dailyProgressEngine';
+import { formatDateTime } from './pdfGenerator';
+
+export interface DailyProgressPdfOptions {
+  printedBy?: string;
+}
+
+function formatIndoDate(dateStr?: string | null): string {
+  if (!dateStr) return '-';
+  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+async function fetchImageAsDataUrl(url: string): Promise<string | null> {
+  try {
+    if (!url) return null;
+    if (url.startsWith('data:image/')) return url;
+    if (url.toLowerCase().includes('.pdf') || url.startsWith('data:application/pdf')) return null;
+    const resp = await fetch(url, { mode: 'cors' });
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    if (!blob.type.startsWith('image/')) return null;
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+function ensureSpace(doc: jsPDF, currentY: number, neededHeight: number): number {
+  const pageHeight = doc.internal.pageSize.getHeight();
+  if (currentY + neededHeight > pageHeight - 16) {
+    doc.addPage();
+    return 18;
+  }
+  return currentY;
+}
+
+function drawSectionHeading(doc: jsPDF, title: string, y: number): number {
+  const nextY = ensureSpace(doc, y, 16);
+  const pageWidth = doc.internal.pageSize.getWidth();
+  doc.setFillColor(241, 245, 249);
+  doc.rect(14, nextY, pageWidth - 28, 7, 'F');
+  doc.setDrawColor(59, 130, 246);
+  doc.setLineWidth(0.8);
+  doc.line(14, nextY, 14, nextY + 7);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(title, 17, nextY + 4.8);
+  return nextY + 9.5;
+}
+
+/**
+ * Menghasilkan PDF resmi Laporan Progres Harian (13 Poin Standar Konstruksi).
+ * - 100% dinamis mengikuti tenantBranding (Kontraktor, Klien, Proyek).
+ * - Aman untuk POV Klien (tidak memuat harga beli internal kontraktor).
+ */
+export async function generateDailyProgressPDF(
+  report: DailyProgressReport,
+  materialSummary: DailyMaterialDaySummary,
+  branding: TenantBranding,
+  options: DailyProgressPdfOptions = {}
+): Promise<void> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  const contractorName = (branding.contractorName || 'Kontraktor Pelaksana').trim();
+  const clientName = (branding.clientName || 'Pemilik Proyek / Klien').trim();
+  const projectName = (branding.projectName || 'Proyek Aktif').trim();
+  const overallLabel = OVERALL_STATUS_META[report.overall_status]?.label || report.overall_status;
+
+  // ============================================================================
+  // HEADER KOP RESMI (POIN #1: IDENTITAS PROYEK & NO. REFERENSI)
+  // ============================================================================
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, pageWidth, 32, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.text('LAPORAN PROGRES HARIAN PROYEK', 14, 12);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(`Pelaksana: ${contractorName}   |   Pemilik Proyek / Klien: ${clientName}`, 14, 18.5);
+  doc.text(`Proyek: ${projectName}${report.location ? ` (${report.location})` : ''}`, 14, 23.5);
+  doc.text(
+    `No. Laporan: ${report.report_no}   ·   Tanggal: ${formatIndoDate(report.report_date)}${report.day_number ? `   ·   Hari ke-${report.day_number}` : ''}`,
+    14,
+    28.5
+  );
+
+  let y = 37;
+
+  // ============================================================================
+  // POIN #2: RINGKASAN EKSEKUTIF & STATUS LAPANGAN HARIAN
+  // ============================================================================
+  y = drawSectionHeading(doc, '1. Ringkasan Eksekutif & Status Lapangan Harian', y);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(30, 41, 59);
+  doc.text(`Status Lapangan: ${overallLabel}   |   Status Dokumen: ${report.status_dokumen}`, 14, y);
+  y += 5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  const summaryLines = doc.splitTextToSize(
+    report.executive_summary?.trim() || 'Belum ada ringkasan eksekutif tertulis.',
+    pageWidth - 28
+  );
+  doc.text(summaryLines, 14, y);
+  y += summaryLines.length * 4.2 + 4;
+
+  // ============================================================================
+  // POIN #3: CAPAIAN PEKERJAAN FISIK (TERTAUT BOQ)
+  // ============================================================================
+  y = drawSectionHeading(doc, '2. Capaian Pekerjaan Fisik & Tautan BOQ', y);
+  const workBody =
+    (report.work_items || []).length > 0
+      ? report.work_items.map((w, i) => [
+          String(i + 1),
+          w.area_zona || '-',
+          `${w.uraian_pekerjaan}${w.kode_boq ? `\n[BOQ: ${w.kode_boq}]` : ''}${w.metode_alat ? `\nAlat/Metode: ${w.metode_alat}` : ''}`,
+          w.target_rencana || '-',
+          `${Number(w.realisasi_volume || 0).toLocaleString('id-ID')} ${w.satuan || ''}`.trim(),
+          `${Number(w.progress_persen || 0)}%`,
+          WORK_STATUS_LABEL[w.status] || w.status,
+        ])
+      : [['-', '-', 'Belum ada catatan capaian pekerjaan fisik pada tanggal ini.', '-', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Area / Zona', 'Uraian Pekerjaan', 'Rencana', 'Realisasi', 'Progres', 'Status']],
+    body: workBody,
+    styles: { fontSize: 7.5, cellPadding: 2, textColor: [30, 41, 59] },
+    headStyles: { fillColor: [30, 64, 175], textColor: [255, 255, 255], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 20;
+  y += 5;
+
+  // ============================================================================
+  // POIN #4 & #5: REKAP TENAGA KERJA & LOG PERALATAN
+  // ============================================================================
+  const manpowerTotals = computeManpowerTotals(report);
+  y = drawSectionHeading(
+    doc,
+    `3. Rekap Tenaga Kerja (${manpowerTotals.totalWorkers} Personel · ${manpowerTotals.totalManHours} Jam-Orang)`,
+    y
+  );
+  const manpowerBody =
+    (report.manpower_logs || []).length > 0
+      ? report.manpower_logs.map((m, i) => {
+          const totalMh = ((Number(m.jumlah_orang) || 0) * ((Number(m.jam_normal) || 0) + (Number(m.jam_lembur) || 0))).toFixed(1);
+          return [
+            String(i + 1),
+            m.jabatan_keahlian || '-',
+            String(m.jumlah_orang || 0),
+            `${m.jam_normal || 0} jam`,
+            `${m.jam_lembur || 0} jam`,
+            `${totalMh} jam`,
+            m.keterangan || '-',
+          ];
+        })
+      : [['-', 'Belum ada pencatatan tenaga kerja.', '-', '-', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Peran / Keahlian', 'Jumlah', 'Jam Normal', 'Lembur', 'Total Jam-Orang', 'Keterangan']],
+    body: manpowerBody,
+    styles: { fontSize: 7.5, cellPadding: 2 },
+    headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
+  y += 5;
+
+  y = drawSectionHeading(doc, '4. Log Peralatan & Alat Kerja', y);
+  const equipBody =
+    (report.equipment_logs || []).length > 0
+      ? report.equipment_logs.map((e, i) => [
+          String(i + 1),
+          e.nama_alat || '-',
+          `${e.jumlah_unit || 0} unit`,
+          EQUIPMENT_STATUS_LABEL[e.status] || e.status,
+          `${e.jam_operasi || 0} jam`,
+          e.keterangan || '-',
+        ])
+      : [['-', 'Tidak ada log peralatan khusus pada tanggal ini.', '-', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Nama Peralatan / Alat Berat', 'Unit', 'Status', 'Jam Operasi', 'Keterangan']],
+    body: equipBody,
+    styles: { fontSize: 7.5, cellPadding: 2 },
+    headStyles: { fillColor: [71, 85, 105], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
+  y += 5;
+
+  // ============================================================================
+  // POIN #6: LOG MATERIAL MASUK & TERPAKAI HARI INI (AUTO-PULL MUTASI BARANG)
+  // ============================================================================
+  y = drawSectionHeading(
+    doc,
+    `5. Log Material Masuk & Terpakai Hari Ini (Otomatis dari Gudang · ${materialSummary.items.length} Jenis)`,
+    y
+  );
+  const matBody =
+    materialSummary.items.length > 0
+      ? materialSummary.items.map((m, i) => [
+          String(i + 1),
+          m.nama_barang,
+          m.satuan,
+          m.qty_masuk > 0 ? `+${m.qty_masuk.toLocaleString('id-ID')}` : '-',
+          m.qty_keluar > 0 ? `-${m.qty_keluar.toLocaleString('id-ID')}` : '-',
+          m.sumber_label,
+          m.catatan_ringkas,
+        ])
+      : [['-', 'Tidak ada mutasi material fisik pada tanggal laporan ini.', '-', '-', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Nama Material', 'Satuan', 'Masuk', 'Terpakai', 'Sumber Pasokan', 'Peruntukan']],
+    body: matBody,
+    styles: { fontSize: 7.5, cellPadding: 2 },
+    headStyles: { fillColor: [5, 150, 105], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
+  y += 5;
+
+  // ============================================================================
+  // POIN #7: KENDALA LAPANGAN & TINDAKAN KOREKTIF
+  // ============================================================================
+  y = drawSectionHeading(doc, '6. Pekerjaan Tertunda, Kendala Lapangan & Mitigasi', y);
+  const issueBody =
+    (report.issues_logs || []).length > 0
+      ? report.issues_logs.map((iss, i) => [
+          String(i + 1),
+          iss.area_pekerjaan || '-',
+          iss.kendala || '-',
+          iss.tindakan_korektif || '-',
+          iss.pic || '-',
+          iss.status === 'SELESAI' ? 'Selesai' : 'Terbuka',
+        ])
+      : [['-', '-', 'Tidak ada kendala signifikan yang dilaporkan hari ini.', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Area / Pekerjaan', 'Kendala / Hambatan', 'Tindakan Korektif / Mitigasi', 'PIC', 'Status']],
+    body: issueBody,
+    styles: { fontSize: 7.5, cellPadding: 2 },
+    headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
+  y += 5;
+
+  // ============================================================================
+  // POIN #8 & #9: K3 (SMKK/HSE) & LOG CUACA
+  // ============================================================================
+  y = drawSectionHeading(doc, '7. Pengendalian K3 (SMKK / HSE), Mutu & Log Cuaca Lapangan', y);
+  const hse = report.hse_data || {
+    status_k3: 'NIHIL_KECELAKAAN' as const,
+    toolbox_meeting_done: true,
+    apd_wajib_lengkap: true,
+    izin_kerja_ptw_aktif: true,
+    housekeeping_baik: true,
+  };
+  autoTable(doc, {
+    startY: y,
+    head: [['Status K3 Harian', 'Toolbox Meeting', 'APD Wajib', 'Izin Kerja (PTW)', 'Housekeeping']],
+    body: [
+      [
+        HSE_STATUS_LABEL[hse.status_k3] || hse.status_k3,
+        hse.toolbox_meeting_done ? 'Terlaksana' : 'Belum',
+        hse.apd_wajib_lengkap ? 'Lengkap' : 'Perlu Perhatian',
+        hse.izin_kerja_ptw_aktif ? 'Aktif / Valid' : 'Tidak Berlaku / Belum',
+        hse.housekeeping_baik ? 'Rapi & Aman' : 'Perlu Pembenahan',
+      ],
+    ],
+    styles: { fontSize: 7.5, cellPadding: 2 },
+    headStyles: { fillColor: [22, 101, 52], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 16;
+
+  if (hse.catatan_k3_mutu?.trim()) {
+    y += 3;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(51, 65, 85);
+    const k3Lines = doc.splitTextToSize(`Catatan K3 & Mutu: ${hse.catatan_k3_mutu.trim()}`, pageWidth - 28);
+    doc.text(k3Lines, 14, y);
+    y += k3Lines.length * 4 + 2;
+  } else {
+    y += 3;
+  }
+
+  const weatherBody =
+    (report.weather_logs || []).length > 0
+      ? report.weather_logs.map((w) => [
+          w.rentang_jam || '-',
+          WEATHER_CONDITION_LABEL[w.kondisi] || w.kondisi,
+          w.dampak === 'HENTI_KERJA'
+            ? `Henti Kerja (${w.durasi_henti_menit || 0} menit)`
+            : 'Kerja Normal',
+          w.catatan || '-',
+        ])
+      : [['07:00 - 17:00', 'Cerah', 'Kerja Normal', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Rentang Jam', 'Kondisi Cuaca', 'Dampak ke Pekerjaan', 'Keterangan']],
+    body: weatherBody,
+    styles: { fontSize: 7.5, cellPadding: 2 },
+    headStyles: { fillColor: [3, 105, 161], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
+  y += 5;
+
+  // ============================================================================
+  // POIN #10: RENCANA KERJA ESOK HARI (LOOK-AHEAD)
+  // ============================================================================
+  y = drawSectionHeading(doc, '8. Rencana Kerja Esok Hari (Look-Ahead)', y);
+  const planBody =
+    (report.next_day_plan || []).length > 0
+      ? report.next_day_plan.map((p, i) => [
+          String(i + 1),
+          p.area_zona || '-',
+          p.rencana_pekerjaan || '-',
+          p.target_output || '-',
+          p.kebutuhan_sumber_daya || '-',
+        ])
+      : [['-', '-', 'Belum ada rencana kerja esok hari yang dicatat.', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Area / Zona', 'Rencana Pekerjaan', 'Target Output', 'Kebutuhan Sumber Daya']],
+    body: planBody,
+    styles: { fontSize: 7.5, cellPadding: 2 },
+    headStyles: { fillColor: [67, 56, 202], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
+  y += 5;
+
+  // ============================================================================
+  // POIN #13: PERMOHONAN & DUKUNGAN KE KLIEN
+  // ============================================================================
+  y = drawSectionHeading(doc, `9. Permohonan & Dukungan ke ${clientName}`, y);
+  const reqBody =
+    (report.client_requests || []).length > 0
+      ? report.client_requests.map((req, i) => [
+          String(i + 1),
+          CLIENT_REQUEST_CATEGORY_LABEL[req.kategori] || req.kategori,
+          `${req.uraian_permohonan}${req.spesifikasi_jumlah ? `\n(${req.spesifikasi_jumlah})` : ''}`,
+          req.kebutuhan_tanggal ? formatIndoDate(req.kebutuhan_tanggal) : '-',
+          req.prioritas === 'MENDESAK' ? 'Mendesak' : 'Normal',
+          CLIENT_REQUEST_STATUS_LABEL[req.status] || req.status,
+          req.tanggapan_klien || '-',
+        ])
+      : [['-', '-', `Tidak ada permohonan khusus ke ${clientName} pada laporan ini.`, '-', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Kategori', 'Uraian Permohonan', 'Target Tanggal', 'Prioritas', 'Status', 'Tanggapan']],
+    body: reqBody,
+    styles: { fontSize: 7.3, cellPadding: 2 },
+    headStyles: { fillColor: [126, 34, 206], textColor: [255, 255, 255], fontStyle: 'bold' },
+    margin: { left: 14, right: 14 },
+  });
+  y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
+  y += 6;
+
+  // ============================================================================
+  // POIN #12: LEMBAR PENGESAHAN BERANTAI & QR TTE
+  // ============================================================================
+  y = ensureSpace(doc, y, 42);
+  y = drawSectionHeading(doc, '10. Lembar Pengesahan Berantai & Verifikasi Dokumen', y);
+
+  const colW = (pageWidth - 28) / 4;
+  const signBoxes = [
+    { title: 'Dibuat Oleh', sub: 'Pelaksana Lapangan', name: report.created_by_name || '-' },
+    { title: 'Diperiksa Oleh', sub: 'Pengawas / Foreman', name: report.diperiksa_oleh || '(Menunggu)' },
+    { title: 'Disetujui Oleh', sub: 'Pimpinan Proyek', name: report.disetujui_oleh || '(Menunggu)' },
+    {
+      title: 'Diketahui / Klien',
+      sub: clientName,
+      name: report.client_acknowledged_by || report.mengetahui_oleh || '(Menunggu)',
+    },
+  ];
+
+  signBoxes.forEach((b, idx) => {
+    const x = 14 + idx * colW;
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.3);
+    doc.rect(x, y, colW - 2, 24);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(b.title, x + 2, y + 4.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(b.sub, x + 2, y + 8.5, { maxWidth: colW - 5 });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(b.name, x + 2, y + 20.5, { maxWidth: colW - 5 });
+  });
+
+  if (report.tte_qr_code) {
+    try {
+      const qrDataUrl = await QRCode.toDataURL(report.tte_qr_code, { width: 120, margin: 1 });
+      doc.addImage(qrDataUrl, 'PNG', pageWidth - 36, y + 26, 20, 20);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`Verifikasi TTE: ${report.tte_qr_code}`, 14, y + 32);
+      doc.text(
+        `Dicetak: ${formatDateTime(new Date().toISOString())}${options.printedBy ? ` oleh ${options.printedBy}` : ''}`,
+        14,
+        y + 36.5
+      );
+    } catch {
+      // Abaikan kegagalan render QR bila offline/kanvas terbatas
+    }
+  }
+
+  // ============================================================================
+  // POIN #11: LAMPIRAN FOTO DOKUMENTASI LAPANGAN (GRID 2 KOLOM)
+  // ============================================================================
+  const photos = report.photo_attachments || [];
+  if (photos.length > 0) {
+    doc.addPage();
+    let py = drawSectionHeading(
+      doc,
+      `11. Lampiran Foto Dokumentasi Lapangan (${photos.length} Foto)`,
+      16
+    );
+    const cellW = (pageWidth - 34) / 2;
+    const cellH = 62;
+
+    for (let i = 0; i < photos.length; i++) {
+      const col = i % 2;
+      if (col === 0 && py + cellH + 14 > pageHeight - 16) {
+        doc.addPage();
+        py = 18;
+      }
+      const x = 14 + col * (cellW + 6);
+      const photo = photos[i];
+
+      doc.setDrawColor(226, 232, 240);
+      doc.rect(x, py, cellW, cellH + 10);
+
+      const dataUrl = await fetchImageAsDataUrl(photo.url);
+      if (dataUrl) {
+        const format = dataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+        try {
+          doc.addImage(dataUrl, format, x + 2, py + 2, cellW - 4, cellH - 4, undefined, 'FAST');
+        } catch {
+          doc.setFontSize(8);
+          doc.text('Pratinjau foto tidak tersedia', x + 4, py + 28);
+        }
+      } else {
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Foto terlampir di penyimpanan cloud', x + 4, py + 28);
+      }
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 23, 42);
+      const cap = `${i + 1}. ${photo.caption || 'Dokumentasi Lapangan'}${photo.area ? ` (${photo.area})` : ''}`;
+      doc.text(cap, x + 2, py + cellH + 4, { maxWidth: cellW - 4 });
+
+      if (col === 1 || i === photos.length - 1) {
+        py += cellH + 14;
+      }
+    }
+  }
+
+  // Nomor halaman pada semua lembar
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `${report.report_no}  ·  ${projectName}  ·  Halaman ${p} dari ${totalPages}`,
+      pageWidth / 2,
+      pageHeight - 8,
+      { align: 'center' }
+    );
+  }
+
+  const safeFile = `${report.report_no.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`;
+  doc.save(safeFile);
+}
