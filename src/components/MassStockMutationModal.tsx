@@ -62,6 +62,9 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
 
   const [drafts, setDrafts] = useState<WarehouseMassItemDraft[]>([]);
   const [skippedOutCount, setSkippedOutCount] = useState<number>(0);
+  const [skippedFullInCount, setSkippedFullInCount] = useState<number>(0);
+  const [allAlreadyFullIn, setAllAlreadyFullIn] = useState<boolean>(false);
+  const [includeFullBoqIn, setIncludeFullBoqIn] = useState<boolean>(false);
 
   // Header bersama (1 Surat Jalan / 1 Bon Lapangan)
   const [tanggal, setTanggal] = useState<string>(() => new Date().toISOString().slice(0, 10));
@@ -79,13 +82,23 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const initial = buildInitialWarehouseMassDrafts(selectedMaterials, mode);
+    setIncludeFullBoqIn(false);
+    const initial = buildInitialWarehouseMassDrafts(selectedMaterials, mode, false);
     setDrafts(initial);
     setSkippedOutCount(
       mode === 'KELUAR'
         ? selectedMaterials.filter((m) => (Number(m.stok_fisik) || 0) <= 0).length
         : 0
     );
+    const needMoreCount = selectedMaterials.filter((m) => {
+      const t = Number(m.total_qty_boq) || 0;
+      const ms = Number(m.total_qty_masuk) || 0;
+      return t - ms > 0;
+    }).length;
+    setSkippedFullInCount(
+      mode === 'MASUK' && needMoreCount > 0 ? selectedMaterials.length - needMoreCount : 0
+    );
+    setAllAlreadyFullIn(mode === 'MASUK' && selectedMaterials.length > 0 && needMoreCount === 0);
     setTanggal(new Date().toISOString().slice(0, 10));
     setPic(defaultPicName || '');
     setAsalBarang(
@@ -267,12 +280,44 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-            {/* Info item stok 0 yang otomatis dilewati */}
+            {/* Info item stok 0 yang otomatis dilewati (Mode KELUAR) */}
             {skippedOutCount > 0 && (
               <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                 <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <span>
-                  <strong>{skippedOutCount} material</strong> yang stoknya masih <strong>0</strong> otomatis dilewati agar tidak terjadi stok minus.
+                  <strong>{skippedOutCount} material</strong> berstok <strong>0</strong> (belum pernah masuk atau sudah habis terpakai) otomatis dilewati agar tidak terjadi stok minus.
+                </span>
+              </div>
+            )}
+
+            {/* Info item penuh 100% BOQ yang otomatis dilewati (Mode MASUK campuran) */}
+            {isIn && skippedFullInCount > 0 && !includeFullBoqIn && (
+              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                  <span>
+                    <strong>{skippedFullInCount} material</strong> yang sudah terpenuhi <strong>100% BOQ</strong> otomatis dilewati agar tidak kelebihan terima.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIncludeFullBoqIn(true);
+                    setDrafts(buildInitialWarehouseMassDrafts(selectedMaterials, 'MASUK', true));
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
+                >
+                  Sertakan juga ({skippedFullInCount})
+                </button>
+              </div>
+            )}
+
+            {/* Peringatan bila seluruh item memang sudah 100% BOQ */}
+            {isIn && allAlreadyFullIn && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  Seluruh material terpilih sudah memenuhi <strong>100% target BOQ</strong>. Pencatatan ini akan dihitung sebagai <strong>pemasukan tambahan</strong> di atas target BOQ.
                 </span>
               </div>
             )}
@@ -426,8 +471,21 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                           className={isOverStock ? 'bg-rose-50/70 dark:bg-rose-950/30' : ''}
                         >
                           <td className="py-2.5 px-3">
-                            <div className="font-bold text-slate-900 dark:text-white">
-                              {row.namaBarang}
+                            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                              <span>{row.namaBarang}</span>
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                                  row.conditionLabel === 'Belum Masuk'
+                                    ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                    : row.conditionLabel === 'Sebagian'
+                                    ? 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'
+                                    : row.conditionLabel === 'Habis Terpakai'
+                                    ? 'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300'
+                                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                                }`}
+                              >
+                                {row.conditionLabel}
+                              </span>
                             </div>
                             <div className="text-[10px] text-slate-500 dark:text-slate-400">
                               Satuan: <span className="font-mono font-semibold">{row.satuan}</span>

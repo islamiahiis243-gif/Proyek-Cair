@@ -31,23 +31,34 @@ export interface WarehouseMassItemDraft {
   qty: number;
   hargaSatuanBeli: number;
   isJatahKlienDominant: boolean;
+  conditionLabel: 'Belum Masuk' | 'Sebagian' | 'Habis Terpakai' | 'Penuh BOQ';
 }
 
 export interface WarehouseMassSelectionEval {
   selectedCount: number;
   eligibleForIn: PhysicalMaterialItem[];
+  skippedForIn: PhysicalMaterialItem[];
   eligibleForOut: PhysicalMaterialItem[];
   skippedForOut: PhysicalMaterialItem[];
+  tuntasCount: number;
   allFulfilled: boolean;
+  allTuntas: boolean;
   canQuickOut: boolean;
   primaryAction: WarehouseMassPrimaryAction;
   smartPrimaryLabel: string;
   smartHint: string;
 }
 
+function getSisaBelumTiba(m: PhysicalMaterialItem): number {
+  const target = Number(m.total_qty_boq) || 0;
+  const masuk = Number(m.total_qty_masuk) || 0;
+  return Math.max(0, Number((target - masuk).toFixed(3)));
+}
+
 /**
  * Mengevaluasi material gudang yang dicentang pengguna untuk menentukan
- * Smart Suggestion tombol utama di Bilah Aksi Melayang (Aturan AGENTS.md #4).
+ * Smart Suggestion tombol utama di Bilah Aksi Melayang (Aturan AGENTS.md #4)
+ * sekaligus melindungi dari kelebihan terima (over-receiving) dan stok minus.
  */
 export function evaluateWarehouseMassSelection(
   selectedMaterials: PhysicalMaterialItem[]
@@ -55,9 +66,17 @@ export function evaluateWarehouseMassSelection(
   const valid = (selectedMaterials || []).filter(Boolean);
   const selectedCount = valid.length;
 
-  const eligibleForIn = valid;
+  const needMoreIn = valid.filter((m) => getSisaBelumTiba(m) > 0);
+  const fullBoqItems = valid.filter((m) => getSisaBelumTiba(m) <= 0);
+  const eligibleForIn = needMoreIn.length > 0 ? needMoreIn : valid;
+  const skippedForIn = needMoreIn.length > 0 ? fullBoqItems : [];
+
   const eligibleForOut = valid.filter((m) => (Number(m.stok_fisik) || 0) > 0);
   const skippedForOut = valid.filter((m) => (Number(m.stok_fisik) || 0) <= 0);
+
+  const tuntasCount = valid.filter(
+    (m) => getSisaBelumTiba(m) <= 0 && (Number(m.stok_fisik) || 0) <= 0
+  ).length;
 
   const allFulfilled =
     selectedCount > 0 &&
@@ -67,41 +86,64 @@ export function evaluateWarehouseMassSelection(
       return target > 0 && masuk >= target;
     });
 
+  const allTuntas = allFulfilled && eligibleForOut.length === 0;
   const canQuickOut = eligibleForOut.length > 0;
 
   let primaryAction: WarehouseMassPrimaryAction = 'MASUK';
-  let smartPrimaryLabel = `Catat Masuk (${selectedCount} Item)`;
+  let smartPrimaryLabel = `Catat Masuk (${eligibleForIn.length} Item)`;
   let smartHint = 'Catat kedatangan sekaligus dalam 1 Surat Jalan / Nota.';
 
   if (selectedCount === 0) {
     smartPrimaryLabel = 'Pilih Material';
     smartHint = 'Centang 1 atau lebih material di tabel.';
-  } else if (allFulfilled && eligibleForOut.length === selectedCount) {
+  } else if (allTuntas) {
+    primaryAction = 'MASUK';
+    smartPrimaryLabel = `Masuk Tambahan (${selectedCount} Item)`;
+    smartHint =
+      'Seluruh item terpilih sudah Tuntas 100% (BOQ terpenuhi & stok terpakai habis). Gunakan Masuk Tambahan hanya jika di luar BOQ.';
+  } else if (allFulfilled && eligibleForOut.length > 0) {
     // Seluruh item terpilih sudah terpenuhi 100% dan punya stok -> tawarkan Pakai sebagai aksi utama!
     primaryAction = 'KELUAR';
     smartPrimaryLabel = `Keluarkan / Pakai (${eligibleForOut.length} Item)`;
-    smartHint = 'Seluruh item terpilih sudah tiba & tersedia di gudang — siap dikeluarkan dalam 1 Bon Lapangan.';
+    smartHint =
+      skippedForOut.length > 0
+        ? `${eligibleForOut.length} item siap dipakai (${skippedForOut.length} item sudah habis terpakai otomatis dilewati).`
+        : 'Seluruh item terpilih sudah tiba & tersedia di gudang — siap dikeluarkan dalam 1 Bon Lapangan.';
   } else if (eligibleForOut.length === 0) {
     // Seluruh item stoknya masih 0 -> hanya Catat Masuk yang relevan
     primaryAction = 'MASUK';
-    smartPrimaryLabel = `Catat Masuk (${selectedCount} Item)`;
-    smartHint = 'Stok seluruh item terpilih masih 0 — catat kedatangan sekaligus dalam 1 Surat Jalan.';
-  } else {
-    // Campuran: sebagian bisa masuk, sebagian punya stok untuk dipakai
-    primaryAction = 'BOTH';
-    smartPrimaryLabel = `Catat Masuk (${selectedCount})`;
+    smartPrimaryLabel = `Catat Masuk (${eligibleForIn.length} Item)`;
     smartHint =
+      skippedForIn.length > 0
+        ? `${eligibleForIn.length} item masih butuh masuk (${skippedForIn.length} item penuh BOQ otomatis dilewati).`
+        : 'Stok seluruh item terpilih masih 0 — catat kedatangan sekaligus dalam 1 Surat Jalan.';
+  } else {
+    // Campuran: sebagian butuh masuk, sebagian punya stok untuk dipakai
+    primaryAction = 'BOTH';
+    smartPrimaryLabel = `Catat Masuk (${eligibleForIn.length})`;
+    const parts: string[] = [];
+    parts.push(
+      skippedForIn.length > 0
+        ? `${eligibleForIn.length} butuh masuk (${skippedForIn.length} penuh BOQ dilewati)`
+        : `${eligibleForIn.length} siap dicatat masuk`
+    );
+    parts.push(
       skippedForOut.length > 0
-        ? `${eligibleForOut.length} item punya stok siap pakai (${skippedForOut.length} item stok 0 otomatis dilewati jika pilih Pakai).`
-        : 'Seluruh item bisa dicatat masuk maupun langsung dipakai ke lapangan.';
+        ? `${eligibleForOut.length} siap pakai (${skippedForOut.length} stok 0 dilewati)`
+        : `${eligibleForOut.length} siap dipakai`
+    );
+    smartHint = parts.join(' · ');
   }
 
   return {
     selectedCount,
     eligibleForIn,
+    skippedForIn,
     eligibleForOut,
     skippedForOut,
+    tuntasCount,
     allFulfilled,
+    allTuntas,
     canQuickOut,
     primaryAction,
     smartPrimaryLabel,
@@ -111,15 +153,24 @@ export function evaluateWarehouseMassSelection(
 
 /**
  * Membangun daftar draft awal per baris untuk Modal Catat Masuk / Pakai Sekaligus.
+ * - Mode KELUAR: otomatis menyaring hanya item berstok > 0 (anti stok minus).
+ * - Mode MASUK: bila campuran, otomatis menyaring hanya item yang masih punya sisa BOQ > 0
+ *   (anti kelebihan terima) kecuali `includeFullBoqIn = true`.
  */
 export function buildInitialWarehouseMassDrafts(
   materials: PhysicalMaterialItem[],
-  mode: JenisMutasiBarang
+  mode: JenisMutasiBarang,
+  includeFullBoqIn = false
 ): WarehouseMassItemDraft[] {
-  const source =
-    mode === 'KELUAR'
-      ? materials.filter((m) => (Number(m.stok_fisik) || 0) > 0)
-      : materials;
+  let source: PhysicalMaterialItem[];
+  if (mode === 'KELUAR') {
+    source = materials.filter((m) => (Number(m.stok_fisik) || 0) > 0);
+  } else if (includeFullBoqIn) {
+    source = materials;
+  } else {
+    const needMore = materials.filter((m) => getSisaBelumTiba(m) > 0);
+    source = needMore.length > 0 ? needMore : materials;
+  }
 
   return source.map((pm) => {
     const target = Number(pm.total_qty_boq) || 0;
@@ -143,7 +194,18 @@ export function buildInitialWarehouseMassDrafts(
         ? sisaBelumTiba > 0
           ? sisaBelumTiba
           : 1
-        : Math.min(stok, Math.max(1, Math.min(stok, 1)));
+        : Math.min(stok, 1);
+
+    const conditionLabel: WarehouseMassItemDraft['conditionLabel'] =
+      masuk <= 0
+        ? 'Belum Masuk'
+        : sisaBelumTiba <= 0
+        ? stok <= 0
+          ? 'Habis Terpakai'
+          : 'Penuh BOQ'
+        : stok <= 0
+        ? 'Habis Terpakai'
+        : 'Sebagian';
 
     return {
       materialId: pm.id,
@@ -154,6 +216,7 @@ export function buildInitialWarehouseMassDrafts(
       qty: defaultQty,
       hargaSatuanBeli: isJatahKlienDominant ? 0 : Math.round(fallbackPrice),
       isJatahKlienDominant,
+      conditionLabel,
     };
   });
 }

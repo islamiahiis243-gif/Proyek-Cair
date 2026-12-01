@@ -267,3 +267,35 @@ test('9. evaluateBatchApprovalCandidates: hanya meloloskan baris sesuai giliran 
   assert.equal(evalRes.skippedCount, 1);
   assert.equal(evalRes.primaryActionLabel, 'Periksa (2 Terpilih)');
 });
+
+test('10. Campuran item belum masuk, masuk sebagian, habis terpakai & penuh BOQ disaring cerdas (anti over-receiving & anti minus)', () => {
+  const mixed = [
+    makeMat({ id: 'm-belum', nama_barang: 'Pasir', total_qty_boq: 10, total_qty_masuk: 0, stok_fisik: 0 }),
+    makeMat({ id: 'm-sebagian', nama_barang: 'Semen', total_qty_boq: 50, total_qty_masuk: 20, stok_fisik: 15 }),
+    makeMat({ id: 'm-habis-sebagian', nama_barang: 'Batu Split', total_qty_boq: 30, total_qty_masuk: 10, stok_fisik: 0 }),
+    makeMat({ id: 'm-penuh-tuntas', nama_barang: 'Paku', total_qty_boq: 10, total_qty_masuk: 10, stok_fisik: 0 }),
+    makeMat({ id: 'm-penuh-ada', nama_barang: 'Cat', total_qty_boq: 5, total_qty_masuk: 5, stok_fisik: 3 }),
+  ];
+
+  const evalRes = evaluateWarehouseMassSelection(mixed);
+  // 3 item butuh masuk (Pasir, Semen, Batu Split); 2 item penuh BOQ (Paku, Cat) otomatis dilewati
+  assert.equal(evalRes.eligibleForIn.length, 3);
+  assert.equal(evalRes.skippedForIn.length, 2);
+  // 2 item punya stok siap pakai (Semen, Cat); 3 item stok 0 (Pasir, Batu Split, Paku) otomatis dilewati
+  assert.equal(evalRes.eligibleForOut.length, 2);
+  assert.equal(evalRes.skippedForOut.length, 3);
+  assert.equal(evalRes.tuntasCount, 1);
+
+  const inDrafts = buildInitialWarehouseMassDrafts(mixed, 'MASUK');
+  assert.equal(inDrafts.length, 3);
+  assert.equal(inDrafts.find((d) => d.materialId === 'm-belum')?.conditionLabel, 'Belum Masuk');
+  assert.equal(inDrafts.find((d) => d.materialId === 'm-sebagian')?.qty, 30);
+  assert.equal(inDrafts.find((d) => d.materialId === 'm-habis-sebagian')?.conditionLabel, 'Habis Terpakai');
+
+  // Opsional sertakan item penuh BOQ bila user sengaja klik tombol tambahan
+  const inDraftsAll = buildInitialWarehouseMassDrafts(mixed, 'MASUK', true);
+  assert.equal(inDraftsAll.length, 5);
+
+  const outDrafts = buildInitialWarehouseMassDrafts(mixed, 'KELUAR');
+  assert.equal(outDrafts.length, 2);
+});
