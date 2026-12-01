@@ -621,11 +621,14 @@ export const DailyProgressView: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      {request.jenis_izin_ptw ? `[${request.jenis_izin_ptw}] ` : ''}
                       {request.uraian_permohonan}
                     </p>
                     <p className="text-xs text-slate-600 dark:text-slate-400">
                       {request.spesifikasi_jumlah ? `Spesifikasi: ${request.spesifikasi_jumlah} · ` : ''}
+                      {request.nomor_ptw ? `No. PTW: ${request.nomor_ptw} · ` : ''}
                       Target dibutuhkan: {request.kebutuhan_tanggal || '-'}
+                      {request.berlaku_sampai ? ` · Berlaku s.d. ${request.berlaku_sampai}` : ''}
                       {request.tanggal_rencana_kembali
                         ? ` · Rencana kembali: ${request.tanggal_rencana_kembali}`
                         : ''}
@@ -672,11 +675,15 @@ export const DailyProgressView: React.FC = () => {
                           {isViewer
                             ? request.kategori === 'PEMINJAMAN_ALAT'
                               ? 'Setujui Pinjam Alat'
+                              : request.kategori === 'IZIN_KERJA_PTW'
+                              ? 'Terbitkan Izin PTW'
                               : 'Setujui Permohonan'
                             : arrivalInfo.arrived
                             ? 'Tandai Terpenuhi (Masuk Gudang)'
                             : request.kategori === 'PEMINJAMAN_ALAT'
                             ? 'Catat Alat Dipinjam (Koordinasi)'
+                            : request.kategori === 'IZIN_KERJA_PTW'
+                            ? 'Catat Izin PTW Terbit (Koordinasi)'
                             : 'Catat Disetujui (Koordinasi)'}
                         </button>
                         <button

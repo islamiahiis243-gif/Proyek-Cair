@@ -5,6 +5,7 @@ import {
   checkClientRequestMaterialArrived,
   collectActiveLoanedClientEquipment,
   collectOpenClientRequests,
+  collectRelevantPtwPermits,
   computeManpowerTotals,
   createDefaultHseChecklist,
   evaluateDailyReportRow,
@@ -312,4 +313,26 @@ test('8. Siklus pinjam-kembali alat klien tetap terlacak aktif sampai DIKEMBALIK
   ]);
   assert.equal(loaned.length, 1);
   assert.equal(loaned[0].request.uraian_permohonan, 'Forklift 3 Ton');
+});
+
+test('9. Izin Kerja PTW / HSE Klien: status aktif vs kedaluwarsa & integrasi ke Tab K3', () => {
+  const ptwActive = {
+    id: 'ptw-1',
+    kategori: 'IZIN_KERJA_PTW' as const,
+    jenis_izin_ptw: 'Bekerja di Ketinggian (Atap / Perancah)',
+    nomor_ptw: 'PTW-2026-019',
+    uraian_permohonan: 'Pembongkaran atap bangunan lama',
+    berlaku_sampai: '2026-12-05',
+    prioritas: 'MENDESAK' as const,
+    status: 'DISETUJUI' as const,
+  };
+  const ptwExpired = { ...ptwActive, id: 'ptw-2', uraian_permohonan: 'Pengelasan rangka', berlaku_sampai: '2026-11-28' };
+
+  assert.equal(getClientRequestStatusLabel(ptwActive, '2026-12-01'), 'Izin PTW Aktif');
+  assert.equal(getClientRequestStatusLabel(ptwExpired, '2026-12-01'), 'Izin PTW Kedaluwarsa');
+
+  const permits = collectRelevantPtwPermits([makeReport({ client_requests: [ptwActive, ptwExpired] })], '2026-12-01');
+  assert.equal(permits.length, 2);
+  assert.equal(permits.find((p) => p.request.id === 'ptw-1')?.isExpired, false);
+  assert.equal(permits.find((p) => p.request.id === 'ptw-2')?.isExpired, true);
 });

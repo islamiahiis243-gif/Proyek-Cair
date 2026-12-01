@@ -384,9 +384,13 @@ export async function generateDailyProgressPDF(
       ? report.client_requests.map((req, i) => [
           String(i + 1),
           CLIENT_REQUEST_CATEGORY_LABEL[req.kategori] || req.kategori,
-          `${req.uraian_permohonan}${req.spesifikasi_jumlah ? `\n(${req.spesifikasi_jumlah})` : ''}`,
+          `${req.jenis_izin_ptw ? `[${req.jenis_izin_ptw}] ` : ''}${req.uraian_permohonan}${
+            req.spesifikasi_jumlah ? `\n(${req.spesifikasi_jumlah})` : ''
+          }${req.nomor_ptw ? `\nNo. PTW: ${req.nomor_ptw}` : ''}`,
           req.kebutuhan_tanggal
             ? `${formatIndoDate(req.kebutuhan_tanggal)}${
+                req.berlaku_sampai ? `\nBerlaku s.d. ${formatIndoDate(req.berlaku_sampai)}` : ''
+              }${
                 req.tanggal_rencana_kembali
                   ? `\nKembali: ${formatIndoDate(req.tanggal_rencana_kembali)}`
                   : ''

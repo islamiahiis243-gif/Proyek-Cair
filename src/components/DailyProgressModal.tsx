@@ -46,10 +46,12 @@ import {
   EQUIPMENT_STATUS_LABEL,
   HSE_STATUS_LABEL,
   OVERALL_STATUS_META,
+  PTW_PERMIT_TYPES,
   WEATHER_CONDITION_LABEL,
   WORK_STATUS_LABEL,
   carryOverOpenItemsFromPreviousReport,
   collectActiveLoanedClientEquipment,
+  collectRelevantPtwPermits,
   computeManpowerTotals,
   createDefaultHseChecklist,
   extractClientSuppliedShortageItems,
@@ -212,6 +214,12 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const activeLoanedEquipment = useMemo(
     () => collectActiveLoanedClientEquipment(existingReports),
     [existingReports]
+  );
+
+  // Efek Domino Izin Kerja (PTW / HSE Klien) -> Tab K3 Harian
+  const relevantPtwPermits = useMemo(
+    () => collectRelevantPtwPermits(existingReports, reportDate),
+    [existingReports, reportDate]
   );
 
   const handlePullLoanedEquipment = () => {
@@ -1118,6 +1126,41 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   placeholder="Catatan K3, inspeksi mutu, atau temuan pengawasan hari ini..."
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
                 />
+
+                {/* Efek Domino Izin Kerja (PTW / HSE) dari Klien pada Tab K3 */}
+                {relevantPtwPermits.length > 0 && (
+                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3">
+                    <div className="mb-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                      Status Izin Kerja (PTW / HSE) di Wilayah {clientLabel}
+                    </div>
+                    <div className="space-y-1.5">
+                      {relevantPtwPermits.map(({ reportNo: refNo, request: ptw, isExpired }) => (
+                        <div
+                          key={`${refNo}-${ptw.id}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white/80 px-2.5 py-1.5 text-[11px] dark:bg-slate-900/80"
+                        >
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            {ptw.jenis_izin_ptw ? `${ptw.jenis_izin_ptw}: ` : ''}
+                            {ptw.uraian_permohonan}
+                            {ptw.nomor_ptw ? ` (No. ${ptw.nomor_ptw})` : ''}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              isExpired
+                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                : ptw.status === 'DISETUJUI'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {getClientRequestStatusLabel(ptw, reportDate)}
+                            {ptw.berlaku_sampai ? ` · s.d. ${ptw.berlaku_sampai}` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Poin #9: Cuaca */}
@@ -1577,6 +1620,70 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             </button>
                           )}
                         </div>
+
+                        {/* Input Khusus Izin Kerja (PTW) & Izin HSE di Wilayah Klien */}
+                        {req.kategori === 'IZIN_KERJA_PTW' && (
+                          <div className="grid grid-cols-1 gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2.5 text-xs sm:grid-cols-12">
+                            <select
+                              disabled={readOnly}
+                              value={req.jenis_izin_ptw || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setClientRequests((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          jenis_izin_ptw: val,
+                                          uraian_permohonan:
+                                            x.uraian_permohonan ||
+                                            (val ? `Permohonan Izin ${val}` : ''),
+                                        }
+                                      : x
+                                  )
+                                );
+                              }}
+                              className="rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs sm:col-span-5 dark:border-emerald-700 dark:bg-slate-800 dark:text-white"
+                            >
+                              <option value="">-- Pilih Jenis Izin Kerja / HSE Klien --</option>
+                              {PTW_PERMIT_TYPES.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              disabled={readOnly}
+                              value={req.nomor_ptw || ''}
+                              onChange={(e) =>
+                                setClientRequests((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, nomor_ptw: e.target.value } : x))
+                                )
+                              }
+                              placeholder="No. PTW / Izin HSE (opsional)"
+                              className="rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs sm:col-span-3 dark:border-emerald-700 dark:bg-slate-800 dark:text-white"
+                            />
+                            <div className="flex items-center gap-1.5 sm:col-span-4">
+                              <span className="shrink-0 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                                Berlaku s.d.
+                              </span>
+                              <input
+                                type="date"
+                                disabled={readOnly}
+                                value={req.berlaku_sampai || ''}
+                                onChange={(e) =>
+                                  setClientRequests((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, berlaku_sampai: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs dark:border-emerald-700 dark:bg-slate-800 dark:text-white"
+                              />
+                            </div>
+                          </div>
+                        )}
 
                         {/* Input Rencana Tanggal Kembali khusus Peminjaman Alat Klien */}
                         {req.kategori === 'PEMINJAMAN_ALAT' && (

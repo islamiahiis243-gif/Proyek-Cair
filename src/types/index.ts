@@ -521,6 +521,9 @@ export interface DailyClientRequest {
   kebutuhan_tanggal?: string; // YYYY-MM-DD
   tanggal_rencana_kembali?: string; // YYYY-MM-DD (khusus peminjaman alat klien)
   dikembalikan_pada?: string; // ISO string saat alat dikembalikan ke klien
+  jenis_izin_ptw?: string; // Khusus IZIN_KERJA_PTW (mis. Bekerja di Ketinggian, Pekerjaan Panas, dll.)
+  nomor_ptw?: string; // Nomor izin kerja resmi dari HSE/Klien
+  berlaku_sampai?: string; // YYYY-MM-DD masa berlaku izin kerja
   prioritas: 'NORMAL' | 'MENDESAK';
   status: DailyClientRequestStatus;
   tanggapan_klien?: string;

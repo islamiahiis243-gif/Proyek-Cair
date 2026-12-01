@@ -127,6 +127,15 @@ export const CLIENT_REQUEST_CATEGORY_LABEL: Record<DailyClientRequestCategory, s
   LAINNYA: 'Permohonan Lainnya',
 };
 
+export const PTW_PERMIT_TYPES: string[] = [
+  'Bekerja di Ketinggian (Atap / Perancah)',
+  'Pekerjaan Panas (Pengelasan / Gerinda)',
+  'Pengangkatan Berat (Crane / Katrol)',
+  'Penggalian / Ruang Terbatas',
+  'Pekerjaan Kelistrikan / Isolasi Energi (LOTO)',
+  'Izin Akses Area / Mobilisasi di Wilayah Klien',
+];
+
 export const CLIENT_REQUEST_STATUS_LABEL: Record<DailyClientRequestStatus, string> = {
   DIAJUKAN: 'Diajukan',
   DIPROSES: 'Diproses Klien',
@@ -136,11 +145,23 @@ export const CLIENT_REQUEST_STATUS_LABEL: Record<DailyClientRequestStatus, strin
 };
 
 /**
- * Mengembalikan label status kontekstual (untuk PEMINJAMAN_ALAT yang disetujui -> "Sedang Dipinjam").
+ * Mengembalikan label status kontekstual:
+ * - PEMINJAMAN_ALAT + DISETUJUI -> "Sedang Dipinjam"
+ * - IZIN_KERJA_PTW + DISETUJUI -> "Izin PTW Aktif" / "Izin PTW Kedaluwarsa"
  */
-export function getClientRequestStatusLabel(req: Pick<DailyClientRequest, 'kategori' | 'status'>): string {
+export function getClientRequestStatusLabel(
+  req: Pick<DailyClientRequest, 'kategori' | 'status' | 'berlaku_sampai'>,
+  todayDate?: string
+): string {
   if (req.kategori === 'PEMINJAMAN_ALAT' && req.status === 'DISETUJUI') {
     return 'Sedang Dipinjam';
+  }
+  if (req.kategori === 'IZIN_KERJA_PTW' && req.status === 'DISETUJUI') {
+    const today = (todayDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    if (req.berlaku_sampai && req.berlaku_sampai.slice(0, 10) < today) {
+      return 'Izin PTW Kedaluwarsa';
+    }
+    return 'Izin PTW Aktif';
   }
   return CLIENT_REQUEST_STATUS_LABEL[req.status] || req.status;
 }
@@ -545,6 +566,37 @@ export function collectActiveLoanedClientEquipment(
     }
   }
   return list;
+}
+
+/**
+ * Efek Domino Izin Kerja (PTW / HSE Klien) -> Tab K3 Harian:
+ * Mengumpulkan izin kerja yang sedang diajukan atau masih aktif berlaku pada tanggal laporan.
+ */
+export function collectRelevantPtwPermits(
+  reports: DailyProgressReport[],
+  reportDate: string
+): Array<{ reportNo: string; request: DailyClientRequest; isExpired: boolean }> {
+  const refDate = (reportDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const seen = new Set<string>();
+  const out: Array<{ reportNo: string; request: DailyClientRequest; isExpired: boolean }> = [];
+  const active = (reports || [])
+    .filter((r) => !r.is_batal)
+    .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''));
+
+  for (const r of active) {
+    for (const req of r.client_requests || []) {
+      if (req.kategori !== 'IZIN_KERJA_PTW') continue;
+      if (req.status === 'DITOLAK') continue;
+      const key = `${(req.jenis_izin_ptw || '').toLowerCase()}__${req.uraian_permohonan.trim().toLowerCase()}`;
+      if (!req.uraian_permohonan.trim() || seen.has(key)) continue;
+      const isExpired = Boolean(
+        req.status === 'DISETUJUI' && req.berlaku_sampai && req.berlaku_sampai.slice(0, 10) < refDate
+      );
+      seen.add(key);
+      out.push({ reportNo: r.report_no, request: req, isExpired });
+    }
+  }
+  return out;
 }
 
 /**
