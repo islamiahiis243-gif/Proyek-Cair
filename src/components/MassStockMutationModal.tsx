@@ -218,7 +218,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="mass-stock-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/75 overflow-y-auto"
     >
       <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-150">
         {/* Header Modal */}

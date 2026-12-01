@@ -389,7 +389,7 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-950/75 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-950/75">
       <div
         className={`bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border-2 ${theme.cardRing} max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden transition-all duration-200`}
       >

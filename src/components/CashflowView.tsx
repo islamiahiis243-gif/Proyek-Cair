@@ -2933,53 +2933,57 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       {/* =====================================================================
           MODAL WIZARD 3 LANGKAH (DAN JALUR EKSPRES 2-KLIK)
       ===================================================================== */}
-      <CashMutationWizardModal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setWizardPreselectedReceipt(null);
-          setWizardPreselectedCategory(undefined);
-          setWizardPreselectedAmount(undefined);
-          setWizardPreselectedPurpose(undefined);
-        }}
-        defaultType={wizardType}
-        preselectedCategory={wizardPreselectedCategory}
-        preselectedReceipt={wizardPreselectedReceipt}
-        preselectedAmount={wizardPreselectedAmount}
-        preselectedPurpose={wizardPreselectedPurpose}
-        unreconciledReceipts={unreconciledReceipts}
-        openKasbonList={openKasbonList}
-        remainingClientAdvanceRp={clientAdvanceSummary.sisaPiutangRp}
-        onSubmitCash={addCashMutation}
-        onSuccessNotice={(msg) => setNoticeMessage(msg)}
-      />
+      {isModalOpen && (
+        <CashMutationWizardModal
+          isOpen={isModalOpen}
+          onClose={() => {
+            setIsModalOpen(false);
+            setWizardPreselectedReceipt(null);
+            setWizardPreselectedCategory(undefined);
+            setWizardPreselectedAmount(undefined);
+            setWizardPreselectedPurpose(undefined);
+          }}
+          defaultType={wizardType}
+          preselectedCategory={wizardPreselectedCategory}
+          preselectedReceipt={wizardPreselectedReceipt}
+          preselectedAmount={wizardPreselectedAmount}
+          preselectedPurpose={wizardPreselectedPurpose}
+          unreconciledReceipts={unreconciledReceipts}
+          openKasbonList={openKasbonList}
+          remainingClientAdvanceRp={clientAdvanceSummary.sisaPiutangRp}
+          onSubmitCash={addCashMutation}
+          onSuccessNotice={(msg) => setNoticeMessage(msg)}
+        />
+      )}
 
       {/* =====================================================================
           MODAL BAYAR BANYAK NOTA SEKALIGUS (AKSI MASSAL ARUS KAS)
       ===================================================================== */}
-      <MassReceiptPaymentModal
-        isOpen={isMassPayModalOpen}
-        onClose={() => setIsMassPayModalOpen(false)}
-        selectedReceipts={unreconciledReceipts.filter((rc) =>
-          selectedReceiptKeys.includes(rc.key)
-        )}
-        currentCashBalanceRp={currentCashBalance}
-        defaultPicName={user?.name || ''}
-        onSubmitCash={addCashMutation}
-        onOpenTopUpCash={(shortfallRp) => {
-          openWizard({
-            jenis: 'MASUK',
-            amount: shortfallRp,
-            purpose: `Isi kas untuk pelunasan ${selectedReceiptKeys.length} nota gudang`,
-          });
-        }}
-        onSuccessNotice={(msg) => setNoticeMessage(msg)}
-        onComplete={() => {
-          setSelectedReceiptKeys([]);
-          refreshData();
-          refreshProjectReceipts();
-        }}
-      />
+      {isMassPayModalOpen && (
+        <MassReceiptPaymentModal
+          isOpen={isMassPayModalOpen}
+          onClose={() => setIsMassPayModalOpen(false)}
+          selectedReceipts={unreconciledReceipts.filter((rc) =>
+            selectedReceiptKeys.includes(rc.key)
+          )}
+          currentCashBalanceRp={currentCashBalance}
+          defaultPicName={user?.name || ''}
+          onSubmitCash={addCashMutation}
+          onOpenTopUpCash={(shortfallRp) => {
+            openWizard({
+              jenis: 'MASUK',
+              amount: shortfallRp,
+              purpose: `Isi kas untuk pelunasan ${selectedReceiptKeys.length} nota gudang`,
+            });
+          }}
+          onSuccessNotice={(msg) => setNoticeMessage(msg)}
+          onComplete={() => {
+            setSelectedReceiptKeys([]);
+            refreshData();
+            refreshProjectReceipts();
+          }}
+        />
+      )}
 
       {/* =====================================================================
           MODAL RINCIAN, RIWAYAT AUDIT & KOREKSI (TERMASUK INSTRUKSI PENGAWAS)
