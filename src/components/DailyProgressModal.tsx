@@ -1345,13 +1345,13 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 )}
               </div>
 
-              {/* Poin #13: PERMOHONAN & DUKUNGAN KE KLIEN */}
+              {/* Poin #13: PERMOHONAN DUKUNGAN DARI KLIEN */}
               <div className="space-y-2.5 rounded-xl border border-purple-500/30 bg-purple-500/5 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-1.5 text-sm font-bold text-purple-900 dark:text-purple-200">
                       <Send className="h-4 w-4 text-purple-500" />
-                      Permohonan & Dukungan ke {clientLabel} (Poin #13)
+                      Permohonan Dukungan dari {clientLabel} (Poin #13)
                     </h3>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">
                       Catat permohonan material jatah klien, peminjaman alat, izin kerja (PTW), atau keputusan teknis agar terlacak otomatis.
@@ -1384,7 +1384,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
                 {clientRequests.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-purple-400/40 p-3 text-xs text-slate-600 dark:text-slate-400">
-                    Tidak ada permohonan khusus ke {clientLabel} pada tanggal ini.
+                    Tidak ada permohonan dukungan dari {clientLabel} pada tanggal ini.
                   </p>
                 ) : (
                   <div className="space-y-2.5">

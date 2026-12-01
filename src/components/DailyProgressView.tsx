@@ -284,7 +284,7 @@ export const DailyProgressView: React.FC = () => {
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Permohonan ke {clientLabel}</span>
+            <span>Permohonan Dukungan ({clientLabel})</span>
             <Send className="h-4 w-4 text-purple-500" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
@@ -339,7 +339,7 @@ export const DailyProgressView: React.FC = () => {
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
-            <span>Permohonan ke {clientLabel} Terbuka</span>
+            <span>Permohonan Dukungan dari {clientLabel} (Terbuka)</span>
             {openClientRequests.length > 0 && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
@@ -390,7 +390,7 @@ export const DailyProgressView: React.FC = () => {
                 Belum ada Laporan Progres Harian
               </h3>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Mulai catat capaian fisik, tenaga kerja, K3, cuaca, foto dokumentasi, dan permohonan ke {clientLabel} dalam satu dokumen standar.
+                Mulai catat capaian fisik, tenaga kerja, K3, cuaca, foto dokumentasi, dan permohonan dukungan dari {clientLabel} dalam satu dokumen standar.
               </p>
               {canCreate && (
                 <button
@@ -539,7 +539,7 @@ export const DailyProgressView: React.FC = () => {
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
               <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" />
               <h3 className="mt-3 text-sm font-bold text-slate-800 dark:text-slate-100">
-                Tidak ada permohonan terbuka ke {clientLabel}
+                Tidak ada permohonan dukungan terbuka dari {clientLabel}
               </h3>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 Semua permohonan material, peminjaman alat, izin kerja, atau keputusan teknis telah tuntas atau belum ada pengajuan baru.

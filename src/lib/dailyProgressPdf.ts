@@ -376,9 +376,9 @@ export async function generateDailyProgressPDF(
   y += 5;
 
   // ============================================================================
-  // POIN #13: PERMOHONAN & DUKUNGAN KE KLIEN
+  // POIN #13: PERMOHONAN DUKUNGAN DARI KLIEN
   // ============================================================================
-  y = drawSectionHeading(doc, `9. Permohonan & Dukungan ke ${clientName}`, y);
+  y = drawSectionHeading(doc, `9. Permohonan Dukungan dari ${clientName}`, y);
   const reqBody =
     (report.client_requests || []).length > 0
       ? report.client_requests.map((req, i) => [
@@ -390,7 +390,7 @@ export async function generateDailyProgressPDF(
           CLIENT_REQUEST_STATUS_LABEL[req.status] || req.status,
           req.tanggapan_klien || '-',
         ])
-      : [['-', '-', `Tidak ada permohonan khusus ke ${clientName} pada laporan ini.`, '-', '-', '-', '-']];
+      : [['-', '-', `Tidak ada permohonan dukungan dari ${clientName} pada laporan ini.`, '-', '-', '-', '-']];
 
   autoTable(doc, {
     startY: y,
