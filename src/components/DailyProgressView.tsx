@@ -19,6 +19,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { DailyClientRequestStatus, DailyProgressReport } from '../types';
 import {
+  CLIENT_COMMENT_QUICK_TEMPLATES,
   CLIENT_REQUEST_CATEGORY_LABEL,
   OVERALL_STATUS_META,
   checkClientRequestMaterialArrived,
@@ -173,28 +174,24 @@ export const DailyProgressView: React.FC = () => {
   const handleQuickUpdateClientReq = async (
     reportId: string,
     requestId: string,
-    nextStatus: DailyClientRequestStatus
+    nextStatus: DailyClientRequestStatus,
+    existingComment = ''
   ) => {
-    if (nextStatus === 'DISETUJUI' || nextStatus === 'DITOLAK' || nextStatus === 'DIKEMBALIKAN') {
-      setActionDialog({
-        kind: 'CLIENT_REQ_NOTE',
-        reportId,
-        requestId,
-        nextStatus,
-        label:
-          nextStatus === 'DIKEMBALIKAN'
-            ? 'Alat Sudah Dikembalikan'
-            : nextStatus === 'DISETUJUI'
-            ? 'Disetujui / Terpenuhi'
-            : 'Ditolak / Ditunda',
-        input: '',
-      });
-      return;
-    }
-    setBusyId(requestId);
-    const res = await updateDailyClientRequestStatus(reportId, requestId, nextStatus);
-    setBusyId(null);
-    showToast(res.success ? 'ok' : 'err', res.message);
+    setActionDialog({
+      kind: 'CLIENT_REQ_NOTE',
+      reportId,
+      requestId,
+      nextStatus,
+      label:
+        nextStatus === 'DIKEMBALIKAN'
+          ? 'Alat Sudah Dikembalikan'
+          : nextStatus === 'DIPROSES'
+          ? 'Diproses / Koordinasi Pihak Terkait'
+          : nextStatus === 'DISETUJUI'
+          ? 'Disetujui Klien'
+          : 'Ditolak / Perlu Penyesuaian',
+      input: existingComment,
+    });
   };
 
   const handleConfirmActionDialog = async () => {
@@ -632,67 +629,98 @@ export const DailyProgressView: React.FC = () => {
                       {request.tanggal_rencana_kembali
                         ? ` · Rencana kembali: ${request.tanggal_rencana_kembali}`
                         : ''}
-                      {request.tanggapan_klien ? ` · Tanggapan: ${request.tanggapan_klien}` : ''}
-                      {request.sumber_konfirmasi
-                        ? ` · (${
-                            request.sumber_konfirmasi === 'KLIEN_APLIKASI'
-                              ? 'Konfirmasi Klien'
-                              : 'Koordinasi Lapangan'
-                          }${request.dikonfirmasi_oleh ? `: ${request.dikonfirmasi_oleh}` : ''})`
-                        : ''}
                     </p>
+                    {request.tanggapan_klien && (
+                      <div className="mt-1.5 rounded-lg border border-purple-500/20 bg-purple-500/5 px-3 py-2 text-xs text-slate-700 dark:text-slate-200">
+                        <span className="font-bold text-purple-800 dark:text-purple-300">
+                          Komentar {request.sumber_konfirmasi === 'KLIEN_APLIKASI' ? clientLabel : 'Koordinasi'}:
+                        </span>{' '}
+                        “{request.tanggapan_klien}”
+                        {request.dikonfirmasi_oleh && (
+                          <span className="ml-1.5 text-[10px] text-slate-500">
+                            — {request.dikonfirmasi_oleh}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Aksi 2-Arah: Siklus Peminjaman Alat (Kembalikan) atau Persetujuan Permohonan */}
+                  {/* Aksi 2-Arah: Siklus Peminjaman Alat (Kembalikan) atau Persetujuan & Komentar Klien */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {isActiveEquipmentLoan ? (
                       <button
                         type="button"
                         disabled={busyId === request.id}
-                        onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DIKEMBALIKAN')}
+                        onClick={() =>
+                          handleQuickUpdateClientReq(
+                            reportId,
+                            request.id,
+                            'DIKEMBALIKAN',
+                            request.tanggapan_klien || ''
+                          )
+                        }
                         className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
                       >
                         {isViewer ? 'Konfirmasi Alat Sudah Kembali' : 'Catat Pengembalian Alat'}
                       </button>
                     ) : (
                       <>
-                        {request.status === 'DIAJUKAN' && (
-                          <button
-                            type="button"
-                            disabled={busyId === request.id}
-                            onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DIPROSES')}
-                            className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
-                          >
-                            {isViewer ? 'Proses Permohonan' : 'Tandai Diproses'}
-                          </button>
-                        )}
                         <button
                           type="button"
                           disabled={busyId === request.id}
-                          onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DISETUJUI')}
-                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                          onClick={() =>
+                            handleQuickUpdateClientReq(
+                              reportId,
+                              request.id,
+                              'DIPROSES',
+                              request.tanggapan_klien || ''
+                            )
+                          }
+                          className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
                         >
-                          {isViewer
-                            ? request.kategori === 'PEMINJAMAN_ALAT'
-                              ? 'Setujui Pinjam Alat'
-                              : request.kategori === 'IZIN_KERJA_PTW'
-                              ? 'Terbitkan Izin PTW'
-                              : 'Setujui Permohonan'
-                            : arrivalInfo.arrived
-                            ? 'Tandai Terpenuhi (Masuk Gudang)'
-                            : request.kategori === 'PEMINJAMAN_ALAT'
-                            ? 'Catat Alat Dipinjam (Koordinasi)'
-                            : request.kategori === 'IZIN_KERJA_PTW'
-                            ? 'Catat Izin PTW Terbit (Koordinasi)'
-                            : 'Catat Disetujui (Koordinasi)'}
+                          {isViewer ? 'Diproses + Komentar' : 'Catat Diproses'}
                         </button>
                         <button
                           type="button"
                           disabled={busyId === request.id}
-                          onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DITOLAK')}
+                          onClick={() =>
+                            handleQuickUpdateClientReq(
+                              reportId,
+                              request.id,
+                              'DISETUJUI',
+                              request.tanggapan_klien || ''
+                            )
+                          }
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          {isViewer
+                            ? request.kategori === 'PEMINJAMAN_ALAT'
+                              ? 'Setujui Pinjam + Komentar'
+                              : request.kategori === 'IZIN_KERJA_PTW'
+                              ? 'Setujui Izin PTW + Komentar'
+                              : 'Setujui + Komentar'
+                            : arrivalInfo.arrived
+                            ? 'Tandai Terpenuhi (Masuk Gudang)'
+                            : request.kategori === 'PEMINJAMAN_ALAT'
+                            ? 'Catat Alat Dipinjam'
+                            : request.kategori === 'IZIN_KERJA_PTW'
+                            ? 'Catat Izin PTW Terbit'
+                            : 'Catat Disetujui'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === request.id}
+                          onClick={() =>
+                            handleQuickUpdateClientReq(
+                              reportId,
+                              request.id,
+                              'DITOLAK',
+                              request.tanggapan_klien || ''
+                            )
+                          }
                           className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10"
                         >
-                          {isViewer ? 'Tolak / Tunda' : 'Catat Ditolak'}
+                          {isViewer ? 'Tolak + Komentar' : 'Catat Ditolak'}
                         </button>
                       </>
                     )}
@@ -726,10 +754,27 @@ export const DailyProgressView: React.FC = () => {
               placeholder={
                 actionDialog.kind === 'VOID'
                   ? 'Tulis alasan pembatalan (wajib)...'
-                  : `Catatan tanggapan ${clientLabel} (opsional)...`
+                  : 'Tulis komentar/catatan (mis. disetujui user dan sedang dimintakan izin pihak terkait, atau mohon pengajuan H-1)...'
               }
               className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
+            {actionDialog.kind === 'CLIENT_REQ_NOTE' && (
+              <div className="mt-2.5 space-y-1.5">
+                <div className="text-[10px] font-semibold text-slate-500">Pilih cepat contoh komentar:</div>
+                <div className="flex flex-wrap gap-1">
+                  {CLIENT_COMMENT_QUICK_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl}
+                      type="button"
+                      onClick={() => setActionDialog({ ...actionDialog, input: tpl })}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-left text-[10px] text-slate-700 hover:border-purple-400 hover:bg-purple-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    >
+                      {tpl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -760,6 +805,7 @@ export const DailyProgressView: React.FC = () => {
           existingReports={dailyProgressReports}
           editingReport={editingReport}
           readOnly={modalReadOnly}
+          canAssess={!isViewer && activeRole !== 'Clerk'}
           items={items}
           physicalMaterials={physicalMaterials}
           stockMutations={stockMutations}

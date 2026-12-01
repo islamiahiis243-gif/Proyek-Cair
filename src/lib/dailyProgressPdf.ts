@@ -410,7 +410,7 @@ export async function generateDailyProgressPDF(
 
   autoTable(doc, {
     startY: y,
-    head: [['No', 'Kategori', 'Uraian Permohonan', 'Target Tanggal', 'Prioritas', 'Status', 'Tanggapan']],
+    head: [['No', 'Kategori', 'Uraian Permohonan', 'Target Tanggal', 'Prioritas', 'Status Persetujuan', 'Komentar / Tanggapan Klien']],
     body: reqBody,
     styles: { fontSize: 7.3, cellPadding: 2 },
     headStyles: { fillColor: [126, 34, 206], textColor: [255, 255, 255], fontStyle: 'bold' },

@@ -56,6 +56,7 @@ import {
   collectRelevantPtwPermits,
   computeManpowerTotals,
   createDefaultHseChecklist,
+  deriveOverallStatusFromFacts,
   extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
   generateDailyReportNo,
@@ -69,6 +70,7 @@ interface DailyProgressModalProps {
   existingReports: DailyProgressReport[];
   editingReport: DailyProgressReport | null;
   readOnly: boolean;
+  canAssess: boolean;
   items: ItemBarang[];
   physicalMaterials: PhysicalMaterialItem[];
   stockMutations: MutasiBarang[];
@@ -89,6 +91,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   existingReports,
   editingReport,
   readOnly,
+  canAssess,
   items,
   physicalMaterials,
   stockMutations,
@@ -116,8 +119,8 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     editingReport?.day_number ?? suggestNextDayNumber(existingReports)
   );
   const [location, setLocation] = useState(editingReport?.location || branding.projectName || '');
-  const [overallStatus, setOverallStatus] = useState<DailyOverallStatus>(
-    editingReport?.overall_status || 'LANCAR'
+  const [overallStatusOverride, setOverallStatusOverride] = useState<DailyOverallStatus | null>(
+    canAssess && editingReport?.overall_status ? editingReport.overall_status : null
   );
   const [executiveSummary, setExecutiveSummary] = useState(editingReport?.executive_summary || '');
 
@@ -184,6 +187,19 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const [photoAttachments, setPhotoAttachments] = useState<DailyPhotoAttachment[]>(
     editingReport?.photo_attachments || []
   );
+
+  const derivedOverallStatus = useMemo(
+    () =>
+      deriveOverallStatusFromFacts({
+        workItems,
+        issuesLogs,
+        hseStatus: hseData.status_k3,
+        weatherLogs,
+      }),
+    [workItems, issuesLogs, hseData.status_k3, weatherLogs]
+  );
+  const overallStatus: DailyOverallStatus =
+    canAssess && overallStatusOverride ? overallStatusOverride : derivedOverallStatus;
 
   // Progressive Disclosure: bagian tambahan HANYA terbuka jika memang ada datanya atau diklik user!
   const [openClientReqSection, setOpenClientReqSection] = useState(
@@ -474,30 +490,41 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(['LANCAR', 'ADA_HAMBATAN', 'KRITIS'] as DailyOverallStatus[]).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  disabled={readOnly}
-                  onClick={() => {
-                    setOverallStatus(st);
-                    if (st !== 'LANCAR') setOpenFieldConditionSection(true);
-                  }}
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
-                    overallStatus === st
-                      ? st === 'LANCAR'
-                        ? 'border-emerald-600 bg-emerald-600 text-white'
-                        : st === 'ADA_HAMBATAN'
-                        ? 'border-amber-600 bg-amber-600 text-white'
-                        : 'border-rose-600 bg-rose-600 text-white'
-                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
+            {canAssess && !readOnly ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500">Penilaian Pengawas:</span>
+                {(['LANCAR', 'ADA_HAMBATAN', 'KRITIS'] as DailyOverallStatus[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      setOverallStatusOverride(st);
+                      if (st !== 'LANCAR') setOpenFieldConditionSection(true);
+                    }}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                      overallStatus === st
+                        ? st === 'LANCAR'
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : st === 'ADA_HAMBATAN'
+                          ? 'border-amber-600 bg-amber-600 text-white'
+                          : 'border-rose-600 bg-rose-600 text-white'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {OVERALL_STATUS_META[st].shortLabel}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">Status otomatis sistem:</span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${OVERALL_STATUS_META[overallStatus].badgeClass}`}
                 >
-                  {OVERALL_STATUS_META[st].shortLabel}
-                </button>
-              ))}
-            </div>
+                  {OVERALL_STATUS_META[overallStatus].shortLabel}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* 1. PEKERJAAN HARI INI (Ringkas: Uraian + Status + tombol Rincian opsional) */}
@@ -650,28 +677,30 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             ))}
                           </select>
                         </div>
-                        <div className="sm:col-span-3">
-                          <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
-                            Progres (%)
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            disabled={readOnly}
-                            value={w.progress_persen}
-                            onChange={(e) =>
-                              setWorkItems((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx
-                                    ? { ...x, progress_persen: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }
-                                    : x
+                        {canAssess && (
+                          <div className="sm:col-span-3">
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
+                              Penilaian Progres (%)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              disabled={readOnly}
+                              value={w.progress_persen}
+                              onChange={(e) =>
+                                setWorkItems((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, progress_persen: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }
+                                      : x
+                                  )
                                 )
-                              )
-                            }
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
-                          />
-                        </div>
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                            />
+                          </div>
+                        )}
                         <div className="sm:col-span-5">
                           <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
                             Metode / Alat Utama
@@ -1198,21 +1227,25 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         prev.map((x, i) => (i === idx ? { ...x, kendala: e.target.value } : x))
                       )
                     }
-                    placeholder="Kendala lapangan..."
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-6 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                    placeholder="Catat fakta kendala di lapangan..."
+                    className={`rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white ${
+                      canAssess ? 'sm:col-span-6' : 'sm:col-span-11'
+                    }`}
                   />
-                  <input
-                    type="text"
-                    disabled={readOnly}
-                    value={iss.tindakan_korektif}
-                    onChange={(e) =>
-                      setIssuesLogs((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, tindakan_korektif: e.target.value } : x))
-                      )
-                    }
-                    placeholder="Solusi / mitigasi..."
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-5 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
-                  />
+                  {canAssess && (
+                    <input
+                      type="text"
+                      disabled={readOnly}
+                      value={iss.tindakan_korektif}
+                      onChange={(e) =>
+                        setIssuesLogs((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, tindakan_korektif: e.target.value } : x))
+                        )
+                      }
+                      placeholder="Tindakan korektif / mitigasi (Pengawas/PM)..."
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-5 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                    />
+                  )}
                   {!readOnly && (
                     <button
                       type="button"

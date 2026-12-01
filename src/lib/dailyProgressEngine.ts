@@ -137,12 +137,44 @@ export const PTW_PERMIT_TYPES: string[] = [
 ];
 
 export const CLIENT_REQUEST_STATUS_LABEL: Record<DailyClientRequestStatus, string> = {
-  DIAJUKAN: 'Diajukan',
-  DIPROSES: 'Diproses Klien',
-  DISETUJUI: 'Disetujui / Terpenuhi',
-  DITOLAK: 'Ditolak / Ditunda',
-  DIKEMBALIKAN: 'Sudah Dikembalikan',
+  DIAJUKAN: 'Menunggu Persetujuan Klien',
+  DIPROSES: 'Diproses / Koordinasi Pihak Terkait',
+  DISETUJUI: 'Disetujui Klien',
+  DITOLAK: 'Ditolak / Perlu Penyesuaian',
+  DIKEMBALIKAN: 'Alat Sudah Dikembalikan',
 };
+
+export const CLIENT_COMMENT_QUICK_TEMPLATES: string[] = [
+  'Disetujui oleh user, sedang dimintakan izin ke pihak terkait.',
+  'Disetujui, silakan koordinasi dengan pengawas area sebelum mulai.',
+  'Mohon pengajuan izin/peminjaman dilakukan minimal sehari sebelumnya (H-1).',
+  'Alat tersedia dan dapat digunakan sesuai jadwal; mohon dikembalikan dalam kondisi baik.',
+];
+
+/**
+ * Menurunkan status lapangan harian secara otomatis dari fakta objektif
+ * (agar Clerk tidak dibebani membuat penilaian manajerial).
+ */
+export function deriveOverallStatusFromFacts(params: {
+  workItems: DailyWorkItem[];
+  issuesLogs: Array<{ kendala?: string }>;
+  hseStatus: DailyHseStatus;
+  weatherLogs: Array<{ dampak?: string }>;
+}): DailyOverallStatus {
+  if (params.hseStatus === 'INSIDEN') return 'KRITIS';
+
+  const hasIssues = (params.issuesLogs || []).some((i) => Boolean(i.kendala?.trim()));
+  const hasDelayedWork = (params.workItems || []).some(
+    (w) => Boolean(w.uraian_pekerjaan?.trim()) && w.status === 'TERTUNDA'
+  );
+  const hasWeatherStop = (params.weatherLogs || []).some((wx) => wx.dampak === 'HENTI_KERJA');
+  const hasNearMiss = params.hseStatus === 'NEAR_MISS';
+
+  if (hasIssues || hasDelayedWork || hasWeatherStop || hasNearMiss) {
+    return 'ADA_HAMBATAN';
+  }
+  return 'LANCAR';
+}
 
 /**
  * Mengembalikan label status kontekstual:

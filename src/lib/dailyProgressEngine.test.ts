@@ -8,6 +8,7 @@ import {
   collectRelevantPtwPermits,
   computeManpowerTotals,
   createDefaultHseChecklist,
+  deriveOverallStatusFromFacts,
   evaluateDailyReportRow,
   extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
@@ -335,4 +336,34 @@ test('9. Izin Kerja PTW / HSE Klien: status aktif vs kedaluwarsa & integrasi ke 
   assert.equal(permits.length, 2);
   assert.equal(permits.find((p) => p.request.id === 'ptw-1')?.isExpired, false);
   assert.equal(permits.find((p) => p.request.id === 'ptw-2')?.isExpired, true);
+});
+
+test('10. deriveOverallStatusFromFacts menurunkan status otomatis dari fakta tanpa membebani Clerk', () => {
+  assert.equal(
+    deriveOverallStatusFromFacts({
+      workItems: [],
+      issuesLogs: [],
+      hseStatus: 'NIHIL_KECELAKAAN',
+      weatherLogs: [{ dampak: 'NORMAL' }],
+    }),
+    'LANCAR'
+  );
+  assert.equal(
+    deriveOverallStatusFromFacts({
+      workItems: [],
+      issuesLogs: [{ kendala: 'Semen terlambat tiba' }],
+      hseStatus: 'NIHIL_KECELAKAAN',
+      weatherLogs: [{ dampak: 'NORMAL' }],
+    }),
+    'ADA_HAMBATAN'
+  );
+  assert.equal(
+    deriveOverallStatusFromFacts({
+      workItems: [],
+      issuesLogs: [],
+      hseStatus: 'INSIDEN',
+      weatherLogs: [{ dampak: 'NORMAL' }],
+    }),
+    'KRITIS'
+  );
 });
