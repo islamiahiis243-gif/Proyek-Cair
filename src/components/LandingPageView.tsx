@@ -108,15 +108,15 @@ const MODULES: ModuleItem[] = [
     actionView: 'procurement'
   },
   {
-    id: 'labor-payroll',
-    title: 'Upah Mandor & Harian Tukang',
-    category: 'SDM & Manpower Lapangan',
+    id: 'daily-progress-report',
+    title: 'Laporan Progres Harian',
+    category: 'Progres & Lapangan Harian',
     status: 'UPCOMING',
     badge: 'Tahap 2 (Segera Hadir)',
     icon: HardHat,
     color: 'rose',
     description:
-      'Pencatatan absensi harian tukang, pembukuan kasbon mandor, dan perhitungan otomatis upah borongan volume fisik vs harian.',
+      'Penyusunan Laporan Harian Konstruksi (standar PUPR/SMKK): capaian fisik tertaut BOQ, tenaga kerja, status alat, log cuaca, kendala & mitigasi, K3, lampiran foto lapangan, hingga PDF pengesahan TTE QR.',
     actionView: null
   },
   {
