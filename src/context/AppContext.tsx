@@ -191,7 +191,6 @@ interface AppContextType {
   documents: DokumenLaporan[];
   projectReceipts: ProjectReceipt[];
   dailyProgressReports: DailyProgressReport[];
-  dailyProgressSchemaReady: boolean;
   dailyProgressKpi: DailyProgressKpiSummary;
   pendingDailyProgressApprovalCount: number;
   saveDailyProgressReport: (
@@ -536,7 +535,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [documents, setDocuments] = useState<DokumenLaporan[]>([]);
   const [projectReceipts, setProjectReceipts] = useState<ProjectReceipt[]>([]);
   const [dailyProgressReports, setDailyProgressReports] = useState<DailyProgressReport[]>([]);
-  const [dailyProgressSchemaReady, setDailyProgressSchemaReady] = useState<boolean>(true);
 
   const cashWriteAccess = appMode === 'IMPERSONATE'
     ? rolePermissions.canIssue
@@ -1134,70 +1132,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCashMutations(cashRows.reverse());
     setDocuments(docRows);
 
-    // Muat Laporan Progres Harian (tahan banting terhadap PGRST205 bila migrasi SQL belum diterapkan di cloud)
-    try {
-      const { data: dprRows, error: dprErr } = await client
-        .from('daily_progress_reports')
-        .select('*')
-        .eq('project_id', activeProjectId)
-        .order('report_date', { ascending: false })
-        .order('created_at', { ascending: false });
+    // Muat Laporan Progres Harian langsung dari Supabase (100% live cloud, tanpa fallback/mock lokal)
+    const { data: dprRows, error: dprErr } = await client
+      .from('daily_progress_reports')
+      .select('*')
+      .eq('project_id', activeProjectId)
+      .order('report_date', { ascending: false })
+      .order('created_at', { ascending: false });
 
-      if (dprErr) {
-        const isMissingTable =
-          dprErr.code === 'PGRST205' ||
-          dprErr.code === '42P01' ||
-          /daily_progress_reports/i.test(dprErr.message || '');
-        if (isMissingTable) {
-          setDailyProgressSchemaReady(false);
-          try {
-            const localRaw = localStorage.getItem(`pc_daily_progress_fallback_${activeProjectId}`);
-            setDailyProgressReports(localRaw ? JSON.parse(localRaw) : []);
-          } catch {
-            setDailyProgressReports([]);
-          }
-        } else {
-          setDailyProgressReports([]);
-        }
-      } else {
-        setDailyProgressSchemaReady(true);
-        const mappedDpr: DailyProgressReport[] = (dprRows || []).map((r: any) => ({
-          id: r.id,
-          workspace_id: r.workspace_id || undefined,
-          project_id: r.project_id,
-          report_date: r.report_date,
-          report_no: r.report_no,
-          day_number: r.day_number ?? null,
-          location: r.location || undefined,
-          overall_status: r.overall_status || 'LANCAR',
-          executive_summary: r.executive_summary || '',
-          work_items: Array.isArray(r.work_items) ? r.work_items : [],
-          manpower_logs: Array.isArray(r.manpower_logs) ? r.manpower_logs : [],
-          equipment_logs: Array.isArray(r.equipment_logs) ? r.equipment_logs : [],
-          issues_logs: Array.isArray(r.issues_logs) ? r.issues_logs : [],
-          hse_data: r.hse_data && typeof r.hse_data === 'object' ? r.hse_data : {},
-          weather_logs: Array.isArray(r.weather_logs) ? r.weather_logs : [],
-          next_day_plan: Array.isArray(r.next_day_plan) ? r.next_day_plan : [],
-          photo_attachments: Array.isArray(r.photo_attachments) ? r.photo_attachments : [],
-          client_requests: Array.isArray(r.client_requests) ? r.client_requests : [],
-          status_dokumen: (r.status_dokumen as StatusDokumenWorkflow) || 'DITERBITKAN',
-          created_by: r.created_by || undefined,
-          created_by_name: r.created_by_name || undefined,
-          diperiksa_oleh: r.diperiksa_oleh || undefined,
-          disetujui_oleh: r.disetujui_oleh || undefined,
-          mengetahui_oleh: r.mengetahui_oleh || undefined,
-          client_acknowledged_by: r.client_acknowledged_by || undefined,
-          client_acknowledged_at: r.client_acknowledged_at || undefined,
-          tte_qr_code: r.tte_qr_code || undefined,
-          is_batal: Boolean(r.is_batal),
-          alasan_batal: r.alasan_batal || undefined,
-          created_at: r.created_at || undefined,
-          updated_at: r.updated_at || undefined,
-        }));
-        setDailyProgressReports(mappedDpr);
-      }
-    } catch {
-      setDailyProgressSchemaReady(false);
+    if (dprErr) {
+      setDailyProgressReports([]);
+    } else {
+      const mappedDpr: DailyProgressReport[] = (dprRows || []).map((r: any) => ({
+        id: r.id,
+        workspace_id: r.workspace_id || undefined,
+        project_id: r.project_id,
+        report_date: r.report_date,
+        report_no: r.report_no,
+        day_number: r.day_number ?? null,
+        location: r.location || undefined,
+        overall_status: r.overall_status || 'LANCAR',
+        executive_summary: r.executive_summary || '',
+        work_items: Array.isArray(r.work_items) ? r.work_items : [],
+        manpower_logs: Array.isArray(r.manpower_logs) ? r.manpower_logs : [],
+        equipment_logs: Array.isArray(r.equipment_logs) ? r.equipment_logs : [],
+        issues_logs: Array.isArray(r.issues_logs) ? r.issues_logs : [],
+        hse_data: r.hse_data && typeof r.hse_data === 'object' ? r.hse_data : {},
+        weather_logs: Array.isArray(r.weather_logs) ? r.weather_logs : [],
+        next_day_plan: Array.isArray(r.next_day_plan) ? r.next_day_plan : [],
+        photo_attachments: Array.isArray(r.photo_attachments) ? r.photo_attachments : [],
+        client_requests: Array.isArray(r.client_requests) ? r.client_requests : [],
+        status_dokumen: (r.status_dokumen as StatusDokumenWorkflow) || 'DITERBITKAN',
+        created_by: r.created_by || undefined,
+        created_by_name: r.created_by_name || undefined,
+        diperiksa_oleh: r.diperiksa_oleh || undefined,
+        disetujui_oleh: r.disetujui_oleh || undefined,
+        mengetahui_oleh: r.mengetahui_oleh || undefined,
+        client_acknowledged_by: r.client_acknowledged_by || undefined,
+        client_acknowledged_at: r.client_acknowledged_at || undefined,
+        tte_qr_code: r.tte_qr_code || undefined,
+        is_batal: Boolean(r.is_batal),
+        alasan_batal: r.alasan_batal || undefined,
+        created_at: r.created_at || undefined,
+        updated_at: r.updated_at || undefined,
+      }));
+      setDailyProgressReports(mappedDpr);
     }
 
     setDataError(null);
@@ -2954,18 +2933,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }).length;
   }, [dailyProgressReports, activeRole, rolePermissions]);
 
-  const persistDailyProgressFallback = useCallback(
-    (nextList: DailyProgressReport[]) => {
-      setDailyProgressReports(nextList);
-      try {
-        if (activeProjectId) {
-          localStorage.setItem(`pc_daily_progress_fallback_${activeProjectId}`, JSON.stringify(nextList));
-        }
-      } catch {}
-    },
-    [activeProjectId]
-  );
-
   const saveDailyProgressReport = useCallback(
     async (
       input: Omit<DailyProgressReport, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> & {
@@ -2977,6 +2944,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (!activeProjectId) {
         return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) {
+        return { success: false, message: 'Koneksi Supabase belum aktif.' };
       }
 
       const nowIso = new Date().toISOString();
@@ -3006,27 +2977,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updated_at: nowIso,
       };
 
-      const client = getSupabaseClient();
-      if (!client || !dailyProgressSchemaReady) {
-        const localId = input.id || `dpr-local-${Date.now()}`;
-        const localReport: DailyProgressReport = {
-          ...(payload as any),
-          id: localId,
-          created_at: nowIso,
-        };
-        const nextList = input.id
-          ? dailyProgressReports.map((r) => (r.id === input.id ? { ...r, ...localReport } : r))
-          : [localReport, ...dailyProgressReports];
-        persistDailyProgressFallback(nextList);
-        return {
-          success: true,
-          message: input.id
-            ? 'Laporan harian diperbarui (penyimpanan lokal sementara).'
-            : 'Laporan harian tersimpan (penyimpanan lokal sementara sampai migrasi SQL dijalankan).',
-          report: localReport,
-        };
-      }
-
       try {
         if (input.id) {
           const { data, error } = await client
@@ -3052,7 +3002,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: err?.message || 'Gagal menyimpan Laporan Progres Harian.' };
       }
     },
-    [activeRole, activeProjectId, activeWorkspaceId, user, dailyProgressSchemaReady, dailyProgressReports, persistDailyProgressFallback]
+    [activeRole, activeProjectId, activeWorkspaceId, user]
   );
 
   const advanceDailyProgressWorkflow = useCallback(
@@ -3060,6 +3010,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const target = dailyProgressReports.find((r) => r.id === reportId);
       if (!target) return { success: false, message: 'Laporan tidak ditemukan.' };
       if (target.is_batal) return { success: false, message: 'Laporan sudah dibatalkan.' };
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
       const actorStamp = `${user.name || activeRole} (${activeRole})`;
       const updates: Partial<DailyProgressReport> = {
@@ -3079,13 +3031,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updates.tte_qr_code = `PROYEKCAIR-LPH:${target.report_no}:${hash.slice(0, 12).toUpperCase()}`;
       }
 
-      const client = getSupabaseClient();
-      if (!client || !dailyProgressSchemaReady) {
-        const nextList = dailyProgressReports.map((r) => (r.id === reportId ? { ...r, ...updates } : r));
-        persistDailyProgressFallback(nextList);
-        return { success: true, message: `Status laporan diperbarui menjadi ${nextStatus}.` };
-      }
-
       try {
         const { error } = await client
           .from('daily_progress_reports')
@@ -3098,7 +3043,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: err?.message || 'Gagal memproses pengesahan laporan.' };
       }
     },
-    [dailyProgressReports, user, activeRole, dailyProgressSchemaReady, persistDailyProgressFallback]
+    [dailyProgressReports, user, activeRole]
   );
 
   const updateDailyClientRequestStatus = useCallback(
@@ -3113,21 +3058,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const target = dailyProgressReports.find((r) => r.id === reportId);
       if (!target) return { success: false, message: 'Laporan tidak ditemukan.' };
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
       const updatedRequests = (target.client_requests || []).map((req) =>
         req.id === requestId
           ? { ...req, status, tanggapan_klien: tanggapanKlien ?? req.tanggapan_klien }
           : req
       );
-
-      const client = getSupabaseClient();
-      if (!client || !dailyProgressSchemaReady) {
-        const nextList = dailyProgressReports.map((r) =>
-          r.id === reportId ? { ...r, client_requests: updatedRequests, updated_at: new Date().toISOString() } : r
-        );
-        persistDailyProgressFallback(nextList);
-        return { success: true, message: 'Status permohonan ke klien diperbarui.' };
-      }
 
       try {
         const { error } = await client
@@ -3141,7 +3079,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: err?.message || 'Gagal memperbarui status permohonan.' };
       }
     },
-    [activeRole, dailyProgressReports, dailyProgressSchemaReady, persistDailyProgressFallback]
+    [activeRole, dailyProgressReports]
   );
 
   const batalDailyProgressReport = useCallback(
@@ -3151,6 +3089,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const cleanReason = reason.trim();
       if (!cleanReason) return { success: false, message: 'Alasan pembatalan wajib diisi.' };
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
       const updates = {
         is_batal: true,
@@ -3158,13 +3098,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         alasan_batal: cleanReason,
         updated_at: new Date().toISOString(),
       };
-
-      const client = getSupabaseClient();
-      if (!client || !dailyProgressSchemaReady) {
-        const nextList = dailyProgressReports.map((r) => (r.id === reportId ? { ...r, ...updates } : r));
-        persistDailyProgressFallback(nextList);
-        return { success: true, message: 'Laporan dibatalkan dan disimpan sebagai arsip audit.' };
-      }
 
       try {
         const { error } = await client
@@ -3178,7 +3111,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: err?.message || 'Gagal membatalkan laporan.' };
       }
     },
-    [activeRole, dailyProgressReports, dailyProgressSchemaReady, persistDailyProgressFallback]
+    [activeRole]
   );
 
   const pendingApprovalCount =
@@ -3221,7 +3154,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         documents,
         projectReceipts,
         dailyProgressReports,
-        dailyProgressSchemaReady,
         dailyProgressKpi,
         pendingDailyProgressApprovalCount,
         saveDailyProgressReport,

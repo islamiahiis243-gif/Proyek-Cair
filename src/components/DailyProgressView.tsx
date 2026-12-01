@@ -15,7 +15,6 @@ import {
   Ban,
   Camera,
   Package,
-  Database,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DailyClientRequestStatus, DailyProgressReport } from '../types';
@@ -34,7 +33,6 @@ import { DailyProgressModal } from './DailyProgressModal';
 export const DailyProgressView: React.FC = () => {
   const {
     dailyProgressReports,
-    dailyProgressSchemaReady,
     dailyProgressKpi,
     saveDailyProgressReport,
     advanceDailyProgressWorkflow,
@@ -192,19 +190,6 @@ export const DailyProgressView: React.FC = () => {
           </button>
         )}
       </div>
-
-      {/* Info Banner if DB Migration hasn't been executed yet */}
-      {!dailyProgressSchemaReady && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-800 dark:text-amber-300">
-          <Database className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>
-            <p className="font-semibold">Mode Penyimpanan Lokal Sementara Aktif</p>
-            <p className="mt-0.5 opacity-90">
-              Tabel <code className="font-mono">daily_progress_reports</code> belum diterapkan di Supabase cloud. Anda tetap dapat membuat, menguji, dan mengunduh PDF Laporan Harian secara penuh; jalankan berkas migrasi <code className="font-mono">supabase/migrations/20261201000000_daily_progress_reports_schema.sql</code> di SQL Editor Supabase untuk sinkronisasi cloud lintas perangkat.
-            </p>
-          </div>
-        </div>
-      )}
 
       {toast && (
         <div
