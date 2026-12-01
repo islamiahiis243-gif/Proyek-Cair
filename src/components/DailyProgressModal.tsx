@@ -37,6 +37,7 @@ import {
   DailyWorkStatus,
   ItemBarang,
   MutasiBarang,
+  PhysicalMaterialItem,
   TenantBranding,
 } from '../types';
 import {
@@ -50,6 +51,7 @@ import {
   carryOverOpenItemsFromPreviousReport,
   computeManpowerTotals,
   createDefaultHseChecklist,
+  extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
   generateDailyReportNo,
   suggestNextDayNumber,
@@ -64,6 +66,7 @@ interface DailyProgressModalProps {
   editingReport: DailyProgressReport | null;
   readOnly: boolean;
   items: ItemBarang[];
+  physicalMaterials: PhysicalMaterialItem[];
   stockMutations: MutasiBarang[];
   branding: TenantBranding;
   activeProjectId: string;
@@ -83,6 +86,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   editingReport,
   readOnly,
   items,
+  physicalMaterials,
   stockMutations,
   branding,
   activeProjectId,
@@ -194,6 +198,12 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const dailyMaterialSummary = useMemo(
     () => extractDailyMaterialSummary(stockMutations, reportDate, clientLabel),
     [stockMutations, reportDate, clientLabel]
+  );
+
+  // Efek Domino Gudang/BOQ: daftar otomatis item BOQ Jatah Klien yang masih kurang tiba
+  const clientShortageItems = useMemo(
+    () => extractClientSuppliedShortageItems(items, physicalMaterials, clientLabel),
+    [items, physicalMaterials, clientLabel]
   );
 
   const manpowerTotals = useMemo(
@@ -1345,16 +1355,17 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 )}
               </div>
 
-              {/* Poin #13: PERMOHONAN DUKUNGAN DARI KLIEN */}
+              {/* PERMOHONAN DUKUNGAN KLIEN */}
               <div className="space-y-2.5 rounded-xl border border-purple-500/30 bg-purple-500/5 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-1.5 text-sm font-bold text-purple-900 dark:text-purple-200">
                       <Send className="h-4 w-4 text-purple-500" />
-                      Permohonan Dukungan dari {clientLabel} (Poin #13)
+                      Permohonan Dukungan Klien
                     </h3>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                      Catat permohonan material jatah klien, peminjaman alat, izin kerja (PTW), atau keputusan teknis agar terlacak otomatis.
+                      Pengajuan kebutuhan material, alat, izin kerja, atau keputusan teknis kepada{' '}
+                      <strong className="text-slate-800 dark:text-slate-200">{clientLabel}</strong>.
                     </p>
                   </div>
                   {!readOnly && (
@@ -1366,6 +1377,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                           {
                             id: makeId('req'),
                             kategori: 'MATERIAL_JATAH_KLIEN',
+                            boq_item_id: null,
                             uraian_permohonan: '',
                             spesifikasi_jumlah: '',
                             kebutuhan_tanggal: reportDate,
@@ -1384,12 +1396,48 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
                 {clientRequests.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-purple-400/40 p-3 text-xs text-slate-600 dark:text-slate-400">
-                    Tidak ada permohonan dukungan dari {clientLabel} pada tanggal ini.
+                    Tidak ada pengajuan permohonan dukungan kepada {clientLabel} pada tanggal ini.
                   </p>
                 ) : (
                   <div className="space-y-2.5">
                     {clientRequests.map((req, idx) => (
-                      <div key={req.id} className="rounded-xl border border-purple-500/20 bg-white p-3 dark:bg-slate-900">
+                      <div key={req.id} className="space-y-2 rounded-xl border border-purple-500/20 bg-white p-3 dark:bg-slate-900">
+                        {/* Smart-Suggestion BOQ Jatah Klien saat kategori Material Jatah Klien dipilih */}
+                        {!readOnly && req.kategori === 'MATERIAL_JATAH_KLIEN' && clientShortageItems.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-2.5 py-1.5">
+                            <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                              Tarik otomatis dari BOQ Jatah {clientLabel}:
+                            </span>
+                            <select
+                              value={req.boq_item_id || ''}
+                              onChange={(e) => {
+                                const picked = clientShortageItems.find((s) => s.boqItemId === e.target.value);
+                                if (!picked) return;
+                                setClientRequests((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          boq_item_id: picked.boqItemId,
+                                          uraian_permohonan: `Pengiriman ${picked.namaBarang} [${picked.kodeBoq}]`,
+                                          spesifikasi_jumlah: `${picked.sisaBelumTiba} ${picked.satuan} (sisa belum tiba)`,
+                                        }
+                                      : x
+                                  )
+                                );
+                              }}
+                              className="flex-1 rounded-md border border-indigo-300 bg-white px-2 py-1 text-xs dark:border-indigo-700 dark:bg-slate-800 dark:text-white"
+                            >
+                              <option value="">-- Pilih item jatah klien yang belum tiba ({clientShortageItems.length} item) --</option>
+                              {clientShortageItems.map((s) => (
+                                <option key={s.boqItemId} value={s.boqItemId}>
+                                  [{s.kodeBoq}] {s.namaBarang} — sisa {s.sisaBelumTiba} {s.satuan}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                           <select
                             disabled={readOnly}
@@ -1460,36 +1508,16 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             <option value="NORMAL">Normal</option>
                             <option value="MENDESAK">Mendesak</option>
                           </select>
-                          <select
-                            disabled={readOnly}
-                            value={req.status}
-                            onChange={(e) =>
-                              setClientRequests((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx ? { ...x, status: e.target.value as DailyClientRequestStatus } : x
-                                )
-                              )
-                            }
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-3 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
-                          >
-                            {(Object.keys(CLIENT_REQUEST_STATUS_LABEL) as DailyClientRequestStatus[]).map((st) => (
-                              <option key={st} value={st}>
-                                {CLIENT_REQUEST_STATUS_LABEL[st]}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            disabled={readOnly}
-                            value={req.tanggapan_klien || ''}
-                            onChange={(e) =>
-                              setClientRequests((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, tanggapan_klien: e.target.value } : x))
-                              )
-                            }
-                            placeholder={`Tanggapan ${clientLabel}...`}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-3 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
-                          />
+                          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-6 dark:border-slate-700 dark:bg-slate-800/70">
+                            <span className="font-semibold text-purple-700 dark:text-purple-300">
+                              Status: {CLIENT_REQUEST_STATUS_LABEL[req.status]}
+                            </span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {req.tanggapan_klien
+                                ? `· Tanggapan: ${req.tanggapan_klien}`
+                                : `· Menunggu tanggapan ${clientLabel} di tab Permohonan`}
+                            </span>
+                          </div>
                           {!readOnly && (
                             <button
                               type="button"
@@ -1591,20 +1619,24 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 )}
               </div>
 
-              {/* Poin #12: Jalur Pengesahan Berantai */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/60">
-                <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+              {/* Pengesahan Internal Kontraktor & Tanda Terima Klien */}
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/60">
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
                   <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                  Jalur Pengesahan Berantai & TTE QR
+                  Pengesahan Internal Kontraktor & Tanda Terima Klien
                 </h3>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-5">
                   {[
                     { step: '1. Dibuat', value: editingReport?.created_by_name || actorName },
                     { step: '2. Diperiksa', value: editingReport?.diperiksa_oleh || 'Menunggu Pengawas' },
                     { step: '3. Disetujui', value: editingReport?.disetujui_oleh || 'Menunggu Pimpinan' },
                     {
-                      step: '4. Disahkan (TTE)',
+                      step: '4. Sah TTE Kontraktor',
                       value: editingReport?.mengetahui_oleh || 'Menunggu Pengesahan',
+                    },
+                    {
+                      step: `5. Diketahui (${clientLabel})`,
+                      value: editingReport?.client_acknowledged_by || 'Menunggu Tanda Terima Klien',
                     },
                   ].map((s) => (
                     <div
@@ -1617,7 +1649,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   ))}
                 </div>
                 {editingReport?.tte_qr_code && (
-                  <p className="mt-2.5 font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                  <p className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
                     Kode Verifikasi TTE: {editingReport.tte_qr_code}
                   </p>
                 )}

@@ -376,9 +376,9 @@ export async function generateDailyProgressPDF(
   y += 5;
 
   // ============================================================================
-  // POIN #13: PERMOHONAN DUKUNGAN DARI KLIEN
+  // PERMOHONAN DUKUNGAN KLIEN
   // ============================================================================
-  y = drawSectionHeading(doc, `9. Permohonan Dukungan dari ${clientName}`, y);
+  y = drawSectionHeading(doc, `9. Permohonan Dukungan Klien (${clientName})`, y);
   const reqBody =
     (report.client_requests || []).length > 0
       ? report.client_requests.map((req, i) => [
@@ -387,10 +387,16 @@ export async function generateDailyProgressPDF(
           `${req.uraian_permohonan}${req.spesifikasi_jumlah ? `\n(${req.spesifikasi_jumlah})` : ''}`,
           req.kebutuhan_tanggal ? formatIndoDate(req.kebutuhan_tanggal) : '-',
           req.prioritas === 'MENDESAK' ? 'Mendesak' : 'Normal',
-          CLIENT_REQUEST_STATUS_LABEL[req.status] || req.status,
+          `${CLIENT_REQUEST_STATUS_LABEL[req.status] || req.status}${
+            req.sumber_konfirmasi === 'KLIEN_APLIKASI'
+              ? '\n(Konfirmasi Klien)'
+              : req.sumber_konfirmasi === 'KOORDINASI_LAPANGAN'
+              ? '\n(Koordinasi Lapangan)'
+              : ''
+          }`,
           req.tanggapan_klien || '-',
         ])
-      : [['-', '-', `Tidak ada permohonan dukungan dari ${clientName} pada laporan ini.`, '-', '-', '-', '-']];
+      : [['-', '-', `Tidak ada pengajuan permohonan dukungan kepada ${clientName} pada laporan ini.`, '-', '-', '-', '-']];
 
   autoTable(doc, {
     startY: y,
@@ -404,20 +410,21 @@ export async function generateDailyProgressPDF(
   y += 6;
 
   // ============================================================================
-  // POIN #12: LEMBAR PENGESAHAN BERANTAI & QR TTE
+  // LEMBAR PENGESAHAN INTERNAL KONTRAKTOR & TANDA TERIMA KLIEN
   // ============================================================================
-  y = ensureSpace(doc, y, 42);
-  y = drawSectionHeading(doc, '10. Lembar Pengesahan Berantai & Verifikasi Dokumen', y);
+  y = ensureSpace(doc, y, 52);
+  y = drawSectionHeading(doc, '10. Pengesahan Internal Kontraktor & Tanda Terima Klien', y);
 
-  const colW = (pageWidth - 28) / 4;
+  const colW = (pageWidth - 28) / 5;
   const signBoxes = [
-    { title: 'Dibuat Oleh', sub: 'Pelaksana Lapangan', name: report.created_by_name || '-' },
+    { title: 'Dibuat Oleh', sub: contractorName, name: report.created_by_name || '-' },
     { title: 'Diperiksa Oleh', sub: 'Pengawas / Foreman', name: report.diperiksa_oleh || '(Menunggu)' },
-    { title: 'Disetujui Oleh', sub: 'Pimpinan Proyek', name: report.disetujui_oleh || '(Menunggu)' },
+    { title: 'Disetujui Oleh', sub: 'Pimpinan Lapangan', name: report.disetujui_oleh || '(Menunggu)' },
+    { title: 'Disahkan (TTE)', sub: 'Pimpinan Kontraktor', name: report.mengetahui_oleh || '(Menunggu)' },
     {
-      title: 'Diketahui / Klien',
-      sub: clientName,
-      name: report.client_acknowledged_by || report.mengetahui_oleh || '(Menunggu)',
+      title: 'Diterima / Diketahui',
+      sub: `Klien · ${clientName}`,
+      name: report.client_acknowledged_by || '(Menunggu Klien)',
     },
   ];
 

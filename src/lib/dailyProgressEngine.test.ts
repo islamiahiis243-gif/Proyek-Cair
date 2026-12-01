@@ -2,17 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   carryOverOpenItemsFromPreviousReport,
+  checkClientRequestMaterialArrived,
   collectOpenClientRequests,
   computeManpowerTotals,
   createDefaultHseChecklist,
   evaluateDailyReportRow,
+  extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
   generateDailyReportNo,
   suggestNextDayNumber,
   summarizeDailyProgressMetrics,
   validateDailyProgressTransition,
 } from './dailyProgressEngine';
-import { DailyProgressReport, MutasiBarang } from '../types';
+import { DailyProgressReport, ItemBarang, MutasiBarang } from '../types';
 
 const makeReport = (overrides: Partial<DailyProgressReport> = {}): DailyProgressReport => ({
   id: 'rep-1',
@@ -224,7 +226,9 @@ test('5. evaluateDailyReportRow menghasilkan Smart-Button tepat sesuai peran & t
   assert.equal(evaluateDailyReportRow(approved, 'CEO/Direktur').type, 'SAHKAN');
 
   const finalDoc = makeReport({ status_dokumen: 'MENGETAHUI' });
-  assert.equal(evaluateDailyReportRow(finalDoc, 'Viewer/Pengamat').type, 'UNDUH_PDF');
+  assert.equal(evaluateDailyReportRow(finalDoc, 'Viewer/Pengamat').type, 'AKUI_KLIEN');
+  const ackDoc = makeReport({ status_dokumen: 'MENGETAHUI', client_acknowledged_by: 'Bapak Klien' });
+  assert.equal(evaluateDailyReportRow(ackDoc, 'Viewer/Pengamat').type, 'UNDUH_PDF');
 });
 
 test('6. validateDailyProgressTransition menolak lompat tahap & peran tidak berwenang (anti-bypass)', () => {
@@ -235,4 +239,52 @@ test('6. validateDailyProgressTransition menolak lompat tahap & peran tidak berw
   assert.equal(validateDailyProgressTransition('DIPERIKSA', 'DISETUJUI', 'Spv.').ok, true);
   assert.equal(validateDailyProgressTransition('DISETUJUI', 'MENGETAHUI', 'CEO/Direktur').ok, true);
   assert.equal(validateDailyProgressTransition('MENGETAHUI', 'DIPERIKSA', 'Foreman').ok, false);
+});
+
+test('7. Efek domino Gudang/BOQ: extractClientSuppliedShortageItems & checkClientRequestMaterialArrived', () => {
+  const boqItems: ItemBarang[] = [
+    {
+      id: 'boq-1',
+      kode_boq: 'I/E/14',
+      nama_barang: 'Wall Angel Grid',
+      kategori: 'Plafon',
+      satuan: 'ea',
+      qty_boq: 43,
+      is_stock_item: true,
+      has_stock_history: true,
+      qty_tambahan_disetujui: 0,
+      target_kebutuhan_total: 43,
+      qty_masuk_total: 10,
+      qty_keluar_total: 0,
+      qty_pemenuhan_sisa: 43,
+      progress_pemenuhan: 0,
+      status_pemenuhan: 'Belum dipenuhi',
+      harga_satuan: 0,
+      stok_saat_ini: 10,
+      stok_minimum: 0,
+      status: 'Tersedia',
+      keterangan: 'Disediakan oleh PT Klien Nusantara',
+    },
+  ];
+  const shortages = extractClientSuppliedShortageItems(boqItems, [], 'PT Klien Nusantara');
+  assert.equal(shortages.length, 1);
+  assert.equal(shortages[0].sisaBelumTiba, 33);
+
+  const arrived = checkClientRequestMaterialArrived('boq-1', '2026-12-01', [
+    {
+      id: 'm-arr-1',
+      barang_id: 'boq-1',
+      nama_barang: 'Wall Angel Grid',
+      jenis: 'MASUK',
+      jumlah: 33,
+      satuan: 'ea',
+      tujuan_keperluan: 'Drop klien',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-12-02T09:00:00Z',
+      stok_sebelum: 10,
+      stok_sesudah: 43,
+    },
+  ]);
+  assert.equal(arrived.arrived, true);
+  assert.equal(arrived.totalQtyArrived, 33);
 });

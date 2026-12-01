@@ -515,12 +515,16 @@ export interface DailyPhotoAttachment {
 export interface DailyClientRequest {
   id: string;
   kategori: DailyClientRequestCategory;
+  boq_item_id?: string | null;
   uraian_permohonan: string;
   spesifikasi_jumlah?: string;
   kebutuhan_tanggal?: string; // YYYY-MM-DD
   prioritas: 'NORMAL' | 'MENDESAK';
   status: DailyClientRequestStatus;
   tanggapan_klien?: string;
+  sumber_konfirmasi?: 'KLIEN_APLIKASI' | 'KOORDINASI_LAPANGAN';
+  dikonfirmasi_oleh?: string;
+  dikonfirmasi_pada?: string;
   pic_tindak_lanjut?: string;
   dari_carry_over?: boolean;
 }

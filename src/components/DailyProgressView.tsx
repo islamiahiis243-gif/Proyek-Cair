@@ -22,6 +22,7 @@ import {
   CLIENT_REQUEST_CATEGORY_LABEL,
   CLIENT_REQUEST_STATUS_LABEL,
   OVERALL_STATUS_META,
+  checkClientRequestMaterialArrived,
   collectOpenClientRequests,
   computeManpowerTotals,
   evaluateDailyReportRow,
@@ -37,8 +38,10 @@ export const DailyProgressView: React.FC = () => {
     saveDailyProgressReport,
     advanceDailyProgressWorkflow,
     updateDailyClientRequestStatus,
+    acknowledgeDailyProgressReport,
     batalDailyProgressReport,
     items,
+    physicalMaterials,
     stockMutations,
     tenantBranding,
     activeProjectId,
@@ -142,6 +145,13 @@ export const DailyProgressView: React.FC = () => {
     const action = evaluateDailyReportRow(report, activeRole, rolePermissions);
     if (action.type === 'UNDUH_PDF') {
       await handleDownloadPdf(report);
+      return;
+    }
+    if (action.type === 'AKUI_KLIEN') {
+      setBusyId(report.id);
+      const res = await acknowledgeDailyProgressReport(report.id);
+      setBusyId(null);
+      showToast(res.success ? 'ok' : 'err', res.message);
       return;
     }
     if (action.type === 'DETAIL') {
@@ -284,7 +294,7 @@ export const DailyProgressView: React.FC = () => {
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Permohonan Dukungan ({clientLabel})</span>
+            <span>Permohonan Dukungan Klien</span>
             <Send className="h-4 w-4 text-purple-500" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
@@ -339,7 +349,7 @@ export const DailyProgressView: React.FC = () => {
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
-            <span>Permohonan Dukungan dari {clientLabel} (Terbuka)</span>
+            <span>Permohonan Dukungan Klien</span>
             {openClientRequests.length > 0 && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
@@ -417,6 +427,8 @@ export const DailyProgressView: React.FC = () => {
                   ? 'bg-amber-600 text-white hover:bg-amber-700'
                   : smart.tone === 'indigo'
                   ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                  : smart.tone === 'purple'
+                  ? 'bg-purple-600 text-white hover:bg-purple-700'
                   : smart.tone === 'emerald'
                   ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700';
@@ -442,6 +454,11 @@ export const DailyProgressView: React.FC = () => {
                         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                           {report.status_dokumen}
                         </span>
+                        {report.client_acknowledged_by && (
+                          <span className="rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                            Diketahui Klien
+                          </span>
+                        )}
                       </div>
 
                       <p className="text-xs text-slate-700 dark:text-slate-300">
@@ -546,39 +563,57 @@ export const DailyProgressView: React.FC = () => {
               </p>
             </div>
           ) : (
-            openClientRequests.map(({ reportId, reportNo, reportDate, request }) => (
-              <div
-                key={`${reportId}-${request.id}`}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-purple-500/25 bg-white p-4 dark:bg-slate-900"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-purple-500/15 px-2.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
-                      {CLIENT_REQUEST_CATEGORY_LABEL[request.kategori]}
-                    </span>
-                    {request.prioritas === 'MENDESAK' && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
-                        <AlertTriangle className="h-3 w-3" /> Mendesak
+            openClientRequests.map(({ reportId, reportNo, reportDate, request }) => {
+              const arrivalInfo = checkClientRequestMaterialArrived(
+                request.boq_item_id,
+                reportDate,
+                stockMutations
+              );
+              return (
+                <div
+                  key={`${reportId}-${request.id}`}
+                  className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-purple-500/25 bg-white p-4 dark:bg-slate-900"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-purple-500/15 px-2.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                        {CLIENT_REQUEST_CATEGORY_LABEL[request.kategori]}
                       </span>
-                    )}
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {CLIENT_REQUEST_STATUS_LABEL[request.status]}
-                    </span>
-                    <span className="font-mono text-[11px] text-slate-500">
-                      {reportNo} ({reportDate})
-                    </span>
+                      {request.prioritas === 'MENDESAK' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                          <AlertTriangle className="h-3 w-3" /> Mendesak
+                        </span>
+                      )}
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {CLIENT_REQUEST_STATUS_LABEL[request.status]}
+                      </span>
+                      {arrivalInfo.arrived && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          Sudah Masuk Gudang (+{arrivalInfo.totalQtyArrived} {arrivalInfo.satuan})
+                        </span>
+                      )}
+                      <span className="font-mono text-[11px] text-slate-500">
+                        {reportNo} ({reportDate})
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      {request.uraian_permohonan}
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {request.spesifikasi_jumlah ? `Spesifikasi: ${request.spesifikasi_jumlah} · ` : ''}
+                      Target dibutuhkan: {request.kebutuhan_tanggal || '-'}
+                      {request.tanggapan_klien ? ` · Tanggapan: ${request.tanggapan_klien}` : ''}
+                      {request.sumber_konfirmasi
+                        ? ` · (${
+                            request.sumber_konfirmasi === 'KLIEN_APLIKASI'
+                              ? 'Konfirmasi Klien'
+                              : 'Koordinasi Lapangan'
+                          }${request.dikonfirmasi_oleh ? `: ${request.dikonfirmasi_oleh}` : ''})`
+                        : ''}
+                    </p>
                   </div>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white">
-                    {request.uraian_permohonan}
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {request.spesifikasi_jumlah ? `Spesifikasi: ${request.spesifikasi_jumlah} · ` : ''}
-                    Target dibutuhkan: {request.kebutuhan_tanggal || '-'}
-                    {request.tanggapan_klien ? ` · Tanggapan: ${request.tanggapan_klien}` : ''}
-                  </p>
-                </div>
 
-                {!isViewer && (
+                  {/* Aksi 2-Arah: Klien menanggapi langsung; Kontraktor mencatat hasil koordinasi lapangan */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {request.status === 'DIAJUKAN' && (
                       <button
@@ -587,7 +622,7 @@ export const DailyProgressView: React.FC = () => {
                         onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DIPROSES')}
                         className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
                       >
-                        Tandai Diproses
+                        {isViewer ? 'Proses Permohonan' : 'Tandai Diproses'}
                       </button>
                     )}
                     <button
@@ -596,7 +631,11 @@ export const DailyProgressView: React.FC = () => {
                       onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DISETUJUI')}
                       className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
-                      Disetujui / Terpenuhi
+                      {isViewer
+                        ? 'Setujui Permohonan'
+                        : arrivalInfo.arrived
+                        ? 'Tandai Terpenuhi (Masuk Gudang)'
+                        : 'Catat Disetujui (Koordinasi)'}
                     </button>
                     <button
                       type="button"
@@ -604,12 +643,12 @@ export const DailyProgressView: React.FC = () => {
                       onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DITOLAK')}
                       className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10"
                     >
-                      Ditolak
+                      {isViewer ? 'Tolak / Tunda' : 'Catat Ditolak'}
                     </button>
                   </div>
-                )}
-              </div>
-            ))
+                </div>
+              );
+            })
           )}
         </div>
       )}
@@ -671,6 +710,7 @@ export const DailyProgressView: React.FC = () => {
           editingReport={editingReport}
           readOnly={modalReadOnly}
           items={items}
+          physicalMaterials={physicalMaterials}
           stockMutations={stockMutations}
           branding={tenantBranding}
           activeProjectId={activeProjectId}

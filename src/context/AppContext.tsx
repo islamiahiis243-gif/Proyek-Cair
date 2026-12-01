@@ -207,6 +207,9 @@ interface AppContextType {
     status: DailyClientRequestStatus,
     tanggapanKlien?: string
   ) => Promise<{ success: boolean; message: string }>;
+  acknowledgeDailyProgressReport: (
+    reportId: string
+  ) => Promise<{ success: boolean; message: string }>;
   batalDailyProgressReport: (
     reportId: string,
     reason: string
@@ -3072,33 +3075,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: DailyClientRequestStatus,
       tanggapanKlien?: string
     ): Promise<{ success: boolean; message: string }> => {
-      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
-        return { success: false, message: 'Peran Viewer/Pengamat hanya dapat melihat status permohonan.' };
-      }
       const target = dailyProgressReports.find((r) => r.id === reportId);
       if (!target) return { success: false, message: 'Laporan tidak ditemukan.' };
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
-      const updatedRequests = (target.client_requests || []).map((req) =>
-        req.id === requestId
-          ? { ...req, status, tanggapan_klien: tanggapanKlien ?? req.tanggapan_klien }
-          : req
-      );
+      const isClientActor = /viewer|pengamat|observer/i.test(activeRole || '');
+      const sumber = isClientActor ? 'KLIEN_APLIKASI' : 'KOORDINASI_LAPANGAN';
+      const actorLabel = isClientActor
+        ? `${user.name || 'Perwakilan Klien'} (${tenantBranding.clientName || 'Klien'})`
+        : `${user.name || activeRole} (${activeRole})`;
 
       try {
-        const { error } = await client
-          .from('daily_progress_reports')
-          .update({ client_requests: updatedRequests, updated_at: new Date().toISOString() })
-          .eq('id', reportId);
+        const { data, error } = await client.rpc('respond_daily_client_request', {
+          p_report_id: reportId,
+          p_request_id: requestId,
+          p_status: status,
+          p_tanggapan: tanggapanKlien ?? null,
+          p_sumber_konfirmasi: sumber,
+          p_actor_name: actorLabel,
+        });
         if (error) throw error;
+        if (data && data.ok === false) {
+          return { success: false, message: data.message || 'Gagal memperbarui status permohonan.' };
+        }
         await refreshData();
-        return { success: true, message: 'Status permohonan ke klien berhasil diperbarui.' };
+        return {
+          success: true,
+          message: isClientActor
+            ? 'Tanggapan Anda sebagai Klien berhasil dicatat.'
+            : 'Hasil koordinasi dengan Klien berhasil dicatat.',
+        };
       } catch (err: any) {
         return { success: false, message: err?.message || 'Gagal memperbarui status permohonan.' };
       }
     },
-    [activeRole, dailyProgressReports]
+    [activeRole, dailyProgressReports, user, tenantBranding.clientName]
+  );
+
+  const acknowledgeDailyProgressReport = useCallback(
+    async (reportId: string): Promise<{ success: boolean; message: string }> => {
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+      const actorLabel = `${user.name || 'Perwakilan Klien'} (${tenantBranding.clientName || 'Klien'})`;
+
+      try {
+        const { data, error } = await client.rpc('acknowledge_daily_progress_report', {
+          p_report_id: reportId,
+          p_actor_name: actorLabel,
+        });
+        if (error) throw error;
+        if (data && data.ok === false) {
+          return { success: false, message: data.message || 'Gagal mencatat tanda terima Klien.' };
+        }
+        await refreshData();
+        return { success: true, message: 'Tanda terima laporan (Diketahui Klien) berhasil dicatat.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal mencatat tanda terima Klien.' };
+      }
+    },
+    [user, tenantBranding.clientName]
   );
 
   const batalDailyProgressReport = useCallback(
@@ -3178,6 +3214,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveDailyProgressReport,
         advanceDailyProgressWorkflow,
         updateDailyClientRequestStatus,
+        acknowledgeDailyProgressReport,
         batalDailyProgressReport,
         refreshProjectReceipts,
         saveProjectStore,

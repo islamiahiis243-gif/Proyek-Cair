@@ -13,9 +13,12 @@ import {
   DailyWorkItem,
   DailyWorkStatus,
   ImpersonateRole,
+  ItemBarang,
   MutasiBarang,
+  PhysicalMaterialItem,
   StatusDokumenWorkflow,
 } from '../types';
+import { isClientProvidedRemark } from './stockMutationEngine';
 
 export interface DailyMaterialLogSummaryItem {
   nama_barang: string;
@@ -45,11 +48,21 @@ export interface DailyProgressKpiSummary {
 }
 
 export interface DailyReportSmartAction {
-  type: 'PERIKSA' | 'SETUJUI' | 'SAHKAN' | 'UNDUH_PDF' | 'DETAIL';
+  type: 'PERIKSA' | 'SETUJUI' | 'SAHKAN' | 'AKUI_KLIEN' | 'UNDUH_PDF' | 'DETAIL';
   label: string;
   nextStatus?: StatusDokumenWorkflow;
-  tone: 'amber' | 'indigo' | 'emerald' | 'slate';
+  tone: 'amber' | 'indigo' | 'emerald' | 'purple' | 'slate';
   hint: string;
+}
+
+export interface ClientSuppliedShortageItem {
+  boqItemId: string;
+  kodeBoq: string;
+  namaBarang: string;
+  satuan: string;
+  targetBoq: number;
+  sudahMasuk: number;
+  sisaBelumTiba: number;
 }
 
 export interface OpenClientRequestAggregate {
@@ -544,11 +557,19 @@ export function evaluateDailyReportRow(
   }
 
   if (report.status_dokumen === 'MENGETAHUI') {
+    if (activeRole === 'Viewer/Pengamat' && !report.client_acknowledged_by) {
+      return {
+        type: 'AKUI_KLIEN',
+        label: 'Tandai Diketahui',
+        tone: 'purple',
+        hint: 'Konfirmasi tanda terima laporan resmi ini sebagai perwakilan Klien.',
+      };
+    }
     return {
       type: 'UNDUH_PDF',
       label: 'Unduh PDF Resmi',
       tone: 'emerald',
-      hint: 'Laporan telah disahkan penuh dan siap dikirim ke Klien.',
+      hint: 'Laporan telah disahkan penuh dan siap diunduh.',
     };
   }
 
@@ -556,6 +577,75 @@ export function evaluateDailyReportRow(
     type: 'DETAIL',
     label: 'Buka Laporan',
     tone: 'slate',
-    hint: 'Lihat rincian 13 poin laporan harian.',
+    hint: 'Lihat rincian laporan progres harian.',
+  };
+}
+
+/**
+ * Efek Domino Gudang/BOQ:
+ * Menyaring otomatis item BOQ Jatah Klien yang masih memiliki sisa belum tiba di gudang,
+ * agar Kontraktor dapat memilih langsung saat mengajukan Permohonan Dukungan Klien (Material Jatah Klien).
+ */
+export function extractClientSuppliedShortageItems(
+  items: ItemBarang[],
+  physicalMaterials: PhysicalMaterialItem[],
+  clientName?: string
+): ClientSuppliedShortageItem[] {
+  const byName = new Map<string, PhysicalMaterialItem>();
+  for (const pm of physicalMaterials || []) {
+    byName.set(pm.nama_barang.trim().toLowerCase(), pm);
+  }
+
+  const results: ClientSuppliedShortageItem[] = [];
+  for (const it of items || []) {
+    if (!it.is_stock_item) continue;
+    if (!isClientProvidedRemark(it.keterangan, clientName)) continue;
+
+    const target = Number(it.qty_boq) || 0;
+    const pm = byName.get(it.nama_barang.trim().toLowerCase());
+    const sudahMasuk = Number(pm?.total_qty_masuk ?? it.qty_masuk_total ?? 0);
+    const sisa = Math.max(0, Number((target - sudahMasuk).toFixed(3)));
+    if (sisa <= 0) continue;
+
+    results.push({
+      boqItemId: it.id,
+      kodeBoq: it.kode_boq,
+      namaBarang: it.nama_barang,
+      satuan: it.satuan || 'Unit',
+      targetBoq: target,
+      sudahMasuk,
+      sisaBelumTiba: sisa,
+    });
+  }
+  return results.sort((a, b) => a.namaBarang.localeCompare(b.namaBarang, 'id'));
+}
+
+/**
+ * Efek Domino Gudang -> Permohonan Klien:
+ * Mendeteksi apakah material jatah klien yang dimohonkan sudah masuk ke Gudang pada atau setelah tanggal laporan.
+ */
+export function checkClientRequestMaterialArrived(
+  boqItemId: string | null | undefined,
+  reportDate: string,
+  stockMutations: MutasiBarang[]
+): { arrived: boolean; totalQtyArrived: number; satuan: string } {
+  if (!boqItemId) return { arrived: false, totalQtyArrived: 0, satuan: '' };
+  const fromDate = (reportDate || '').slice(0, 10);
+  let qty = 0;
+  let uom = '';
+
+  for (const m of stockMutations || []) {
+    if (m.is_batal || m.is_ganti || m.jenis !== 'MASUK') continue;
+    if (m.barang_id !== boqItemId) continue;
+    const txDate = (m.tanggal || '').slice(0, 10);
+    if (fromDate && txDate < fromDate) continue;
+    qty += Number(m.jumlah) || 0;
+    if (!uom) uom = m.satuan || '';
+  }
+
+  return {
+    arrived: qty > 0,
+    totalQtyArrived: Number(qty.toFixed(3)),
+    satuan: uom,
   };
 }
