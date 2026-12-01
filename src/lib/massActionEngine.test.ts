@@ -6,9 +6,12 @@ import {
   buildBatchReceiptCashPayloads,
   buildBatchStockMutationPayloads,
   buildInitialWarehouseMassDrafts,
+  evaluateBatchApprovalCandidates,
+  evaluateBatchProcurementNeeds,
   evaluateBatchReceiptPayment,
   evaluateWarehouseMassSelection,
 } from './massActionEngine';
+import { ProcurementNeedItem } from './procurementEngine';
 
 const makeMat = (overrides: Partial<PhysicalMaterialItem> = {}): PhysicalMaterialItem => ({
   id: 'mat-1',
@@ -199,4 +202,68 @@ test('7. buildBatchReceiptCashPayloads: membangun payload rekonsiliasi tertaut p
   assert.equal(built.payloads[1].kategori_keperluan, 'Talangan Klien');
   assert.equal(built.payloads[1].beban_biaya, 'KLIEN');
   assert.equal(built.payloads[1].status_bukti, 'BUKTI_MENYUSUL');
+});
+
+test('8. evaluateBatchProcurementNeeds: menyaring hanya sisaPerluDipesan > 0 (anti beli ganda) dan hitung estimasi pagu', () => {
+  const needs = [
+    {
+      boqItemId: 'b1',
+      kodeBoq: 'A.1',
+      namaBarang: 'Semen 50kg',
+      kategori: 'Struktur',
+      satuan: 'sak',
+      hargaPaguBoq: 65000,
+      qtyBoq: 100,
+      qtyMasukGudang: 20,
+      qtySedangDipesanPo: 30,
+      sisaPerluDipesan: 50,
+      statusKey: 'PERLU_DIPESAN',
+      statusLabel: 'Perlu Dipesan',
+      statusBadgeClass: '',
+      actionType: 'PESAN',
+      activePoNos: [],
+    },
+    {
+      boqItemId: 'b2',
+      kodeBoq: 'A.2',
+      namaBarang: 'Besi 10mm (Sudah Penuh di PO)',
+      kategori: 'Struktur',
+      satuan: 'btg',
+      hargaPaguBoq: 80000,
+      qtyBoq: 50,
+      qtyMasukGudang: 0,
+      qtySedangDipesanPo: 50,
+      sisaPerluDipesan: 0,
+      statusKey: 'SEDANG_DIPESAN',
+      statusLabel: 'Sedang Dipesan',
+      statusBadgeClass: '',
+      actionType: 'PANTAU',
+      activePoNos: ['PO-001'],
+    },
+  ] as unknown as ProcurementNeedItem[];
+
+  const res = evaluateBatchProcurementNeeds(needs);
+  assert.equal(res.canCreatePo, true);
+  assert.equal(res.eligibleNeeds.length, 1);
+  assert.equal(res.skippedCount, 1);
+  assert.equal(res.totalEstimatedBoqRp, 50 * 65000);
+});
+
+test('9. evaluateBatchApprovalCandidates: hanya meloloskan baris sesuai giliran jabatan (anti bypass otoritas)', () => {
+  const rows = [
+    { id: 'po-1', status: 'DITERBITKAN', label: 'PO-001' },
+    { id: 'po-2', status: 'DITERBITKAN', label: 'PO-002' },
+    { id: 'po-3', status: 'DIPERIKSA', label: 'PO-003' }, // bukan giliran Foreman
+  ];
+
+  const evalRes = evaluateBatchApprovalCandidates(rows, (r) =>
+    r.status === 'DITERBITKAN'
+      ? { id: r.id, nextStatus: 'DIPERIKSA', actionLabel: 'Periksa', title: r.label }
+      : null
+  );
+
+  assert.equal(evalRes.canApprove, true);
+  assert.equal(evalRes.eligibleTargets.length, 2);
+  assert.equal(evalRes.skippedCount, 1);
+  assert.equal(evalRes.primaryActionLabel, 'Periksa (2 Terpilih)');
 });

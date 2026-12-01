@@ -61,6 +61,10 @@ import {
 import { getTodayLocalDate } from '../lib/stockMutationEngine';
 import { uploadReceiptFile } from '../lib/receiptStorage';
 import { PurchaseOrderWizardModal } from './PurchaseOrderWizardModal';
+import {
+  evaluateBatchApprovalCandidates,
+  evaluateBatchProcurementNeeds,
+} from '../lib/massActionEngine';
 
 type PoStatusFilter =
   | 'ALL'
@@ -263,6 +267,63 @@ export const ProcurementView: React.FC = () => {
   const [wizardPrefillNeeds, setWizardPrefillNeeds] = useState<ProcurementNeedItem[] | undefined>();
   const [wizardPrefillStore, setWizardPrefillStore] = useState<SupplierStore | null>(null);
   const [wizardReplacePo, setWizardReplacePo] = useState<PurchaseOrder | null>(null);
+
+  // State Aksi Massal: Pengesahan PO Sekaligus (Tab 2)
+  const [selectedPoIds, setSelectedPoIds] = useState<string[]>([]);
+  const [isBatchApprovingPo, setIsBatchApprovingPo] = useState<boolean>(false);
+
+  const selectedPoIdSet = useMemo(() => new Set(selectedPoIds), [selectedPoIds]);
+  const approvableFilteredPos = useMemo(
+    () =>
+      filteredPos.filter(
+        ({ ev }) => ev.actionType === 'APPROVE' && Boolean(ev.nextWorkflowTarget)
+      ),
+    [filteredPos]
+  );
+
+  const batchPoApprovalEval = useMemo(() => {
+    const selectedEntries = filteredPos.filter(({ po }) => selectedPoIdSet.has(po.id));
+    return evaluateBatchApprovalCandidates(selectedEntries, ({ po, ev }) => {
+      if (ev.actionType === 'APPROVE' && ev.nextWorkflowTarget) {
+        return {
+          id: po.id,
+          nextStatus: ev.nextWorkflowTarget,
+          actionLabel: ev.actionLabel || 'Sahkan',
+          title: po.po_no,
+        };
+      }
+      return null;
+    });
+  }, [filteredPos, selectedPoIdSet]);
+
+  const handleBatchApprovePos = async () => {
+    if (!batchPoApprovalEval.canApprove || isBatchApprovingPo) return;
+    setIsBatchApprovingPo(true);
+    setFeedback(null);
+    let okCount = 0;
+    const failed: string[] = [];
+    try {
+      for (const target of batchPoApprovalEval.eligibleTargets) {
+        const res = await advancePurchaseOrderWorkflow(target.id, target.nextStatus);
+        if (res.success) okCount++;
+        else failed.push(`${target.title} (${res.message})`);
+      }
+      setSelectedPoIds([]);
+      if (failed.length === 0) {
+        setFeedback({
+          type: 'success',
+          text: `${okCount} Surat Pesanan (PO) berhasil disahkan sekaligus sesuai giliran wewenang Anda.`,
+        });
+      } else {
+        setFeedback({
+          type: okCount > 0 ? 'success' : 'error',
+          text: `${okCount} PO disahkan, ${failed.length} gagal: ${failed.join('; ')}`,
+        });
+      }
+    } finally {
+      setIsBatchApprovingPo(false);
+    }
+  };
 
   const [receiveTargetPo, setReceiveTargetPo] = useState<PurchaseOrder | null>(null);
   const [receiveQtyMap, setReceiveQtyMap] = useState<Record<string, number>>({});
@@ -904,36 +965,78 @@ export const ProcurementView: React.FC = () => {
               </div>
             </div>
 
-            {evalCtx.canIssue && selectedNeedIds.length > 0 && (
-              <div className="px-4 py-2.5 bg-blue-50 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-blue-800 dark:text-blue-200">
-                  {selectedNeedIds.length} material dipilih untuk dipesan kolektif dalam 1 PO
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedNeedIds([])}
-                    className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10"
-                  >
-                    Batal Pilih
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBulkOrderSelected}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Buat 1 PO Kolektif ({selectedNeedIds.length} Material)
-                  </button>
+            {evalCtx.canIssue && selectedNeedIds.length > 0 && (() => {
+              const selectedNeedObjects = filteredNeeds.filter((n) =>
+                selectedNeedIds.includes(n.boqItemId)
+              );
+              const needsEval = evaluateBatchProcurementNeeds(selectedNeedObjects);
+              return (
+                <div className="px-4 py-2.5 bg-blue-50 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-bold text-blue-900 dark:text-blue-100">
+                      {needsEval.eligibleNeeds.length} material siap masuk 1 PO Gabungan
+                    </span>
+                    {needsEval.totalEstimatedBoqRp > 0 && (
+                      <span className="px-2 py-0.5 rounded-full font-mono text-[11px] font-bold bg-blue-100 dark:bg-blue-900/70 text-blue-800 dark:text-blue-200">
+                        Estimasi Pagu {formatRupiah(needsEval.totalEstimatedBoqRp)}
+                      </span>
+                    )}
+                    <span className="text-[11px] text-blue-700/80 dark:text-blue-300/80">
+                      {needsEval.smartHint}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedNeedIds([])}
+                      className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    >
+                      Batal Pilih
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!needsEval.canCreatePo}
+                      onClick={handleBulkOrderSelected}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold shadow-sm cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Buat PO Gabungan ({needsEval.eligibleNeeds.length} Item)
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                   <tr>
-                    {evalCtx.canIssue && <th className="px-3 py-2.5 w-8"></th>}
+                    {evalCtx.canIssue && (() => {
+                      const orderableVisible = filteredNeeds
+                        .slice(0, 60)
+                        .filter((n) => n.sisaPerluDipesan > 0);
+                      const allChecked =
+                        orderableVisible.length > 0 &&
+                        orderableVisible.every((n) => selectedNeedIds.includes(n.boqItemId));
+                      return (
+                        <th className="px-3 py-2.5 w-8">
+                          <input
+                            type="checkbox"
+                            aria-label="Pilih semua material yang perlu dipesan"
+                            checked={allChecked}
+                            disabled={orderableVisible.length === 0}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedNeedIds(orderableVisible.map((n) => n.boqItemId));
+                              } else {
+                                setSelectedNeedIds([]);
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-40"
+                          />
+                        </th>
+                      );
+                    })()}
                     <th className="px-3 py-2.5 font-semibold">Material & Divisi BOQ</th>
                     <th className="px-3 py-2.5 font-semibold text-right">Pagu BOQ</th>
                     <th className="px-3 py-2.5 font-semibold text-right">Tiba di Gudang</th>
@@ -1239,6 +1342,26 @@ export const ProcurementView: React.FC = () => {
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                 <tr>
+                  {approvableFilteredPos.length > 0 && (
+                    <th className="px-3 py-2.5 w-9 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua PO yang menunggu pengesahan Anda"
+                        checked={
+                          approvableFilteredPos.length > 0 &&
+                          approvableFilteredPos.every(({ po }) => selectedPoIdSet.has(po.id))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedPoIds(approvableFilteredPos.map(({ po }) => po.id));
+                          } else {
+                            setSelectedPoIds([]);
+                          }
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                      />
+                    </th>
+                  )}
                   <th className="px-3 py-2.5 font-semibold">
                     <button
                       type="button"
@@ -1282,7 +1405,10 @@ export const ProcurementView: React.FC = () => {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredPos.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                    <td
+                      colSpan={approvableFilteredPos.length > 0 ? 9 : 8}
+                      className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
+                    >
                       Belum ada Surat Pesanan (PO) yang sesuai filter.
                     </td>
                   </tr>
@@ -1290,6 +1416,8 @@ export const ProcurementView: React.FC = () => {
                   filteredPos.map(({ po, ev }) => {
                     const isBusy = busyActionId === po.id;
                     const isHighlighted = highlightedPoId === po.id;
+                    const canApproveRow = ev.actionType === 'APPROVE' && Boolean(ev.nextWorkflowTarget);
+                    const isSelectedPo = selectedPoIdSet.has(po.id);
                     const firstItem = po.items?.[0]?.nama_barang || '-';
                     const extraItemsCount = Math.max(0, (po.items?.length || 0) - 1);
 
@@ -1297,13 +1425,38 @@ export const ProcurementView: React.FC = () => {
                       <tr
                         key={po.id}
                         className={`transition-colors ${
-                          isHighlighted
-                            ? 'bg-blue-50 dark:bg-blue-950/50'
-                            : ev.isExcluded
-                              ? 'bg-slate-50/50 dark:bg-slate-900/40 opacity-75'
-                              : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                          isSelectedPo
+                            ? 'bg-amber-50/70 dark:bg-amber-950/30'
+                            : isHighlighted
+                              ? 'bg-blue-50 dark:bg-blue-950/50'
+                              : ev.isExcluded
+                                ? 'bg-slate-50/50 dark:bg-slate-900/40 opacity-75'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                         }`}
                       >
+                        {approvableFilteredPos.length > 0 && (
+                          <td className="px-3 py-3 text-center">
+                            {canApproveRow ? (
+                              <input
+                                type="checkbox"
+                                aria-label={`Pilih PO ${po.po_no} untuk disahkan massal`}
+                                checked={isSelectedPo}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedPoIds((prev) =>
+                                      prev.includes(po.id) ? prev : [...prev, po.id]
+                                    );
+                                  } else {
+                                    setSelectedPoIds((prev) => prev.filter((id) => id !== po.id));
+                                  }
+                                }}
+                                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                              />
+                            ) : (
+                              <span className="text-slate-300 dark:text-slate-700">—</span>
+                            )}
+                          </td>
+                        )}
                         {/* 1. No PO & Tanggal */}
                         <td className="px-3 py-3 whitespace-nowrap">
                           <div className={`font-bold text-slate-900 dark:text-white ${ev.isExcluded ? 'line-through' : ''}`}>
@@ -1461,6 +1614,43 @@ export const ProcurementView: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {/* Smart Floating Action Bar — Sahkan Massal PO (Tab 2) */}
+          {batchPoApprovalEval.selectedCount > 0 && (
+            <div className="px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border-t border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-bottom-2 duration-150">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500 text-slate-950">
+                  {batchPoApprovalEval.eligibleTargets.length} PO Siap Disahkan
+                </span>
+                <span className="text-[11px] text-slate-300">
+                  {batchPoApprovalEval.smartHint}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={!batchPoApprovalEval.canApprove || isBatchApprovingPo}
+                  onClick={handleBatchApprovePos}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-extrabold shadow-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {isBatchApprovingPo
+                      ? 'Mengesahkan...'
+                      : batchPoApprovalEval.primaryActionLabel}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBatchApprovingPo}
+                  onClick={() => setSelectedPoIds([])}
+                  className="px-2.5 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

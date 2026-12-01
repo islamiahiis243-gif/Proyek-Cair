@@ -59,7 +59,10 @@ import { CashMutationWizardModal } from './CashMutationWizardModal';
 import { MassReceiptPaymentModal } from './MassReceiptPaymentModal';
 import { ReceiptViewerModal } from './ReceiptViewerModal';
 import { ProjectReceiptAlbumModal } from './ProjectReceiptAlbumModal';
-import { evaluateBatchReceiptPayment } from '../lib/massActionEngine';
+import {
+  evaluateBatchApprovalCandidates,
+  evaluateBatchReceiptPayment,
+} from '../lib/massActionEngine';
 import {
   BEBAN_BIAYA_LABELS,
   CASH_IN_CATEGORIES,
@@ -185,6 +188,56 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   // Seleksi Aksi Massal Bayar Banyak Nota Gudang Sekaligus (Tab 2)
   const [selectedReceiptKeys, setSelectedReceiptKeys] = useState<string[]>([]);
   const [isMassPayModalOpen, setIsMassPayModalOpen] = useState<boolean>(false);
+  const [isBatchApprovingCash, setIsBatchApprovingCash] = useState<boolean>(false);
+
+  const selectedRowIdSet = useMemo(() => new Set(selectedRowIds), [selectedRowIds]);
+
+  const batchCashApprovalEval = useMemo(() => {
+    const selectedTxs = cashMutations.filter((c) => selectedRowIdSet.has(c.id));
+    return evaluateBatchApprovalCandidates(selectedTxs, (tx) => {
+      if (isCashRowExcluded(tx)) return null;
+      const wfStatus = tx.status_dokumen || 'DITERBITKAN';
+      if (wfStatus === 'MENGETAHUI') return null;
+      const pending = getPendingApprovalForRole(wfStatus, activeRole, rolePermissions);
+      if (!pending) return null;
+      return {
+        id: tx.id,
+        nextStatus: pending.nextTarget,
+        actionLabel:
+          pending.action === 'PERIKSA'
+            ? 'Periksa'
+            : pending.action === 'SETUJU'
+            ? 'Setujui'
+            : 'Sahkan (TTE)',
+        title: tx.nomor_kuitansi || tx.untuk_apa.slice(0, 30),
+      };
+    });
+  }, [cashMutations, selectedRowIdSet, activeRole, rolePermissions]);
+
+  const handleBatchApproveCash = async () => {
+    if (!batchCashApprovalEval.canApprove || isBatchApprovingCash) return;
+    setIsBatchApprovingCash(true);
+    setErrorMessage(null);
+    let okCount = 0;
+    const failed: string[] = [];
+    try {
+      for (const target of batchCashApprovalEval.eligibleTargets) {
+        const res = await advanceCashWorkflow(target.id, target.nextStatus);
+        if (res.success) okCount++;
+        else failed.push(`${target.title} (${res.message})`);
+      }
+      setSelectedRowIds([]);
+      if (failed.length === 0) {
+        setNoticeMessage(`${okCount} transaksi kas berhasil disahkan sekaligus.`);
+      } else if (okCount > 0) {
+        setNoticeMessage(`${okCount} transaksi kas disahkan, ${failed.length} gagal: ${failed.join('; ')}`);
+      } else {
+        setErrorMessage(`Pengesahan massal gagal: ${failed.join('; ')}`);
+      }
+    } finally {
+      setIsBatchApprovingCash(false);
+    }
+  };
 
   // State Notifikasi & Galat
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -2202,30 +2255,56 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                 </div>
               </div>
 
-              {/* Bilah Seleksi Kolektif Lengkapi Bukti Bersama */}
-              {selectedRowIds.length > 0 && cashEvalContext.authority === 'EKSEKUTOR' && (
-                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-blue-900 dark:text-blue-200">
-                    {selectedRowIds.length} transaksi kas dipilih
-                  </span>
-                  <div className="flex items-center gap-2">
+              {/* Bilah Seleksi Kolektif: Sahkan Massal & Lengkapi Bukti Bersama */}
+              {selectedRowIds.length > 0 &&
+                (cashEvalContext.authority === 'EKSEKUTOR' || batchCashApprovalEval.canApprove) && (
+                <div className="p-3 rounded-xl bg-slate-900 dark:bg-slate-950 text-white border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs shadow-lg animate-in slide-in-from-top-1 duration-150">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-600 text-white">
+                      {selectedRowIds.length} Transaksi Kas Dipilih
+                    </span>
+                    {batchCashApprovalEval.canApprove && (
+                      <span className="text-[11px] text-slate-300">
+                        {batchCashApprovalEval.smartHint}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {batchCashApprovalEval.canApprove && (
+                      <button
+                        type="button"
+                        disabled={isBatchApprovingCash}
+                        onClick={handleBatchApproveCash}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-extrabold cursor-pointer shadow-xs transition-colors"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {isBatchApprovingCash
+                            ? 'Mengesahkan...'
+                            : batchCashApprovalEval.primaryActionLabel}
+                        </span>
+                      </button>
+                    )}
+                    {cashEvalContext.authority === 'EKSEKUTOR' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targets = cashMutations.filter(
+                            (c) => selectedRowIdSet.has(c.id) && !isCashRowExcluded(c)
+                          );
+                          openProofModal(targets);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer shadow-xs transition-colors"
+                      >
+                        <Paperclip className="w-3.5 h-3.5" />
+                        <span>Lengkapi Kuitansi ({selectedRowIds.length})</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        const targets = cashMutations.filter(
-                          (c) => selectedRowIds.includes(c.id) && !isCashRowExcluded(c)
-                        );
-                        openProofModal(targets);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-xs"
-                    >
-                      <Paperclip className="w-3.5 h-3.5" />
-                      <span>Lengkapi / Tautkan Kuitansi Bersama ({selectedRowIds.length} Transaksi)</span>
-                    </button>
-                    <button
-                      type="button"
+                      disabled={isBatchApprovingCash}
                       onClick={() => setSelectedRowIds([])}
-                      className="px-2.5 py-1.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-semibold cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 font-semibold cursor-pointer"
                     >
                       Batal Pilih
                     </button>
@@ -2305,7 +2384,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                         sortedCashList.map((c) => {
                           const ev = evaluateCashRow(c, cashEvalContext);
                           const runningBal = runningBalances.get(c.id);
-                          const isSelected = selectedRowIds.includes(c.id);
+                          const isSelected = selectedRowIdSet.has(c.id);
                           const isHighlighted = highlightedRowId === c.id;
                           const hasProofFiles = (c.lampiran_nota_urls?.length || 0) > 0;
                           const replacementRow = ev.stateCode === 'T-7' ? findReplacementRow(c) : undefined;

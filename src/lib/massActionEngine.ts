@@ -7,12 +7,14 @@ import {
   MutasiKas,
   PhysicalMaterialItem,
   StatusBuktiKas,
+  StatusDokumenWorkflow,
 } from '../types';
 import {
   UnreconciledStockReceiptItem,
   deriveBebanBiayaFromCategory,
 } from './cashflowEngine';
 import { isClientProvidedRemark } from './stockMutationEngine';
+import { ProcurementNeedItem } from './procurementEngine';
 
 // ============================================================================
 // 1. GUDANG: EVALUASI & PAYLOAD CATAT MASUK / PAKAI SEKALIGUS
@@ -472,3 +474,114 @@ export function buildBatchReceiptCashPayloads(
     totalAmountRp: evaluation.totalAmountRp,
   };
 }
+
+// ============================================================================
+// 3. PENGADAAN: BUAT PO GABUNGAN DARI BANYAK ITEM KEBUTUHAN BOQ
+// ============================================================================
+
+export interface BatchProcurementNeedsEval {
+  selectedCount: number;
+  eligibleNeeds: ProcurementNeedItem[];
+  skippedCount: number;
+  totalEstimatedBoqRp: number;
+  canCreatePo: boolean;
+  smartHint: string;
+}
+
+/**
+ * Mengevaluasi item kebutuhan PO yang dicentang di Tab 1 Pengadaan.
+ * Otomatis menyaring hanya item yang masih memiliki sisaPerluDipesan > 0 (anti beli ganda).
+ */
+export function evaluateBatchProcurementNeeds(
+  selectedNeeds: ProcurementNeedItem[]
+): BatchProcurementNeedsEval {
+  const valid = (selectedNeeds || []).filter(Boolean);
+  const eligibleNeeds = valid.filter((n) => (Number(n.sisaPerluDipesan) || 0) > 0);
+  const skippedCount = valid.length - eligibleNeeds.length;
+  const totalEstimatedBoqRp = Math.round(
+    eligibleNeeds.reduce(
+      (sum, n) => sum + (Number(n.sisaPerluDipesan) || 0) * (Number(n.hargaPaguBoq) || 0),
+      0
+    )
+  );
+  const canCreatePo = eligibleNeeds.length > 0;
+  const smartHint =
+    eligibleNeeds.length === 0
+      ? 'Seluruh item terpilih sudah masuk pesanan PO aktif (tidak ada sisa yang perlu dipesan).'
+      : skippedCount > 0
+      ? `${eligibleNeeds.length} item siap masuk 1 PO Gabungan (${skippedCount} item sudah terpenuhi otomatis dilewati).`
+      : `Seluruh ${eligibleNeeds.length} item siap digabung ke dalam 1 Surat Pesanan (PO) ke toko.`;
+
+  return {
+    selectedCount: valid.length,
+    eligibleNeeds,
+    skippedCount,
+    totalEstimatedBoqRp,
+    canCreatePo,
+    smartHint,
+  };
+}
+
+// ============================================================================
+// 4. PENGESAHAN MASSAL (BATCH APPROVAL) — PO, DOKUMEN STOK, & TRANSAKSI KAS
+// ============================================================================
+
+export interface BatchApprovalTarget {
+  id: string;
+  nextStatus: StatusDokumenWorkflow;
+  actionLabel: string;
+  title: string;
+}
+
+export interface BatchApprovalEval {
+  selectedCount: number;
+  eligibleTargets: BatchApprovalTarget[];
+  skippedCount: number;
+  canApprove: boolean;
+  primaryActionLabel: string;
+  smartHint: string;
+}
+
+/**
+ * Mengevaluasi antrean persetujuan yang dicentang pengguna secara ketat sesuai giliran otoritas.
+ * Baris yang bukan giliran jabatan aktif otomatis dilewati (anti bypass otoritas).
+ */
+export function evaluateBatchApprovalCandidates<T>(
+  selectedItems: T[],
+  resolveCandidate: (item: T) => BatchApprovalTarget | null
+): BatchApprovalEval {
+  const valid = (selectedItems || []).filter(Boolean);
+  const eligibleTargets: BatchApprovalTarget[] = [];
+
+  for (const item of valid) {
+    const target = resolveCandidate(item);
+    if (target) {
+      eligibleTargets.push(target);
+    }
+  }
+
+  const skippedCount = valid.length - eligibleTargets.length;
+  const canApprove = eligibleTargets.length > 0;
+
+  const uniqueLabels = Array.from(new Set(eligibleTargets.map((t) => t.actionLabel)));
+  const verb = uniqueLabels.length === 1 ? uniqueLabels[0] : 'Sahkan';
+  const primaryActionLabel = canApprove
+    ? `${verb} (${eligibleTargets.length} Terpilih)`
+    : 'Tidak Ada Giliran Anda';
+
+  const smartHint = !canApprove
+    ? 'Baris terpilih sudah sah atau sedang menunggu giliran jabatan lain.'
+    : skippedCount > 0
+    ? `${eligibleTargets.length} siap disahkan pada giliran Anda (${skippedCount} baris lain otomatis dilewati).`
+    : `${eligibleTargets.length} baris siap disahkan sekaligus sesuai wewenang Anda.`;
+
+  return {
+    selectedCount: valid.length,
+    eligibleTargets,
+    skippedCount,
+    canApprove,
+    primaryActionLabel,
+    smartHint,
+  };
+}
+

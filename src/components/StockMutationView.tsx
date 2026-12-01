@@ -1,6 +1,6 @@
 import { CurrencyInput } from './CurrencyInput';
 import { QuantityInput } from './QuantityInput';
-import React, { useState, useMemo, useRef, useEffect, useDeferredValue, startTransition } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, startTransition } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   ImpersonateRole,
@@ -88,10 +88,14 @@ import { StockMutationWizardModal } from './StockMutationWizardModal';
 import { ExportSettingsModal, ExportTargetType, ExportSettingsConfig } from './ExportSettingsModal';
 import { BatchReceiptModal } from './BatchReceiptModal';
 import { MassStockMutationModal } from './MassStockMutationModal';
+import { WarehouseMaterialRow } from './WarehouseMaterialRow';
 import { ReceiptViewerModal } from './ReceiptViewerModal';
 import { ProjectReceiptAlbumModal } from './ProjectReceiptAlbumModal';
 import { buildProjectReceiptAlbum } from '../lib/receiptStorage';
-import { evaluateWarehouseMassSelection } from '../lib/massActionEngine';
+import {
+  evaluateBatchApprovalCandidates,
+  evaluateWarehouseMassSelection,
+} from '../lib/massActionEngine';
 
 interface StockMutationViewProps {
   isModalOpen: boolean;
@@ -153,6 +157,10 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     isOpen: boolean;
     mode: JenisMutasiBarang;
   }>({ isOpen: false, mode: 'MASUK' });
+
+  // State Aksi Massal Dokumen Resmi Stok (Tab 4: Sahkan Massal)
+  const [selectedStockDocIds, setSelectedStockDocIds] = useState<string[]>([]);
+  const [isBatchApprovingDocs, setIsBatchApprovingDocs] = useState<boolean>(false);
   const [isReceiptViewerOpen, setIsReceiptViewerOpen] = useState<boolean>(false);
   const [viewerPrimaryMutation, setViewerPrimaryMutation] = useState<MutasiBarang | null>(null);
   const [viewerRelatedMutations, setViewerRelatedMutations] = useState<MutasiBarang[]>([]);
@@ -1114,6 +1122,57 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     });
   }, [physicalMaterials, deferredWarehouseSearchQuery, deferredWarehouseFilter, deferredWarehouseSort]);
 
+  // Pre-compute evaluasi & diskrepansi setiap baris Tab 1 agar klik checkbox tidak memicu kalkulasi ulang O(N*M) (Fix INP)
+  const warehouseRowMetaMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        evalRow: WarehouseRowEvaluation;
+        matDiscrepancy: ReturnType<typeof summarizeMaterialIncomingDiscrepancy>;
+      }
+    >();
+    for (const pm of filteredWarehouseMaterials) {
+      map.set(pm.id, {
+        evalRow: evaluateWarehouseMaterial(pm, stockMutations, evalContext),
+        matDiscrepancy: summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels),
+      });
+    }
+    return map;
+  }, [filteredWarehouseMaterials, stockMutations, evalContext, providerLabels]);
+
+  const selectedWarehouseIdSet = useMemo(
+    () => new Set(selectedWarehouseIds),
+    [selectedWarehouseIds]
+  );
+
+  const handleToggleWarehouseSelect = useCallback((id: string, checked: boolean) => {
+    setSelectedWarehouseIds((prev) => {
+      if (checked) {
+        return prev.includes(id) ? prev : [...prev, id];
+      }
+      return prev.filter((item) => item !== id);
+    });
+  }, []);
+
+  const handleOpenWarehouseApproval = useCallback((namaBarang: string, mutationId?: string) => {
+    if (mutationId) {
+      startTransition(() => {
+        setActiveTab('MUTATION_HISTORY');
+        setSearchQuery(namaBarang);
+      });
+    }
+  }, []);
+
+  const selectedWarehouseMaterials = useMemo(() => {
+    if (selectedWarehouseIdSet.size === 0) return [];
+    return physicalMaterials.filter((m) => selectedWarehouseIdSet.has(m.id));
+  }, [physicalMaterials, selectedWarehouseIdSet]);
+
+  const massWarehouseEval = useMemo(
+    () => evaluateWarehouseMassSelection(selectedWarehouseMaterials),
+    [selectedWarehouseMaterials]
+  );
+
   // Daftar Dokumen Resmi Mutasi Barang (Tab 4 — tersaring ketat sesuai privasi POV)
   const stockDocuments = useMemo(() => {
     const povDocuments = filterDocumentsForPov(
@@ -1144,6 +1203,71 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       }
     });
   }, [documents, isFinancialHidden, deferredDocSort]);
+
+  const selectedStockDocIdSet = useMemo(
+    () => new Set(selectedStockDocIds),
+    [selectedStockDocIds]
+  );
+
+  const approvableStockDocs = useMemo(() => {
+    return stockDocuments.filter((doc) => {
+      const wfStatus = doc.status_dokumen || 'DITERBITKAN';
+      if (doc.is_batal || doc.is_ganti || wfStatus === 'BATAL' || wfStatus === 'DIGANTI' || wfStatus === 'MENGETAHUI') {
+        return false;
+      }
+      return Boolean(getPendingApprovalForRole(wfStatus, activeRole, rolePermissions));
+    });
+  }, [stockDocuments, activeRole, rolePermissions]);
+
+  const batchStockDocEval = useMemo(() => {
+    const selectedDocs = stockDocuments.filter((d) =>
+      selectedStockDocIdSet.has(d.db_id || d.id)
+    );
+    return evaluateBatchApprovalCandidates(selectedDocs, (doc) => {
+      const wfStatus = doc.status_dokumen || 'DITERBITKAN';
+      if (doc.is_batal || doc.is_ganti || wfStatus === 'BATAL' || wfStatus === 'DIGANTI' || wfStatus === 'MENGETAHUI') {
+        return null;
+      }
+      const pending = getPendingApprovalForRole(wfStatus, activeRole, rolePermissions);
+      if (!pending) return null;
+      return {
+        id: doc.db_id || doc.id,
+        nextStatus: pending.nextTarget,
+        actionLabel:
+          pending.action === 'PERIKSA'
+            ? 'Periksa'
+            : pending.action === 'SETUJU'
+            ? 'Setujui'
+            : 'Sahkan (TTE)',
+        title: doc.id,
+      };
+    });
+  }, [stockDocuments, selectedStockDocIdSet, activeRole, rolePermissions]);
+
+  const handleBatchApproveStockDocs = async () => {
+    if (!batchStockDocEval.canApprove || isBatchApprovingDocs) return;
+    setIsBatchApprovingDocs(true);
+    setErrorMessage(null);
+    let okCount = 0;
+    const failed: string[] = [];
+    try {
+      for (const target of batchStockDocEval.eligibleTargets) {
+        const res = await advanceDocumentWorkflow(target.id, target.nextStatus);
+        if (res.success) okCount++;
+        else failed.push(`${target.title} (${res.message})`);
+      }
+      setSelectedStockDocIds([]);
+      if (failed.length === 0) {
+        setNoticeMessage(`${okCount} dokumen resmi mutasi stok berhasil disahkan sekaligus.`);
+      } else if (okCount > 0) {
+        setNoticeMessage(`${okCount} dokumen disahkan, ${failed.length} gagal: ${failed.join('; ')}`);
+      } else {
+        setErrorMessage(`Pengesahan massal gagal: ${failed.join('; ')}`);
+      }
+    } finally {
+      setIsBatchApprovingDocs(false);
+    }
+  };
 
   // Aksi Cepat Mutasi dari Baris Material BOQ (Khusus Pemakaian / Keluar per Pos di Tab 2)
   const handleOpenItemMutation = (item: ItemBarang, type: JenisMutasiBarang) => {
@@ -2250,14 +2374,17 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                               aria-label="Pilih semua material di halaman ini"
                               checked={
                                 filteredWarehouseMaterials.length > 0 &&
-                                filteredWarehouseMaterials.every((m) => selectedWarehouseIds.includes(m.id))
+                                filteredWarehouseMaterials.every((m) => selectedWarehouseIdSet.has(m.id))
                               }
                               onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedWarehouseIds(filteredWarehouseMaterials.map((m) => m.id));
-                                } else {
-                                  setSelectedWarehouseIds([]);
-                                }
+                                const checked = e.target.checked;
+                                startTransition(() => {
+                                  if (checked) {
+                                    setSelectedWarehouseIds(filteredWarehouseMaterials.map((m) => m.id));
+                                  } else {
+                                    setSelectedWarehouseIds([]);
+                                  }
+                                });
                               }}
                               className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                             />
@@ -2345,264 +2472,24 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                         </tr>
                       ) : (
                         filteredWarehouseMaterials.map((pm, idx) => {
-                          const evalRow = evaluateWarehouseMaterial(pm, stockMutations, evalContext);
-                          const totalTarget = pm.total_qty_boq || 0;
-                          const totalMasuk = pm.total_qty_masuk || 0;
-                          const totalKeluar = pm.total_qty_keluar || 0;
-                          const sisaBelumTiba = evalRow.sisaBelumTiba;
-                          const pctTiba = totalTarget > 0 ? Math.round((totalMasuk / totalTarget) * 100) : 0;
-                          const posCount = pm.budget_lines.length;
-                          const matDiscrepancy = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
-                          const isSelectedWarehouse = selectedWarehouseIds.includes(pm.id);
-
+                          const meta = warehouseRowMetaMap.get(pm.id);
+                          if (!meta) return null;
                           return (
-                            <tr
+                            <WarehouseMaterialRow
                               key={pm.id}
-                              className={`hover:bg-slate-50/90 dark:hover:bg-slate-800/60 transition-colors ${
-                                isSelectedWarehouse
-                                  ? 'bg-blue-50/80 dark:bg-blue-950/35'
-                                  : matDiscrepancy.hasMismatch
-                                  ? 'bg-amber-50/50 dark:bg-amber-950/20'
-                                  : totalMasuk > 0
-                                  ? 'bg-emerald-50/20 dark:bg-emerald-950/10'
-                                  : ''
-                              }`}
-                            >
-                              {evalContext.authority === 'EKSEKUTOR' && (
-                                <td className="py-3 px-2.5 text-center">
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`Pilih material ${pm.nama_barang}`}
-                                    checked={isSelectedWarehouse}
-                                    onChange={(e) => {
-                                      if (e.target.checked) {
-                                        setSelectedWarehouseIds((prev) =>
-                                          prev.includes(pm.id) ? prev : [...prev, pm.id]
-                                        );
-                                      } else {
-                                        setSelectedWarehouseIds((prev) =>
-                                          prev.filter((id) => id !== pm.id)
-                                        );
-                                      }
-                                    }}
-                                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                                  />
-                                </td>
-                              )}
-                              <td className="py-3 px-3.5 text-center font-mono text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-                                {idx + 1}
-                              </td>
-                              <td className="py-3 px-3.5">
-                                <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
-                                  <span>{pm.nama_barang}</span>
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300">
-                                    {posCount} Pos BOQ
-                                  </span>
-                                </div>
-                                <div className="text-[10px] text-slate-600 dark:text-slate-300 font-medium mt-0.5">
-                                  Kode BOQ{' '}
-                                  <span className="font-mono">
-                                    {pm.budget_lines.slice(0, 5).map((bl) => bl.kode_boq).join(', ')}
-                                    {posCount > 5 ? ` (+${posCount - 5} pos lainnya)` : ''}
-                                  </span>
-                                </div>
-                                {matDiscrepancy.mixedBreakdownText && (
-                                  <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-200 dark:border-indigo-800/70 mr-1.5">
-                                    <span>{matDiscrepancy.mixedBreakdownText}</span>
-                                  </div>
-                                )}
-                                {matDiscrepancy.hasMismatch && (
-                                  <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700/70">
-                                    <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                                    <span>{matDiscrepancy.summaryText}</span>
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-3 px-3 text-center font-mono font-semibold text-slate-700 dark:text-slate-200">
-                                {pm.satuan}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200">
-                                {totalTarget.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                <div>{totalMasuk.toLocaleString('id-ID', { maximumFractionDigits: 3 })}</div>
-                                <div className="text-[10px] font-medium text-slate-600 dark:text-slate-300">
-                                  {pctTiba}% Tiba
-                                </div>
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono text-slate-700 dark:text-slate-300 font-medium">
-                                {evalRow.canQuickAddResidual ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenWarehouseMaterialIn(pm)}
-                                    title={`Pintasan 1-klik: Catat kedatangan sisa ${sisaBelumTiba.toLocaleString('id-ID')} ${pm.satuan}`}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-xs font-bold ${getResidualChipClass(
-                                      evalRow.residualChipVariant || 'emerald'
-                                    )}`}
-                                  >
-                                    <span>{sisaBelumTiba.toLocaleString('id-ID', { maximumFractionDigits: 3 })}</span>
-                                    <span className="text-[10px]">+</span>
-                                  </button>
-                                ) : (
-                                  sisaBelumTiba.toLocaleString('id-ID', { maximumFractionDigits: 3 })
-                                )}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono font-semibold text-rose-600 dark:text-rose-400">
-                                {totalKeluar.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono font-black">
-                                <span
-                                  className={
-                                    pm.stok_fisik > 0
-                                      ? 'text-emerald-600 dark:text-emerald-400 text-sm'
-                                      : 'text-slate-600 dark:text-slate-300'
-                                  }
-                                >
-                                  {pm.stok_fisik.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
-                                </span>
-                              </td>
-                              {canViewFinancials && (
-                                <>
-                                  <td className="py-3 px-3 text-right font-mono text-slate-800 dark:text-slate-200">
-                                    {pm.harga_beli_rata_rata != null && pm.harga_beli_rata_rata > 0 ? (
-                                      <div>
-                                        <div className="font-bold text-slate-900 dark:text-white">
-                                          Rp {pm.harga_beli_rata_rata.toLocaleString('id-ID')}
-                                        </div>
-                                        {pm.count_nota_menyusul != null && pm.count_nota_menyusul > 0 && (
-                                          <div className="text-[9px] font-semibold text-amber-600 dark:text-amber-400">
-                                            {pm.count_nota_menyusul} nota menyusul
-                                          </div>
-                                        )}
-                                      </div>
-                                    ) : pm.count_nota_menyusul != null && pm.count_nota_menyusul > 0 ? (
-                                      <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
-                                        {pm.count_nota_menyusul} nota menyusul
-                                      </span>
-                                    ) : (
-                                      <span className="text-slate-400">-</span>
-                                    )}
-                                  </td>
-                                  <td className="py-3 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                                    {pm.total_nilai_belanja_riil != null && pm.total_nilai_belanja_riil > 0 ? (
-                                      `Rp ${pm.total_nilai_belanja_riil.toLocaleString('id-ID')}`
-                                    ) : (
-                                      <span className="text-slate-400 font-normal">-</span>
-                                    )}
-                                  </td>
-                                </>
-                              )}
-                              <td className="py-3 px-3 text-center">
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                    evalRow.statusKey === 'TERSEDIA'
-                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                      : evalRow.statusKey === 'BELUM_SERAH'
-                                      ? 'bg-purple-100 text-purple-800 border border-purple-300 dark:bg-purple-950/60 dark:text-purple-200 dark:border-purple-700'
-                                      : evalRow.statusKey === 'TUNTAS'
-                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800'
-                                      : evalRow.statusKey === 'HABIS'
-                                      ? 'bg-orange-100 text-orange-800 border border-orange-300 dark:bg-orange-950/60 dark:text-orange-200 dark:border-orange-700'
-                                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                  }`}
-                                >
-                                  {evalRow.statusKey === 'TERSEDIA' && <CheckCircle2 className="w-3 h-3" />}
-                                  <span>
-                                    {evalRow.statusKey === 'TERSEDIA'
-                                      ? `Tersedia (${pm.stok_fisik.toLocaleString('id-ID', { maximumFractionDigits: 3 })} ${pm.satuan})`
-                                      : evalRow.statusLabel}
-                                  </span>
-                                </span>
-                              </td>
-                              <td className="py-3 px-3.5 text-center">
-                                <div className="flex items-center justify-center gap-1.5 flex-nowrap">
-                                  {evalRow.actionType === 'RIWAYAT' ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleViewItemHistory(pm.nama_barang)}
-                                      title={evalRow.actionTooltip}
-                                      className="inline-flex items-center justify-center gap-1.5 min-w-[114px] h-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] px-2.5 py-1 rounded-lg text-[10px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer active:scale-95 border border-slate-200/60 dark:border-slate-700/60"
-                                    >
-                                      <History className="w-3 h-3" />
-                                      <span>Riwayat</span>
-                                    </button>
-                                  ) : evalRow.actionType === 'APPROVE' ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (evalRow.pendingApprovalMutationId) {
-                                            startTransition(() => {
-                                              setActiveTab('MUTATION_HISTORY');
-                                              setSearchQuery(pm.nama_barang);
-                                            });
-                                          }
-                                        }}
-                                        title={evalRow.actionTooltip}
-                                        className={`inline-flex items-center justify-center gap-1 min-w-[82px] h-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${getActionVariantClass(
-                                          evalRow.actionVariant
-                                        )}`}
-                                      >
-                                        <CheckCircle2 className="w-3 h-3" />
-                                        <span>{evalRow.actionLabel}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleViewItemHistory(pm.nama_barang)}
-                                        title="Lihat riwayat transaksi material ini"
-                                        className="w-7 h-7 sm:w-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] p-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center active:scale-95"
-                                      >
-                                        <History className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  ) : evalRow.actionType === 'PAKAI' ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenWarehouseMaterialOut(pm)}
-                                        title={evalRow.actionTooltip}
-                                        className={`inline-flex items-center justify-center gap-1 min-w-[82px] h-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${getActionVariantClass(
-                                          'rose'
-                                        )}`}
-                                      >
-                                        <ArrowUpRight className="w-3 h-3" />
-                                        <span>Pakai</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleViewItemHistory(pm.nama_barang)}
-                                        title="Lihat riwayat transaksi material ini"
-                                        className="w-7 h-7 sm:w-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] p-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center active:scale-95"
-                                      >
-                                        <History className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenWarehouseMaterialIn(pm)}
-                                        title={evalRow.actionTooltip}
-                                        className={`inline-flex items-center justify-center gap-1 min-w-[82px] h-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${getActionVariantClass(
-                                          evalRow.actionVariant
-                                        )}`}
-                                      >
-                                        <ArrowDownLeft className="w-3 h-3" />
-                                        <span>Masuk</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleViewItemHistory(pm.nama_barang)}
-                                        title="Lihat riwayat transaksi material ini"
-                                        className="w-7 h-7 sm:w-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] p-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center active:scale-95"
-                                      >
-                                        <History className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
+                              pm={pm}
+                              idx={idx}
+                              evalRow={meta.evalRow}
+                              matDiscrepancy={meta.matDiscrepancy}
+                              isSelected={selectedWarehouseIdSet.has(pm.id)}
+                              showCheckbox={evalContext.authority === 'EKSEKUTOR'}
+                              canViewFinancials={canViewFinancials}
+                              onToggleSelect={handleToggleWarehouseSelect}
+                              onOpenIn={handleOpenWarehouseMaterialIn}
+                              onOpenOut={handleOpenWarehouseMaterialOut}
+                              onViewHistory={handleViewItemHistory}
+                              onOpenApproval={handleOpenWarehouseApproval}
+                            />
                           );
                         })
                       )}
@@ -2612,83 +2499,74 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
               </div>
 
               {/* Smart Floating Action Bar — Aksi Massal Gudang (Tab 1) */}
-              {evalContext.authority === 'EKSEKUTOR' && selectedWarehouseIds.length > 0 && (() => {
-                const selectedMats = physicalMaterials.filter((m) =>
-                  selectedWarehouseIds.includes(m.id)
-                );
-                const massEval = evaluateWarehouseMassSelection(selectedMats);
-                if (massEval.selectedCount === 0) return null;
-                return (
-                  <div className="sticky bottom-3 z-30 mx-auto max-w-4xl rounded-2xl bg-slate-900/95 dark:bg-slate-950/95 text-white border border-slate-700/80 shadow-2xl px-4 py-3 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-bottom-3 duration-150">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-600 text-white">
-                          {massEval.selectedCount} Material Dipilih
-                        </span>
-                        <span className="text-[11px] text-slate-300 truncate">
-                          {massEval.smartHint}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap shrink-0">
-                      {massEval.primaryAction === 'KELUAR' ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setMassStockModalState({ isOpen: true, mode: 'KELUAR' })}
-                            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <ArrowUpRight className="w-4 h-4" />
-                            <span>Keluarkan / Pakai ({massEval.eligibleForOut.length})</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setMassStockModalState({ isOpen: true, mode: 'MASUK' })}
-                            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <ArrowDownLeft className="w-3.5 h-3.5" />
-                            <span>Masuk Tambahan</span>
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setMassStockModalState({ isOpen: true, mode: 'MASUK' })}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            <ArrowDownLeft className="w-4 h-4" />
-                            <span>Catat Masuk ({massEval.eligibleForIn.length})</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!massEval.canQuickOut}
-                            title={
-                              massEval.canQuickOut
-                                ? `Keluarkan ${massEval.eligibleForOut.length} item yang punya stok`
-                                : 'Stok seluruh material terpilih masih 0'
-                            }
-                            onClick={() => setMassStockModalState({ isOpen: true, mode: 'KELUAR' })}
-                            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
-                          >
-                            <ArrowUpRight className="w-4 h-4" />
-                            <span>
-                              Pakai Lapangan ({massEval.eligibleForOut.length})
-                            </span>
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setSelectedWarehouseIds([])}
-                        className="px-2.5 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                      >
-                        Batal
-                      </button>
+              {evalContext.authority === 'EKSEKUTOR' && massWarehouseEval.selectedCount > 0 && (
+                <div className="sticky bottom-3 z-30 mx-auto max-w-4xl rounded-2xl bg-slate-900/95 dark:bg-slate-950/95 text-white border border-slate-700/80 shadow-2xl px-4 py-3 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-bottom-3 duration-150">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-600 text-white">
+                        {massWarehouseEval.selectedCount} Material Dipilih
+                      </span>
+                      <span className="text-[11px] text-slate-300 truncate">
+                        {massWarehouseEval.smartHint}
+                      </span>
                     </div>
                   </div>
-                );
-              })()}
+                  <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    {massWarehouseEval.primaryAction === 'KELUAR' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setMassStockModalState({ isOpen: true, mode: 'KELUAR' })}
+                          className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <ArrowUpRight className="w-4 h-4" />
+                          <span>Keluarkan / Pakai ({massWarehouseEval.eligibleForOut.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMassStockModalState({ isOpen: true, mode: 'MASUK' })}
+                          className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <ArrowDownLeft className="w-3.5 h-3.5" />
+                          <span>Masuk Tambahan</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setMassStockModalState({ isOpen: true, mode: 'MASUK' })}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <ArrowDownLeft className="w-4 h-4" />
+                          <span>Catat Masuk ({massWarehouseEval.eligibleForIn.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!massWarehouseEval.canQuickOut}
+                          title={
+                            massWarehouseEval.canQuickOut
+                              ? `Keluarkan ${massWarehouseEval.eligibleForOut.length} item yang punya stok`
+                              : 'Stok seluruh material terpilih masih 0'
+                          }
+                          onClick={() => setMassStockModalState({ isOpen: true, mode: 'KELUAR' })}
+                          className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowUpRight className="w-4 h-4" />
+                          <span>Pakai Lapangan ({massWarehouseEval.eligibleForOut.length})</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWarehouseIds([])}
+                      className="px-2.5 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -4523,6 +4401,30 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold uppercase tracking-wider text-[10px]">
+                        {approvableStockDocs.length > 0 && (
+                          <th className="py-3 px-2.5 w-9 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label="Pilih semua dokumen resmi yang menunggu giliran Anda"
+                              checked={
+                                approvableStockDocs.length > 0 &&
+                                approvableStockDocs.every((d) =>
+                                  selectedStockDocIdSet.has(d.db_id || d.id)
+                                )
+                              }
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedStockDocIds(
+                                    approvableStockDocs.map((d) => d.db_id || d.id)
+                                  );
+                                } else {
+                                  setSelectedStockDocIds([]);
+                                }
+                              }}
+                              className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                            />
+                          </th>
+                        )}
                         <th className="py-3 px-3.5">
                           {renderSortBtn('Kode & Tanggal', 'tanggal', docSort, () =>
                             startTransition(() => setDocSort((prev) => toggleSort(prev, 'tanggal', 'desc')))
@@ -4547,7 +4449,10 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {stockDocuments.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-12 text-center text-slate-600 dark:text-slate-300 font-medium">
+                          <td
+                            colSpan={approvableStockDocs.length > 0 ? 7 : 6}
+                            className="py-12 text-center text-slate-600 dark:text-slate-300 font-medium"
+                          >
                             Belum ada Dokumen Resmi Mutasi Barang yang diterbitkan. Clerk dapat menerbitkan dokumen di atas untuk memulai persetujuan berantai.
                           </td>
                         </tr>
@@ -4558,14 +4463,49 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                           const isDocVoid = Boolean(doc.is_batal) || wfStatus === 'BATAL';
                           const isDocReplaced = Boolean(doc.is_ganti) || wfStatus === 'DIGANTI';
                           const canCorrectDoc = rolePermissions.canInitiateBatalGanti || rolePermissions.canInstructBatalGanti;
+                          const canApproveDoc =
+                            !isDocVoid &&
+                            !isDocReplaced &&
+                            wfStatus !== 'MENGETAHUI' &&
+                            Boolean(getPendingApprovalForRole(wfStatus, activeRole, rolePermissions));
+                          const isDocSelected = selectedStockDocIdSet.has(docDbId);
 
                           return (
                             <tr
                               key={docDbId}
                               className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors ${
-                                isDocVoid || isDocReplaced ? 'opacity-60 bg-rose-50/10' : ''
+                                isDocSelected
+                                  ? 'bg-amber-50/70 dark:bg-amber-950/30'
+                                  : isDocVoid || isDocReplaced
+                                  ? 'opacity-60 bg-rose-50/10'
+                                  : ''
                               }`}
                             >
+                              {approvableStockDocs.length > 0 && (
+                                <td className="py-3 px-2.5 text-center">
+                                  {canApproveDoc ? (
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Pilih dokumen ${doc.id} untuk disahkan massal`}
+                                      checked={isDocSelected}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setSelectedStockDocIds((prev) =>
+                                            prev.includes(docDbId) ? prev : [...prev, docDbId]
+                                          );
+                                        } else {
+                                          setSelectedStockDocIds((prev) =>
+                                            prev.filter((id) => id !== docDbId)
+                                          );
+                                        }
+                                      }}
+                                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                    />
+                                  ) : (
+                                    <span className="text-slate-300 dark:text-slate-700">—</span>
+                                  )}
+                                </td>
+                              )}
                               <td className="py-3 px-3.5 whitespace-nowrap">
                                 <div className="font-mono font-bold text-slate-900 dark:text-white">{doc.id}</div>
                                 <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300">
@@ -4742,6 +4682,43 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                     </tbody>
                   </table>
                 </div>
+
+                {/* Smart Floating Action Bar — Sahkan Massal Dokumen Resmi Stok (Tab 4) */}
+                {batchStockDocEval.selectedCount > 0 && (
+                  <div className="px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border-t border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-bottom-2 duration-150">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500 text-slate-950">
+                        {batchStockDocEval.eligibleTargets.length} Dokumen Siap Disahkan
+                      </span>
+                      <span className="text-[11px] text-slate-300">
+                        {batchStockDocEval.smartHint}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!batchStockDocEval.canApprove || isBatchApprovingDocs}
+                        onClick={handleBatchApproveStockDocs}
+                        className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-extrabold shadow-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>
+                          {isBatchApprovingDocs
+                            ? 'Mengesahkan...'
+                            : batchStockDocEval.primaryActionLabel}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBatchApprovingDocs}
+                        onClick={() => setSelectedStockDocIds([])}
+                        className="px-2.5 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
             </div>
@@ -4879,7 +4856,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         isOpen={massStockModalState.isOpen}
         onClose={() => setMassStockModalState((prev) => ({ ...prev, isOpen: false }))}
         mode={massStockModalState.mode}
-        selectedMaterials={physicalMaterials.filter((m) => selectedWarehouseIds.includes(m.id))}
+        selectedMaterials={selectedWarehouseMaterials}
         defaultPicName={user?.name || ''}
         canViewFinancials={!isFinancialHidden}
         contractorName={tenantBranding.contractorName}
