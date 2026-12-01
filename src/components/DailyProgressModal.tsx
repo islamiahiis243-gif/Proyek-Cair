@@ -197,6 +197,14 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
   const clientLabel = (branding.clientName || 'Klien').trim();
 
+  // Tanggal esok hari (H+1) otomatis untuk Rencana Kerja Esok & pengajuan H-1 Permohonan Dukungan Klien
+  const tomorrowDateStr = useMemo(() => {
+    const d = new Date(`${(reportDate || todayStr).slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return todayStr;
+    d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, [reportDate, todayStr]);
+
   // AUTO-PULL 1: Log Hujan / Cuaca dari pencatatan hujan tersendiri pada tanggal laporan
   const autoWeatherForDate = useMemo(
     () => extractDailyWeatherLogsForDate(projectWeatherLogs, reportDate),
@@ -874,7 +882,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
               <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-700">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-800 dark:text-white">
-                    Ingin mencatat rencana kerja esok hari?
+                    Ingin mencatat rencana kerja esok hari ({tomorrowDateStr})?
                   </span>
                   <div className="flex gap-1.5">
                     <button
@@ -970,7 +978,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                               kategori: 'IZIN_KERJA_PTW',
                               boq_item_id: null,
                               uraian_permohonan: '',
-                              kebutuhan_tanggal: reportDate,
+                              kebutuhan_tanggal: tomorrowDateStr,
                               prioritas: 'NORMAL',
                               status: 'DIAJUKAN',
                             },
@@ -1117,7 +1125,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             kategori: 'MATERIAL_JATAH_KLIEN',
                             boq_item_id: null,
                             uraian_permohonan: '',
-                            kebutuhan_tanggal: reportDate,
+                            kebutuhan_tanggal: tomorrowDateStr,
                             prioritas: 'NORMAL',
                             status: 'DIAJUKAN',
                           },

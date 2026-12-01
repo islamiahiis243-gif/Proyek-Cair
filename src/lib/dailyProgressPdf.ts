@@ -19,6 +19,14 @@ export interface DailyProgressPdfOptions {
   printedBy?: string;
 }
 
+function addOneDayIso(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function formatIndoDate(dateStr?: string | null): string {
   if (!dateStr) return '-';
   const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
@@ -350,9 +358,11 @@ export async function generateDailyProgressPDF(
   y += 5;
 
   // ============================================================================
-  // POIN #10: RENCANA KERJA ESOK HARI (LOOK-AHEAD)
+  // RENCANA KERJA OPERASIONAL ESOK HARI (OTOMATIS H+1) & RINGKASAN PERMOHONAN
   // ============================================================================
-  y = drawSectionHeading(doc, '8. Rencana Kerja Esok Hari (Look-Ahead)', y);
+  const nextDayIso = addOneDayIso(report.report_date);
+  const nextDayLabel = nextDayIso ? formatIndoDate(nextDayIso) : 'Esok Hari';
+  y = drawSectionHeading(doc, `8. Rencana Kerja Operasional Esok Hari (${nextDayLabel})`, y);
   const planBody =
     (report.next_day_plan || []).length > 0
       ? report.next_day_plan.map((p, i) => [
@@ -373,7 +383,32 @@ export async function generateDailyProgressPDF(
     margin: { left: 14, right: 14 },
   });
   y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
-  y += 5;
+
+  if ((report.client_requests || []).length > 0) {
+    y = ensureSpace(doc, y + 4, 16);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(30, 64, 175);
+    doc.text(
+      `Rincian Permohonan Material / Peralatan / Izin Kerja (untuk ${nextDayLabel}):`,
+      14,
+      y
+    );
+    y += 4.2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    doc.setTextColor(51, 65, 85);
+    for (const req of report.client_requests) {
+      const lineText = `• ${req.jenis_izin_ptw ? `[${req.jenis_izin_ptw}] ` : ''}${req.uraian_permohonan}${
+        req.spesifikasi_jumlah ? ` (${req.spesifikasi_jumlah})` : ''
+      }`;
+      const wrapped = doc.splitTextToSize(lineText, pageWidth - 30);
+      y = ensureSpace(doc, y, wrapped.length * 3.8 + 2);
+      doc.text(wrapped, 16, y);
+      y += wrapped.length * 3.8 + 1;
+    }
+  }
+  y += 4;
 
   // ============================================================================
   // PERMOHONAN DUKUNGAN KLIEN
