@@ -77,6 +77,31 @@ export const DailyProgressView: React.FC = () => {
     () => projectWeatherLogs.find((w) => !w.ended_at) || null,
     [projectWeatherLogs]
   );
+  const [rainElapsedSec, setRainElapsedSec] = useState(0);
+
+  // Stopwatch hujan real-time (detik berjalan saat hujan aktif)
+  useEffect(() => {
+    if (!ongoingRainLog) {
+      setRainElapsedSec(0);
+      return;
+    }
+    const calc = () =>
+      Math.max(
+        0,
+        Math.floor((Date.now() - new Date(ongoingRainLog.started_at).getTime()) / 1000)
+      );
+    setRainElapsedSec(calc());
+    const timer = window.setInterval(() => setRainElapsedSec(calc()), 1000);
+    return () => window.clearInterval(timer);
+  }, [ongoingRainLog]);
+
+  const formattedRainStopwatch = useMemo(() => {
+    const hrs = Math.floor(rainElapsedSec / 3600);
+    const mins = Math.floor((rainElapsedSec % 3600) / 60);
+    const secs = rainElapsedSec % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+  }, [rainElapsedSec]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'BATAL'>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
@@ -267,9 +292,9 @@ export const DailyProgressView: React.FC = () => {
           </p>
         </div>
 
-        {canCreate && (
+        {!isViewer && (
           <div className="flex flex-wrap items-center gap-2">
-            {/* Smart-Button Pencatatan Hujan Real-Time 1-Klik */}
+            {/* Stopwatch Hujan Real-Time 1-Klik (Tersedia untuk seluruh peran Kontraktor non-Viewer) */}
             {ongoingRainLog ? (
               <button
                 type="button"
@@ -282,8 +307,9 @@ export const DailyProgressView: React.FC = () => {
                 }}
                 className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-700"
               >
+                <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
                 <Sun className="h-4 w-4" />
-                Hujan Reda (Selesai)
+                <span>Hujan {formattedRainStopwatch} · Klik Reda</span>
               </button>
             ) : (
               <button
@@ -301,18 +327,20 @@ export const DailyProgressView: React.FC = () => {
                 className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2.5 text-xs font-bold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
               >
                 <CloudRain className="h-4 w-4" />
-                Catat Hujan Mulai
+                Stopwatch Hujan · Mulai
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleOpenNew}
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
-            >
-              <Plus className="h-4 w-4" />
-              Buat Laporan Hari Ini
-            </button>
+            {canCreate && (
+              <button
+                type="button"
+                onClick={handleOpenNew}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+              >
+                <Plus className="h-4 w-4" />
+                Buat Laporan Hari Ini
+              </button>
+            )}
           </div>
         )}
       </div>
