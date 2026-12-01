@@ -4,7 +4,6 @@ import QRCode from 'qrcode';
 import { DailyProgressReport, TenantBranding } from '../types';
 import {
   CLIENT_REQUEST_CATEGORY_LABEL,
-  CLIENT_REQUEST_STATUS_LABEL,
   DailyMaterialDaySummary,
   EQUIPMENT_STATUS_LABEL,
   HSE_STATUS_LABEL,
@@ -12,6 +11,7 @@ import {
   WEATHER_CONDITION_LABEL,
   WORK_STATUS_LABEL,
   computeManpowerTotals,
+  getClientRequestStatusLabel,
 } from './dailyProgressEngine';
 import { formatDateTime } from './pdfGenerator';
 
@@ -385,9 +385,15 @@ export async function generateDailyProgressPDF(
           String(i + 1),
           CLIENT_REQUEST_CATEGORY_LABEL[req.kategori] || req.kategori,
           `${req.uraian_permohonan}${req.spesifikasi_jumlah ? `\n(${req.spesifikasi_jumlah})` : ''}`,
-          req.kebutuhan_tanggal ? formatIndoDate(req.kebutuhan_tanggal) : '-',
+          req.kebutuhan_tanggal
+            ? `${formatIndoDate(req.kebutuhan_tanggal)}${
+                req.tanggal_rencana_kembali
+                  ? `\nKembali: ${formatIndoDate(req.tanggal_rencana_kembali)}`
+                  : ''
+              }`
+            : '-',
           req.prioritas === 'MENDESAK' ? 'Mendesak' : 'Normal',
-          `${CLIENT_REQUEST_STATUS_LABEL[req.status] || req.status}${
+          `${getClientRequestStatusLabel(req)}${
             req.sumber_konfirmasi === 'KLIEN_APLIKASI'
               ? '\n(Konfirmasi Klien)'
               : req.sumber_konfirmasi === 'KOORDINASI_LAPANGAN'

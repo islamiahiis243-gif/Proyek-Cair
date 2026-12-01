@@ -20,13 +20,13 @@ import { useApp } from '../context/AppContext';
 import { DailyClientRequestStatus, DailyProgressReport } from '../types';
 import {
   CLIENT_REQUEST_CATEGORY_LABEL,
-  CLIENT_REQUEST_STATUS_LABEL,
   OVERALL_STATUS_META,
   checkClientRequestMaterialArrived,
   collectOpenClientRequests,
   computeManpowerTotals,
   evaluateDailyReportRow,
   extractDailyMaterialSummary,
+  getClientRequestStatusLabel,
 } from '../lib/dailyProgressEngine';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
 import { DailyProgressModal } from './DailyProgressModal';
@@ -175,13 +175,18 @@ export const DailyProgressView: React.FC = () => {
     requestId: string,
     nextStatus: DailyClientRequestStatus
   ) => {
-    if (nextStatus === 'DISETUJUI' || nextStatus === 'DITOLAK') {
+    if (nextStatus === 'DISETUJUI' || nextStatus === 'DITOLAK' || nextStatus === 'DIKEMBALIKAN') {
       setActionDialog({
         kind: 'CLIENT_REQ_NOTE',
         reportId,
         requestId,
         nextStatus,
-        label: nextStatus === 'DISETUJUI' ? 'Disetujui / Terpenuhi' : 'Ditolak / Ditunda',
+        label:
+          nextStatus === 'DIKEMBALIKAN'
+            ? 'Alat Sudah Dikembalikan'
+            : nextStatus === 'DISETUJUI'
+            ? 'Disetujui / Terpenuhi'
+            : 'Ditolak / Ditunda',
         input: '',
       });
       return;
@@ -569,6 +574,14 @@ export const DailyProgressView: React.FC = () => {
                 reportDate,
                 stockMutations
               );
+              const isActiveEquipmentLoan =
+                request.kategori === 'PEMINJAMAN_ALAT' && request.status === 'DISETUJUI';
+              const todayIso = new Date().toISOString().slice(0, 10);
+              const isOverdueReturn =
+                isActiveEquipmentLoan &&
+                Boolean(request.tanggal_rencana_kembali) &&
+                (request.tanggal_rencana_kembali || '') < todayIso;
+
               return (
                 <div
                   key={`${reportId}-${request.id}`}
@@ -584,9 +597,20 @@ export const DailyProgressView: React.FC = () => {
                           <AlertTriangle className="h-3 w-3" /> Mendesak
                         </span>
                       )}
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        {CLIENT_REQUEST_STATUS_LABEL[request.status]}
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          isActiveEquipmentLoan
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {getClientRequestStatusLabel(request)}
                       </span>
+                      {isOverdueReturn && (
+                        <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                          Lewat Jadwal Kembali ({request.tanggal_rencana_kembali})
+                        </span>
+                      )}
                       {arrivalInfo.arrived && (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                           Sudah Masuk Gudang (+{arrivalInfo.totalQtyArrived} {arrivalInfo.satuan})
@@ -602,6 +626,9 @@ export const DailyProgressView: React.FC = () => {
                     <p className="text-xs text-slate-600 dark:text-slate-400">
                       {request.spesifikasi_jumlah ? `Spesifikasi: ${request.spesifikasi_jumlah} · ` : ''}
                       Target dibutuhkan: {request.kebutuhan_tanggal || '-'}
+                      {request.tanggal_rencana_kembali
+                        ? ` · Rencana kembali: ${request.tanggal_rencana_kembali}`
+                        : ''}
                       {request.tanggapan_klien ? ` · Tanggapan: ${request.tanggapan_klien}` : ''}
                       {request.sumber_konfirmasi
                         ? ` · (${
@@ -613,38 +640,55 @@ export const DailyProgressView: React.FC = () => {
                     </p>
                   </div>
 
-                  {/* Aksi 2-Arah: Klien menanggapi langsung; Kontraktor mencatat hasil koordinasi lapangan */}
+                  {/* Aksi 2-Arah: Siklus Peminjaman Alat (Kembalikan) atau Persetujuan Permohonan */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {request.status === 'DIAJUKAN' && (
+                    {isActiveEquipmentLoan ? (
                       <button
                         type="button"
                         disabled={busyId === request.id}
-                        onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DIPROSES')}
-                        className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+                        onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DIKEMBALIKAN')}
+                        className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
                       >
-                        {isViewer ? 'Proses Permohonan' : 'Tandai Diproses'}
+                        {isViewer ? 'Konfirmasi Alat Sudah Kembali' : 'Catat Pengembalian Alat'}
                       </button>
+                    ) : (
+                      <>
+                        {request.status === 'DIAJUKAN' && (
+                          <button
+                            type="button"
+                            disabled={busyId === request.id}
+                            onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DIPROSES')}
+                            className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+                          >
+                            {isViewer ? 'Proses Permohonan' : 'Tandai Diproses'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyId === request.id}
+                          onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DISETUJUI')}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          {isViewer
+                            ? request.kategori === 'PEMINJAMAN_ALAT'
+                              ? 'Setujui Pinjam Alat'
+                              : 'Setujui Permohonan'
+                            : arrivalInfo.arrived
+                            ? 'Tandai Terpenuhi (Masuk Gudang)'
+                            : request.kategori === 'PEMINJAMAN_ALAT'
+                            ? 'Catat Alat Dipinjam (Koordinasi)'
+                            : 'Catat Disetujui (Koordinasi)'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === request.id}
+                          onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DITOLAK')}
+                          className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10"
+                        >
+                          {isViewer ? 'Tolak / Tunda' : 'Catat Ditolak'}
+                        </button>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      disabled={busyId === request.id}
-                      onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DISETUJUI')}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      {isViewer
-                        ? 'Setujui Permohonan'
-                        : arrivalInfo.arrived
-                        ? 'Tandai Terpenuhi (Masuk Gudang)'
-                        : 'Catat Disetujui (Koordinasi)'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === request.id}
-                      onClick={() => handleQuickUpdateClientReq(reportId, request.id, 'DITOLAK')}
-                      className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10"
-                    >
-                      {isViewer ? 'Tolak / Tunda' : 'Catat Ditolak'}
-                    </button>
                   </div>
                 </div>
               );

@@ -132,7 +132,29 @@ export const CLIENT_REQUEST_STATUS_LABEL: Record<DailyClientRequestStatus, strin
   DIPROSES: 'Diproses Klien',
   DISETUJUI: 'Disetujui / Terpenuhi',
   DITOLAK: 'Ditolak / Ditunda',
+  DIKEMBALIKAN: 'Sudah Dikembalikan',
 };
+
+/**
+ * Mengembalikan label status kontekstual (untuk PEMINJAMAN_ALAT yang disetujui -> "Sedang Dipinjam").
+ */
+export function getClientRequestStatusLabel(req: Pick<DailyClientRequest, 'kategori' | 'status'>): string {
+  if (req.kategori === 'PEMINJAMAN_ALAT' && req.status === 'DISETUJUI') {
+    return 'Sedang Dipinjam';
+  }
+  return CLIENT_REQUEST_STATUS_LABEL[req.status] || req.status;
+}
+
+/**
+ * Apakah sebuah permohonan dukungan klien masih aktif/memerlukan tindak lanjut?
+ * - Semua kategori: DIAJUKAN / DIPROSES
+ * - Khusus PEMINJAMAN_ALAT: DISETUJUI juga tetap aktif sampai ditandai DIKEMBALIKAN!
+ */
+export function isClientRequestStillOpen(req: Pick<DailyClientRequest, 'kategori' | 'status'>): boolean {
+  if (req.status === 'DIAJUKAN' || req.status === 'DIPROSES') return true;
+  if (req.kategori === 'PEMINJAMAN_ALAT' && req.status === 'DISETUJUI') return true;
+  return false;
+}
 
 export function createDefaultHseChecklist(): DailyHseChecklist {
   return {
@@ -381,9 +403,9 @@ export function carryOverOpenItemsFromPreviousReport(
     }
   }
 
-  // 3. Tarik Permohonan ke Klien (Poin #13) yang statusnya masih DIAJUKAN / DIPROSES
+  // 3. Tarik Permohonan Dukungan Klien yang masih terbuka (termasuk alat pinjaman yg belum dikembalikan)
   const carryOverClientRequests: DailyClientRequest[] = (previousReport.client_requests || [])
-    .filter((req) => req.status === 'DIAJUKAN' || req.status === 'DIPROSES')
+    .filter((req) => isClientRequestStillOpen(req))
     .map((req) => ({
       ...req,
       id: `req-co-${Math.random().toString(36).slice(2, 8)}`,
@@ -455,7 +477,7 @@ export function summarizeDailyProgressMetrics(
       zeroIncidentDays += 1;
     }
     for (const req of r.client_requests || []) {
-      if (req.status === 'DIAJUKAN' || req.status === 'DIPROSES') {
+      if (isClientRequestStillOpen(req)) {
         openClientRequestsCount += 1;
         if (req.prioritas === 'MENDESAK') urgentClientRequestsCount += 1;
       }
@@ -487,7 +509,7 @@ export function collectOpenClientRequests(
 
   for (const r of active) {
     for (const req of r.client_requests || []) {
-      if (req.status === 'DIAJUKAN' || req.status === 'DIPROSES') {
+      if (isClientRequestStillOpen(req)) {
         result.push({
           reportId: r.id,
           reportNo: r.report_no,
@@ -498,6 +520,31 @@ export function collectOpenClientRequests(
     }
   }
   return result;
+}
+
+/**
+ * Mengumpulkan daftar Alat Pinjaman Klien yang sedang aktif dipakai (DISETUJUI & belum DIKEMBALIKAN)
+ * untuk ditarik 1-klik ke Log Peralatan Harian (efek domino).
+ */
+export function collectActiveLoanedClientEquipment(
+  reports: DailyProgressReport[]
+): Array<{ reportNo: string; request: DailyClientRequest }> {
+  const seen = new Set<string>();
+  const list: Array<{ reportNo: string; request: DailyClientRequest }> = [];
+  const active = (reports || [])
+    .filter((r) => !r.is_batal)
+    .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''));
+
+  for (const r of active) {
+    for (const req of r.client_requests || []) {
+      if (req.kategori !== 'PEMINJAMAN_ALAT' || req.status !== 'DISETUJUI') continue;
+      const norm = req.uraian_permohonan.trim().toLowerCase();
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      list.push({ reportNo: r.report_no, request: req });
+    }
+  }
+  return list;
 }
 
 /**

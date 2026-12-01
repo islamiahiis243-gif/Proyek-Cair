@@ -431,7 +431,7 @@ export type DailyClientRequestCategory =
   | 'IZIN_KERJA_PTW'
   | 'KEPUTUSAN_TEKNIS'
   | 'LAINNYA';
-export type DailyClientRequestStatus = 'DIAJUKAN' | 'DIPROSES' | 'DISETUJUI' | 'DITOLAK';
+export type DailyClientRequestStatus = 'DIAJUKAN' | 'DIPROSES' | 'DISETUJUI' | 'DITOLAK' | 'DIKEMBALIKAN';
 
 export interface DailyWorkItem {
   id: string;
@@ -519,6 +519,8 @@ export interface DailyClientRequest {
   uraian_permohonan: string;
   spesifikasi_jumlah?: string;
   kebutuhan_tanggal?: string; // YYYY-MM-DD
+  tanggal_rencana_kembali?: string; // YYYY-MM-DD (khusus peminjaman alat klien)
+  dikembalikan_pada?: string; // ISO string saat alat dikembalikan ke klien
   prioritas: 'NORMAL' | 'MENDESAK';
   status: DailyClientRequestStatus;
   tanggapan_klien?: string;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   carryOverOpenItemsFromPreviousReport,
   checkClientRequestMaterialArrived,
+  collectActiveLoanedClientEquipment,
   collectOpenClientRequests,
   computeManpowerTotals,
   createDefaultHseChecklist,
@@ -10,6 +11,8 @@ import {
   extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
   generateDailyReportNo,
+  getClientRequestStatusLabel,
+  isClientRequestStillOpen,
   suggestNextDayNumber,
   summarizeDailyProgressMetrics,
   validateDailyProgressTransition,
@@ -287,4 +290,26 @@ test('7. Efek domino Gudang/BOQ: extractClientSuppliedShortageItems & checkClien
   ]);
   assert.equal(arrived.arrived, true);
   assert.equal(arrived.totalQtyArrived, 33);
+});
+
+test('8. Siklus pinjam-kembali alat klien tetap terlacak aktif sampai DIKEMBALIKAN & siap ditarik ke Log Alat', () => {
+  const activeLoan = {
+    id: 'loan-1',
+    kategori: 'PEMINJAMAN_ALAT' as const,
+    uraian_permohonan: 'Forklift 3 Ton',
+    prioritas: 'NORMAL' as const,
+    status: 'DISETUJUI' as const,
+    tanggal_rencana_kembali: '2026-12-03',
+  };
+  const returnedLoan = { ...activeLoan, id: 'loan-2', status: 'DIKEMBALIKAN' as const };
+
+  assert.equal(getClientRequestStatusLabel(activeLoan), 'Sedang Dipinjam');
+  assert.equal(isClientRequestStillOpen(activeLoan), true);
+  assert.equal(isClientRequestStillOpen(returnedLoan), false);
+
+  const loaned = collectActiveLoanedClientEquipment([
+    makeReport({ client_requests: [activeLoan, returnedLoan] }),
+  ]);
+  assert.equal(loaned.length, 1);
+  assert.equal(loaned[0].request.uraian_permohonan, 'Forklift 3 Ton');
 });

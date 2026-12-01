@@ -49,11 +49,13 @@ import {
   WEATHER_CONDITION_LABEL,
   WORK_STATUS_LABEL,
   carryOverOpenItemsFromPreviousReport,
+  collectActiveLoanedClientEquipment,
   computeManpowerTotals,
   createDefaultHseChecklist,
   extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
   generateDailyReportNo,
+  getClientRequestStatusLabel,
   suggestNextDayNumber,
 } from '../lib/dailyProgressEngine';
 import { uploadReceiptFile } from '../lib/receiptStorage';
@@ -205,6 +207,41 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     () => extractClientSuppliedShortageItems(items, physicalMaterials, clientLabel),
     [items, physicalMaterials, clientLabel]
   );
+
+  // Efek Domino Pinjaman Alat Klien -> Log Peralatan Harian
+  const activeLoanedEquipment = useMemo(
+    () => collectActiveLoanedClientEquipment(existingReports),
+    [existingReports]
+  );
+
+  const handlePullLoanedEquipment = () => {
+    if (activeLoanedEquipment.length === 0) return;
+    setEquipmentLogs((prev) => {
+      const existingNames = new Set(prev.map((x) => x.nama_alat.trim().toLowerCase()));
+      const additions: DailyEquipmentEntry[] = [];
+      for (const item of activeLoanedEquipment) {
+        const label = item.request.uraian_permohonan.trim();
+        if (!label || existingNames.has(label.toLowerCase())) continue;
+        additions.push({
+          id: makeId('eq-loan'),
+          nama_alat: label,
+          jumlah_unit: 1,
+          status: 'BEROPERASI',
+          jam_operasi: 8,
+          keterangan: `Pinjaman ${clientLabel}${
+            item.request.tanggal_rencana_kembali
+              ? ` · Rencana kembali ${item.request.tanggal_rencana_kembali}`
+              : ''
+          }`,
+        });
+      }
+      return additions.length > 0 ? [...prev, ...additions] : prev;
+    });
+    setFeedback({
+      type: 'ok',
+      text: `Alat pinjaman aktif dari ${clientLabel} berhasil ditarik ke Log Peralatan hari ini.`,
+    });
+  };
 
   const manpowerTotals = useMemo(
     () => computeManpowerTotals({ manpower_logs: manpowerLogs } as DailyProgressReport),
@@ -839,30 +876,42 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
               {/* Poin #5: Equipment */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
                     <Wrench className="h-4 w-4 text-slate-500" />
                     Log Peralatan & Alat Berat
                   </h3>
                   {!readOnly && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEquipmentLogs((prev) => [
-                          ...prev,
-                          {
-                            id: makeId('eq'),
-                            nama_alat: '',
-                            jumlah_unit: 1,
-                            status: 'BEROPERASI',
-                            jam_operasi: 8,
-                          },
-                        ])
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Tambah Alat
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeLoanedEquipment.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handlePullLoanedEquipment}
+                          className="inline-flex items-center gap-1 rounded-lg border border-purple-500/30 bg-purple-500/10 px-2.5 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-500/20 dark:text-purple-300"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Tarik Alat Pinjaman {clientLabel} ({activeLoanedEquipment.length})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEquipmentLogs((prev) => [
+                            ...prev,
+                            {
+                              id: makeId('eq'),
+                              nama_alat: '',
+                              jumlah_unit: 1,
+                              status: 'BEROPERASI',
+                              jam_operasi: 8,
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Tambah Alat
+                      </button>
+                    </div>
                   )}
                 </div>
                 {equipmentLogs.length === 0 ? (
@@ -1510,7 +1559,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                           </select>
                           <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-6 dark:border-slate-700 dark:bg-slate-800/70">
                             <span className="font-semibold text-purple-700 dark:text-purple-300">
-                              Status: {CLIENT_REQUEST_STATUS_LABEL[req.status]}
+                              Status: {getClientRequestStatusLabel(req)}
                             </span>
                             <span className="text-[11px] text-slate-500 dark:text-slate-400">
                               {req.tanggapan_klien
@@ -1528,6 +1577,31 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             </button>
                           )}
                         </div>
+
+                        {/* Input Rencana Tanggal Kembali khusus Peminjaman Alat Klien */}
+                        {req.kategori === 'PEMINJAMAN_ALAT' && (
+                          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-1.5 text-xs">
+                            <span className="font-semibold text-amber-800 dark:text-amber-300">
+                              Rencana Tanggal Pengembalian Alat ke {clientLabel}:
+                            </span>
+                            <input
+                              type="date"
+                              disabled={readOnly}
+                              value={req.tanggal_rencana_kembali || ''}
+                              onChange={(e) =>
+                                setClientRequests((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, tanggal_rencana_kembali: e.target.value } : x
+                                  )
+                                )
+                              }
+                              className="rounded-md border border-amber-300 bg-white px-2 py-1 text-xs dark:border-amber-700 dark:bg-slate-800 dark:text-white"
+                            />
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              (Setelah disetujui, alat otomatis terlacak di Log Peralatan sampai ditandai kembali)
+                            </span>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
