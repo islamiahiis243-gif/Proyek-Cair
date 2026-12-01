@@ -5,9 +5,12 @@ import { UnreconciledStockReceiptItem } from './cashflowEngine';
 import {
   buildBatchReceiptCashPayloads,
   buildBatchStockMutationPayloads,
+  buildClientSupplyRemark,
   buildInitialWarehouseMassDrafts,
   evaluateBatchApprovalCandidates,
+  evaluateBatchBoqEdit,
   evaluateBatchProcurementNeeds,
+  evaluateBatchReceiptBundle,
   evaluateBatchReceiptPayment,
   evaluateWarehouseMassSelection,
 } from './massActionEngine';
@@ -127,7 +130,7 @@ test('4. buildBatchStockMutationPayloads MASUK: mengikat 1 nomor nota & toko yan
   assert.equal(built.payloads[0].nomor_nota, 'SJ-999');
   assert.equal(built.payloads[0].nama_toko, 'TB Sumber Rejeki');
   assert.equal(built.payloads[0].status_harga, 'TERCATAT');
-  assert.equal(built.payloads[1].owner_type, 'IMK');
+  assert.equal(built.payloads[1].owner_type, 'KLIEN');
   assert.equal(built.payloads[1].status_harga, 'JATAH_KLIEN');
   assert.equal(built.payloads[1].harga_satuan_beli, 0);
   assert.equal(built.totalEstimatedRp, 40 * 66000);
@@ -320,4 +323,55 @@ test('11. Bayar Banyak Nota Sekaligus: otomatis melewati nota Rp 0 (harga menyus
   assert.equal(built.valid, true);
   assert.equal(built.payloads.length, 1);
   assert.equal(built.payloads[0].nomor_kuitansi, 'INV-101');
+});
+
+test('12. Prioritas 3A (Multi-Tenant): buildClientSupplyRemark & evaluateBatchBoqEdit dinamis sesuai klien proyek dan melindungi item bertransaksi', () => {
+  assert.equal(buildClientSupplyRemark('PT Nusantara Energi'), 'Jatah Klien (PT Nusantara Energi)');
+  assert.equal(buildClientSupplyRemark('Klien'), 'Jatah Klien');
+
+  const items: any[] = [
+    {
+      id: 'i-draft',
+      kode_boq: 'A.1',
+      nama_barang: 'Semen Draft',
+      is_stock_item: true,
+      qty_masuk_total: 0,
+      qty_keluar_total: 0,
+      keterangan: '',
+    },
+    {
+      id: 'i-used',
+      kode_boq: 'A.2',
+      nama_barang: 'Keramik Klien',
+      is_stock_item: true,
+      qty_masuk_total: 10,
+      qty_keluar_total: 0,
+      keterangan: 'Jatah Klien (PT Nusantara Energi)',
+    },
+  ];
+
+  const evalBoq = evaluateBatchBoqEdit(items, [], [], 'PT Nusantara Energi');
+  assert.equal(evalBoq.clientSupplyCount, 1);
+  assert.equal(evalBoq.contractorSupplyCount, 1);
+  assert.equal(evalBoq.deletableDraftItems.length, 1);
+  assert.equal(evalBoq.protectedHistoryItems.length, 1);
+  assert.match(evalBoq.smartHint, /PT Nusantara Energi/);
+});
+
+test('13. Prioritas 3B: evaluateBatchReceiptBundle menyaring nota BATAL/DIGANTI dan patuh POV Klien', () => {
+  const album: any[] = [
+    { id: 'a1', receiptNo: 'INV-1', totalPhysicalAmount: 1000000, attachmentUrls: ['u1', 'u2'], receiptScope: 'BELANJA_BARANG' },
+    { id: 'a2', receiptNo: 'KAS-1', totalPhysicalAmount: 500000, attachmentUrls: ['u3'], receiptScope: 'KAS_OPERASIONAL' },
+    { id: 'a3', receiptNo: 'INV-VOID', totalPhysicalAmount: 300000, attachmentUrls: ['u4'], is_batal: true },
+  ];
+
+  const contractorBundle = evaluateBatchReceiptBundle(album, false);
+  assert.equal(contractorBundle.eligibleItems.length, 2);
+  assert.equal(contractorBundle.skippedVoidCount, 1);
+  assert.equal(contractorBundle.totalValueRp, 1500000);
+  assert.equal(contractorBundle.totalAttachmentCount, 3);
+
+  const clientBundle = evaluateBatchReceiptBundle(album, true);
+  assert.equal(clientBundle.eligibleItems.length, 1);
+  assert.equal(clientBundle.totalValueRp, 0);
 });

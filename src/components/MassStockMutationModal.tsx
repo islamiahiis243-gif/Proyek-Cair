@@ -83,7 +83,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setIncludeFullBoqIn(false);
-    const initial = buildInitialWarehouseMassDrafts(selectedMaterials, mode, false);
+    const initial = buildInitialWarehouseMassDrafts(selectedMaterials, mode, false, clientName);
     setDrafts(initial);
     setSkippedOutCount(
       mode === 'KELUAR'
@@ -176,6 +176,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
       tujuanKeperluan,
       catatan,
       createdByName: defaultPicName,
+      clientName,
     });
 
     if (!built.valid) {
@@ -379,7 +380,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="KONTRAKTOR">Belanja {contractorName}</option>
-                      <option value="KLIEN">Jatah {clientName} (IMK — Rp 0)</option>
+                      <option value="KLIEN">Jatah {clientName} (Rp 0)</option>
                       <option value="TOKO_BEBAS">Toko Bebas / Lapangan</option>
                     </select>
                   </div>
@@ -522,7 +523,9 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                           {isIn && canViewFinancials && asalBarang !== 'KLIEN' && (
                             <td className="py-2.5 px-2.5">
                               {row.isJatahKlienDominant ? (
-                                <span className="text-[11px] font-mono text-slate-400">Rp 0 (IMK)</span>
+                                <span className="text-[11px] font-mono text-slate-400">
+                                  Rp 0 (Jatah {clientName})
+                                </span>
                               ) : (
                                 <CurrencyInput
                                   value={row.hargaSatuanBeli}

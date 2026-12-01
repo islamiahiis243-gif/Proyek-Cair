@@ -25,12 +25,17 @@ import {
   ArrowRight,
   Camera,
   Upload,
-  Sparkles
+  Sparkles,
+  Download,
+  Loader2
 } from 'lucide-react';
 import { useSmartGesture } from '../hooks/useSmartGesture';
 import { ProjectReceiptAlbumItem, MutasiBarang, MutasiKas, UserProfile, ReceiptScope } from '../types';
 import { formatDateTime } from '../lib/pdfGenerator';
 import { supersedeProjectReceipt, voidProjectReceipt, uploadReceiptFile } from '../lib/receiptStorage';
+import { evaluateBatchReceiptBundle } from '../lib/massActionEngine';
+import { generateReceiptBundlePDF } from '../lib/receiptBundlePdf';
+import { useApp } from '../context/AppContext';
 
 interface ProjectReceiptAlbumModalProps {
   isOpen: boolean;
@@ -62,9 +67,12 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
   onDataChanged,
   hideCashDetails = false,
 }) => {
+  const { tenantBranding } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'HAS_FILE' | 'HISTORY'>('ALL');
   const [scopeFilter, setScopeFilter] = useState<'ALL' | ReceiptScope>('ALL');
+  const [selectedAlbumIds, setSelectedAlbumIds] = useState<string[]>([]);
+  const [isExportingBundle, setIsExportingBundle] = useState<boolean>(false);
 
   // State Pratinjau Membesar (HD Zoomable Inspect ala Mobile)
   const [inspectingItem, setInspectingItem] = useState<ProjectReceiptAlbumItem | null>(null);
@@ -433,6 +441,97 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
               ))}
             </div>
           )}
+
+          {/* Bilah Bundel PDF Nota Terpilih (Prioritas 3B — Patuh POV) */}
+          {(() => {
+            const activeFiltered = filteredItems.filter(
+              (it) =>
+                !it.is_batal &&
+                !it.is_ganti &&
+                it.status_verifikasi !== 'BATAL' &&
+                it.status_verifikasi !== 'DIGANTI'
+            );
+            const selectedIdSet = new Set(selectedAlbumIds);
+            const bundleEval = evaluateBatchReceiptBundle(
+              visibleAlbumItems.filter((it) => selectedIdSet.has(it.id)),
+              hideCashDetails
+            );
+            const allActiveChecked =
+              activeFiltered.length > 0 && activeFiltered.every((it) => selectedIdSet.has(it.id));
+
+            return (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={allActiveChecked}
+                    disabled={activeFiltered.length === 0}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedAlbumIds(activeFiltered.map((it) => it.id));
+                      } else {
+                        setSelectedAlbumIds([]);
+                      }
+                    }}
+                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <span>Pilih Semua Nota Aktif ({activeFiltered.length})</span>
+                </label>
+
+                {bundleEval.selectedCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                      {bundleEval.eligibleItems.length} nota · {bundleEval.totalAttachmentCount} lampiran
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!bundleEval.canExportPdf || isExportingBundle}
+                      onClick={async () => {
+                        setIsExportingBundle(true);
+                        setFeedbackError(null);
+                        try {
+                          await generateReceiptBundlePDF(bundleEval.eligibleItems, {
+                            projectName: tenantBranding?.projectName,
+                            contractorName: tenantBranding?.contractorName,
+                            clientName: tenantBranding?.clientName,
+                            hideCashDetails,
+                            printedBy: currentUser?.name,
+                          });
+                          setFeedbackNotice(
+                            `Bundel PDF (${bundleEval.eligibleItems.length} nota terpilih) berhasil diunduh.`
+                          );
+                          setSelectedAlbumIds([]);
+                        } catch (err: any) {
+                          setFeedbackError(err?.message || 'Gagal membuat bundel PDF nota.');
+                        } finally {
+                          setIsExportingBundle(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[11px] font-extrabold shadow-xs cursor-pointer transition-colors"
+                    >
+                      {isExportingBundle ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isExportingBundle
+                          ? 'Menyusun PDF...'
+                          : `Unduh Bundel PDF (${bundleEval.eligibleItems.length} Nota)`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAlbumIds([])}
+                      className="px-2 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Isi Galeri Album Nota (Responsive Grid & Mobile Touch Friendly) */}
@@ -456,18 +555,44 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                 const isPdf = currentUrl.toLowerCase().includes('.pdf') || currentUrl.startsWith('data:application/pdf');
                 const isVoid = Boolean(item.is_batal || item.status_verifikasi === 'BATAL');
                 const isReplaced = Boolean(item.is_ganti || item.status_verifikasi === 'DIGANTI');
+                const isCardSelected = selectedAlbumIds.includes(item.id);
 
                 return (
                   <div
                     key={item.id}
                     className={`group rounded-2xl border transition-all duration-200 p-4 flex flex-col justify-between space-y-3.5 relative overflow-hidden ${
-                      isVoid
+                      isCardSelected
+                        ? 'bg-indigo-50/40 dark:bg-indigo-950/30 border-indigo-500 ring-2 ring-indigo-500/30'
+                        : isVoid
                         ? 'bg-rose-50/20 dark:bg-rose-950/15 border-rose-200 dark:border-rose-900/60 opacity-80'
                         : isReplaced
                         ? 'bg-amber-50/20 dark:bg-amber-950/15 border-amber-200 dark:border-amber-900/60 opacity-80'
                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-500/80 hover:shadow-xl'
                     }`}
                   >
+                    {/* Checkbox Pilih Nota untuk Bundel PDF (hanya nota aktif) */}
+                    {!isVoid && !isReplaced && (
+                      <label
+                        className="absolute top-3 right-3 z-10 inline-flex items-center justify-center p-1 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 shadow-xs cursor-pointer"
+                        title="Pilih nota ini untuk digabung ke Bundel PDF"
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih nota ${item.receiptNo}`}
+                          checked={isCardSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedAlbumIds((prev) =>
+                                prev.includes(item.id) ? prev : [...prev, item.id]
+                              );
+                            } else {
+                              setSelectedAlbumIds((prev) => prev.filter((id) => id !== item.id));
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                      </label>
+                    )}
                     {/* Badge Status Audit */}
                     {isVoid && (
                       <div className="absolute top-0 right-0 bg-rose-600 text-white text-[9px] font-black uppercase px-3 py-1 rounded-bl-xl shadow-xs flex items-center gap-1 z-10">

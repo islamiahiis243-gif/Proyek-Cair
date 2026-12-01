@@ -1,18 +1,23 @@
-import React,{useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useState,startTransition} from 'react';
 import {useApp} from '../context/AppContext';
-import {ItemBarang,AvailabilityStatus} from '../types';
-import {Search,Package,ArrowDownLeft,ArrowUpRight,AlertCircle,CheckCircle2,XCircle,ClipboardList,History,X,ArrowLeft,ClipboardCheck} from 'lucide-react';
+import {ItemBarang} from '../types';
+import {Search,ArrowDownLeft,ArrowUpRight,AlertCircle,CheckCircle2,XCircle,ClipboardList,History,X,ArrowLeft,ClipboardCheck,Trash2,Building2,Layers} from 'lucide-react';
 import {formatRupiah} from '../lib/pdfGenerator';
 import {getSupabaseClient} from '../lib/supabase';
 import {makeBoqCsv,parseBoqCsv} from '../lib/boqCsv';
 import {resolveEvalContext,evaluateBoqPos,getActionVariantClass,BoqPosEvaluation} from '../lib/boqExecutionEngine';
+import {isClientProvidedRemark} from '../lib/stockMutationEngine';
+import {buildClientSupplyRemark,evaluateBatchBoqEdit} from '../lib/massActionEngine';
 interface InventoryViewProps{onQuickMutate:(item:ItemBarang,type:'MASUK'|'KELUAR')=>void;canMutate:boolean;}
 export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutate})=>{
- const {items,boqSections,stockMutations,physicalMaterials,tenantBranding,dataReady,dataError,user,activeProject,activeWorkspaceId,refreshData,activeRole,setCurrentView,goBack}=useApp();
+ const {items,boqSections,stockMutations,purchaseOrders,physicalMaterials,tenantBranding,dataReady,dataError,activeProject,activeWorkspaceId,refreshData,activeRole,setCurrentView,goBack}=useApp();
  const isViewer=activeRole==='Viewer/Pengamat';
  const canReadBoq=Boolean(activeProject?.permissions.includes('boq.read'));
  const canReadInventory=Boolean(activeProject?.permissions.includes('inventory.read'));
  const canImport=Boolean(activeProject?.permissions.includes('boq.create'));
+ const canMassEditBoq=!isViewer&&(canImport||canMutate);
+ const clientLabel=(tenantBranding?.clientName||'Klien').trim();
+ const contractorLabel=(tenantBranding?.contractorName||'Kontraktor').trim();
  const evalContext=useMemo(()=>resolveEvalContext(activeRole,canMutate,tenantBranding),[activeRole,canMutate,tenantBranding]);
  const [historyItem,setHistoryItem]=useState<ItemBarang|null>(null);
  const [query,setQuery]=useState('');
@@ -21,7 +26,67 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
  const [importReason,setImportReason]=useState('Sinkronisasi master BOQ dari file sumber yang telah diverifikasi');
  const [importBusy,setImportBusy]=useState(false);
  const [importMessage,setImportMessage]=useState('');
+ const [selectedBoqIds,setSelectedBoqIds]=useState<string[]>([]);
+ const [boqVisibleLimit,setBoqVisibleLimit]=useState<number>(60);
+ const [massEditBusy,setMassEditBusy]=useState<boolean>(false);
+
+ useEffect(()=>{
+  setSelectedBoqIds([]);
+  setBoqVisibleLimit(60);
+ },[activeProject?.id,activeRole]);
+
+ useEffect(()=>{
+  setBoqVisibleLimit(60);
+ },[query,scope]);
+
  const visible=useMemo(()=>items.filter(x=>(scope==='ALL'||(scope==='STOCK'?x.is_stock_item:!x.is_stock_item))&&[x.kode_boq,x.nama_barang,x.kategori,x.keterangan||''].join(' ').toLowerCase().includes(query.toLowerCase())),[items,query,scope]);
+ const selectedBoqIdSet=useMemo(()=>new Set(selectedBoqIds),[selectedBoqIds]);
+ const boqMassEval=useMemo(()=>{
+  const selectedObjs=items.filter(it=>selectedBoqIdSet.has(it.id));
+  return evaluateBatchBoqEdit(selectedObjs,stockMutations,purchaseOrders||[],tenantBranding?.clientName);
+ },[items,selectedBoqIdSet,stockMutations,purchaseOrders,tenantBranding?.clientName]);
+
+ const applyMassBoqAction=async(action:'SET_CLIENT'|'SET_CONTRACTOR'|'SET_STOCK'|'SET_SERVICE'|'DELETE_DRAFT')=>{
+  if(!canMassEditBoq||!activeProject||massEditBusy||selectedBoqIds.length===0)return;
+  if(action==='DELETE_DRAFT'&&!boqMassEval.canDeleteAny)return;
+  if(action==='DELETE_DRAFT'){
+   const ok=window.confirm(`Nonaktifkan ${boqMassEval.deletableDraftItems.length} item BOQ draft yang belum pernah bertransaksi?${boqMassEval.protectedHistoryItems.length>0?` (${boqMassEval.protectedHistoryItems.length} item yang sudah punya riwayat transaksi otomatis dilindungi)`:''}`);
+   if(!ok)return;
+  }
+  setMassEditBusy(true);
+  setImportMessage('');
+  try{
+   const client=getSupabaseClient();
+   const targetIds=action==='DELETE_DRAFT'?boqMassEval.deletableDraftItems.map(i=>i.id):selectedBoqIds;
+   let patch:Record<string,any>={};
+   let label='';
+   if(action==='SET_CLIENT'){
+    patch={remarks:buildClientSupplyRemark(clientLabel)};
+    label=`${targetIds.length} item BOQ diatur sebagai Jatah ${clientLabel} (otomatis keluar dari daftar kebutuhan PO ${contractorLabel}).`;
+   }else if(action==='SET_CONTRACTOR'){
+    patch={remarks:''};
+    label=`${targetIds.length} item BOQ diatur sebagai Belanja ${contractorLabel}.`;
+   }else if(action==='SET_STOCK'){
+    patch={is_stock_item:true};
+    label=`${targetIds.length} item BOQ diatur sebagai Material Stok Gudang.`;
+   }else if(action==='SET_SERVICE'){
+    patch={is_stock_item:false};
+    label=`${targetIds.length} item BOQ diatur sebagai Pos Jasa / Non-Stok.`;
+   }else{
+    patch={is_active:false};
+    label=`${targetIds.length} item BOQ draft berhasil dinonaktifkan.${boqMassEval.protectedHistoryItems.length>0?` (${boqMassEval.protectedHistoryItems.length} item bertransaksi tetap terlindungi.)`:''}`;
+   }
+   const {error}=await client.from('boq_items').update(patch).eq('project_id',activeProject.id).in('id',targetIds);
+   if(error)throw error;
+   setSelectedBoqIds([]);
+   await refreshData();
+   setImportMessage(label);
+  }catch(err:any){
+   setImportMessage('Gagal memperbarui BOQ massal: '+(err?.message||'periksa izin akses database.'));
+  }finally{
+   setMassEditBusy(false);
+  }
+ };
  const exportMasterCsv=()=>{
   const csv=makeBoqCsv(boqSections,items);
   const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'});
@@ -277,18 +342,36 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
   {dataReady&&boqSections.length>0&&<div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"><div className="flex items-center justify-between border-b p-4 dark:border-slate-700"><div><h2 className="text-sm font-bold">Struktur Master BOQ</h2><p className="text-[10px] text-slate-500">4 level hierarki; subtotal kelompok dihitung dari item turunan. Warna mengikuti master Excel.</p></div><button onClick={()=>setExpanded(expanded.size===boqSections.length?new Set():new Set(boqSections.map(x=>x.id)))} className="rounded border px-3 py-1.5 text-[10px]">{expanded.size===boqSections.length?'Tutup semua':'Buka semua'}</button></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase text-slate-500 dark:bg-slate-800"><tr><th className="px-3 py-2">Kode / Kelompok / Item</th><th className="px-3 py-2">Uraian</th><th className="px-3 py-2">Kepemilikan</th><th className="px-3 py-2 text-right">Qty BOQ</th><th className="px-3 py-2">UOM</th><th className="px-3 py-2 text-right">Masuk</th><th className="px-3 py-2 text-right">Keluar</th><th className="px-3 py-2 text-right">Sisa penuhi</th><th className="px-3 py-2 text-right">Saldo</th><th className="px-3 py-2">Serapan</th><th className="px-3 py-2 text-center">Status Pos</th><th className="px-3 py-2 text-center">Aksi Cepat</th></tr></thead><tbody>{boqSections.filter(x=>!x.parent_id).sort((a,b)=>a.sort_order-b.sort_order).map(x=>renderSection(x))}</tbody></table></div></div>}
   {!canReadInventory&&<p className="sr-only">Permission inventory.read belum diberikan; data stok tidak ditampilkan.</p>}
   {!dataReady?<div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">Memuat master BOQ dari Supabase…</div>:visible.length===0?<div role="status" className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">{items.length===0?'Belum ada data Master BOQ pada Project aktif.':'Tidak ada baris BOQ yang cocok dengan filter.'}</div>:
-  <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"><div className="overflow-x-auto"><table className="w-full border-collapse text-left text-xs"><thead><tr className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 dark:border-slate-700 dark:bg-slate-800"><th className="px-3 py-3">Kode / Baris</th><th className="px-3 py-3">Uraian BOQ</th><th className="px-3 py-3">Kategori / Kepemilikan</th><th className="px-3 py-3 text-right">Target BOQ</th><th className="px-3 py-3">UOM</th><th className="px-3 py-3 text-right">Total Masuk Fisik</th><th className="px-3 py-3 text-right">Terpakai di Pos</th><th className="px-3 py-3 text-right">Sisa Anggaran Pos</th><th className="px-3 py-3 text-right">Saldo Fisik Gudang</th><th className="px-3 py-3">Serapan Pos BOQ</th><th className="px-3 py-3 text-center">Status Pos</th><th className="px-3 py-3 text-center">Aksi Cepat</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{visible.map(x=>{
+  <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+   {canMassEditBoq&&boqMassEval.selectedCount>0&&(
+    <div className="px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+     <div className="flex flex-wrap items-center gap-2">
+      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-600 text-white">{boqMassEval.selectedCount} Item BOQ Dipilih</span>
+      <span className="text-[11px] text-blue-900 dark:text-blue-200 font-medium">{boqMassEval.smartHint}</span>
+     </div>
+     <div className="flex flex-wrap items-center gap-1.5">
+      <button type="button" disabled={massEditBusy} onClick={()=>applyMassBoqAction('SET_CLIENT')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"><Building2 className="w-3.5 h-3.5"/><span>Jatah {clientLabel}</span></button>
+      <button type="button" disabled={massEditBusy} onClick={()=>applyMassBoqAction('SET_CONTRACTOR')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"><Layers className="w-3.5 h-3.5"/><span>Belanja {contractorLabel}</span></button>
+      <button type="button" disabled={massEditBusy} onClick={()=>applyMassBoqAction(boqMassEval.serviceItemCount>0?'SET_STOCK':'SET_SERVICE')} className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-800 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer">{boqMassEval.serviceItemCount>0?'Set Material Stok':'Set Jasa / Non-Stok'}</button>
+      {boqMassEval.canDeleteAny&&<button type="button" disabled={massEditBusy} onClick={()=>applyMassBoqAction('DELETE_DRAFT')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"><Trash2 className="w-3.5 h-3.5"/><span>Hapus Draft ({boqMassEval.deletableDraftItems.length})</span></button>}
+      <button type="button" disabled={massEditBusy} onClick={()=>setSelectedBoqIds([])} className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 cursor-pointer">Batal</button>
+     </div>
+    </div>
+   )}
+   <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-xs"><thead><tr className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 dark:border-slate-700 dark:bg-slate-800">{canMassEditBoq&&<th className="px-2.5 py-3 text-center w-9"><input type="checkbox" aria-label="Pilih semua item BOQ yang tampil" checked={visible.length>0&&visible.slice(0,boqVisibleLimit).every(x=>selectedBoqIdSet.has(x.id))} onChange={e=>{const checked=e.target.checked;startTransition(()=>setSelectedBoqIds(checked?visible.slice(0,boqVisibleLimit).map(x=>x.id):[]));}} className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 cursor-pointer"/></th>}<th className="px-3 py-3">Kode / Baris</th><th className="px-3 py-3">Uraian BOQ</th><th className="px-3 py-3">Kategori / Kepemilikan</th><th className="px-3 py-3 text-right">Target BOQ</th><th className="px-3 py-3">UOM</th><th className="px-3 py-3 text-right">Total Masuk Fisik</th><th className="px-3 py-3 text-right">Terpakai di Pos</th><th className="px-3 py-3 text-right">Sisa Anggaran Pos</th><th className="px-3 py-3 text-right">Saldo Fisik Gudang</th><th className="px-3 py-3">Serapan Pos BOQ</th><th className="px-3 py-3 text-center">Status Pos</th><th className="px-3 py-3 text-center">Aksi Cepat</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{visible.slice(0,boqVisibleLimit).map(x=>{
     const pm = (physicalMaterials || []).find((p) => p.id === x.id || (p.budget_lines && p.budget_lines.some((bl) => bl.id === x.id)) || p.nama_barang === x.nama_barang);
     const evalPos = evaluateBoqPos(x, pm, stockMutations, evalContext);
-    const isImk = x.keterangan?.toLowerCase().includes('imk') || x.kategori?.toLowerCase().includes('imk');
+    const isClientSupply = isClientProvidedRemark(x.keterangan, tenantBranding?.clientName);
+    const isSelectedBoq = selectedBoqIdSet.has(x.id);
     return (
-     <tr key={x.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+     <tr key={x.id} className={isSelectedBoq ? 'bg-blue-50/70 dark:bg-blue-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}>
+      {canMassEditBoq&&<td className="px-2.5 py-3 text-center"><input type="checkbox" aria-label={`Pilih BOQ ${x.nama_barang}`} checked={isSelectedBoq} onChange={e=>{const checked=e.target.checked;setSelectedBoqIds(prev=>checked?(prev.includes(x.id)?prev:[...prev,x.id]):prev.filter(id=>id!==x.id));}} className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 cursor-pointer"/></td>}
       <td className="whitespace-nowrap px-3 py-3"><div className="font-mono font-semibold text-slate-800 dark:text-slate-200">{x.kode_boq}</div><div className="text-[10px] text-slate-400">Baris Excel {x.source_excel_row??x.source_row}</div></td>
       <td className="min-w-[240px] px-3 py-3"><div className="font-semibold text-slate-900 dark:text-white">{x.nama_barang}</div>{!isViewer&&<div className="mt-1 text-[10px] text-slate-500">{formatRupiah(x.harga_satuan)} / {x.satuan}</div>}</td>
       <td className="min-w-[190px] px-3 py-3">
        <div className="text-slate-600 dark:text-slate-300">{x.kategori}</div>
-       <div className={`mt-1 text-[10px] font-semibold ${isImk ? 'text-purple-600 dark:text-purple-400' : 'text-slate-400'}`}>
-        {isImk ? `Jatah Klien (${tenantBranding?.clientName || 'Klien'})` : (x.keterangan || 'Kepemilikan Kontraktor')}
+       <div className={`mt-1 text-[10px] font-semibold ${isClientSupply ? 'text-purple-600 dark:text-purple-400' : 'text-slate-400'}`}>
+        {isClientSupply ? `Jatah Klien (${clientLabel})` : (x.keterangan || `Kepemilikan ${contractorLabel}`)}
        </div>
        <div className="mt-1 text-[10px] text-slate-400">{x.is_stock_item?(canMutate?'Dikontrol mutasi fisik':'Material stok • hanya baca'):'Jasa / non-stok'}</div>
       </td>
@@ -303,7 +386,17 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
       <td className="px-3 py-3 text-center">{renderActionButtons(x, evalPos)}</td>
      </tr>
     );
-   })}</tbody></table></div><div className="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-[10px] text-slate-500 dark:border-slate-800"><ClipboardList className="h-3.5 w-3.5"/>Prinsip operasional terpadu: Pemasukan disatukan (penerimaan fisik bertambah di kartu stok gudang tanpa pemecahan pos fiktif), sedangkan pengeluaran dirincikan (pemakaian memotong saldo fisik gudang sekaligus mencatat serapan riil pada pos anggaran BOQ terkait).</div></div>}
+   })}</tbody></table></div>
+   {visible.length>boqVisibleLimit&&(
+    <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+     <span className="text-slate-600 dark:text-slate-300">Menampilkan <strong>{boqVisibleLimit}</strong> dari <strong>{visible.length}</strong> pos BOQ</span>
+     <div className="flex items-center gap-2">
+      <button type="button" onClick={()=>startTransition(()=>setBoqVisibleLimit(p=>p+60))} className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] cursor-pointer">Tampilkan 60 Berikutnya</button>
+      <button type="button" onClick={()=>startTransition(()=>setBoqVisibleLimit(visible.length))} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-[11px] cursor-pointer">Tampilkan Semua</button>
+     </div>
+    </div>
+   )}
+   <div className="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-[10px] text-slate-500 dark:border-slate-800"><ClipboardList className="h-3.5 w-3.5"/>Prinsip operasional terpadu: Pemasukan disatukan (penerimaan fisik bertambah di kartu stok gudang tanpa pemecahan pos fiktif), sedangkan pengeluaran dirincikan (pemakaian memotong saldo fisik gudang sekaligus mencatat serapan riil pada pos anggaran BOQ terkait).</div></div>}
   {historyItem&&canReadInventory&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"><div className="max-h-[85vh] w-full max-w-4xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900"><div className="flex items-center justify-between border-b p-4 dark:border-slate-700"><div><h2 className="text-sm font-bold text-slate-900 dark:text-white">Histori mutasi item</h2><p className="text-xs text-slate-500">{historyItem.kode_boq} · {historyItem.nama_barang}</p></div><button onClick={()=>setHistoryItem(null)} className="rounded p-2 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-4 w-4"/></button></div><div className="max-h-[70vh] overflow-auto"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-slate-50 dark:bg-slate-800"><tr><th className="p-3">Waktu</th><th className="p-3">Jenis</th><th className="p-3">Qty</th><th className="p-3">Asal</th><th className="p-3">Tujuan</th><th className="p-3">Pihak</th><th className="p-3">Dicatat oleh</th><th className="p-3">Referensi / Catatan</th></tr></thead><tbody>{stockMutations.filter(m=>m.barang_id===historyItem.id).map(m=><tr key={m.id} className="border-t dark:border-slate-800"><td className="p-3 whitespace-nowrap">{new Date(m.tanggal).toLocaleString('id-ID')}</td><td className="p-3">{m.jenis}</td><td className="p-3 font-mono">{m.jumlah} {m.satuan}</td><td className="p-3">{m.source_name||'—'}</td><td className="p-3">{m.destination_name||m.tujuan_keperluan||'—'}</td><td className="p-3">{m.pic_penerima_penyerah}</td><td className="p-3">{m.created_by_name||'—'}</td><td className="p-3">{m.nomor_surat_jalan||m.catatan||'—'}</td></tr>)}</tbody></table>{stockMutations.filter(m=>m.barang_id===historyItem.id).length===0&&<p className="p-8 text-center text-xs text-slate-500">Belum ada histori mutasi untuk item ini.</p>}</div></div></div>}
  </div>;
 };

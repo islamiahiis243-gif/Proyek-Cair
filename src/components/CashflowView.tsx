@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useDeferredValue, startTransition } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp, CashflowTabKey } from '../context/AppContext';
 import {
   CashOutCategory,
@@ -50,15 +50,26 @@ import {
 } from 'lucide-react';
 import { CurrencyInput } from './CurrencyInput';
 import { formatRupiah, formatDateTime, generateCashflowPDF } from '../lib/pdfGenerator';
-import {
-  ExportSettingsModal,
+import type {
   ExportSettingsConfig,
   CashExportPresetKey,
 } from './ExportSettingsModal';
-import { CashMutationWizardModal } from './CashMutationWizardModal';
-import { MassReceiptPaymentModal } from './MassReceiptPaymentModal';
-import { ReceiptViewerModal } from './ReceiptViewerModal';
-import { ProjectReceiptAlbumModal } from './ProjectReceiptAlbumModal';
+
+const ExportSettingsModal = lazy(() =>
+  import('./ExportSettingsModal').then((m) => ({ default: m.ExportSettingsModal }))
+);
+const CashMutationWizardModal = lazy(() =>
+  import('./CashMutationWizardModal').then((m) => ({ default: m.CashMutationWizardModal }))
+);
+const MassReceiptPaymentModal = lazy(() =>
+  import('./MassReceiptPaymentModal').then((m) => ({ default: m.MassReceiptPaymentModal }))
+);
+const ReceiptViewerModal = lazy(() =>
+  import('./ReceiptViewerModal').then((m) => ({ default: m.ReceiptViewerModal }))
+);
+const ProjectReceiptAlbumModal = lazy(() =>
+  import('./ProjectReceiptAlbumModal').then((m) => ({ default: m.ProjectReceiptAlbumModal }))
+);
 import {
   evaluateBatchApprovalCandidates,
   evaluateBatchReceiptPayment,
@@ -2939,6 +2950,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       {/* =====================================================================
           MODAL WIZARD 3 LANGKAH (DAN JALUR EKSPRES 2-KLIK)
       ===================================================================== */}
+      <Suspense fallback={null}>
       {isModalOpen && (
         <CashMutationWizardModal
           isOpen={isModalOpen}
@@ -3805,6 +3817,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           onConfirmExport={handleConfirmExportCash}
         />
       )}
+      </Suspense>
     </div>
   );
 };

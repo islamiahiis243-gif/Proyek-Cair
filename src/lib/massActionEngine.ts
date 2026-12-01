@@ -1,11 +1,14 @@
 import {
   AsalBarang,
   BebanBiaya,
+  ItemBarang,
   JenisMutasiBarang,
   MetodePembayaran,
   MutasiBarang,
   MutasiKas,
   PhysicalMaterialItem,
+  ProjectReceiptAlbumItem,
+  PurchaseOrder,
   StatusBuktiKas,
   StatusDokumenWorkflow,
 } from '../types';
@@ -160,7 +163,8 @@ export function evaluateWarehouseMassSelection(
 export function buildInitialWarehouseMassDrafts(
   materials: PhysicalMaterialItem[],
   mode: JenisMutasiBarang,
-  includeFullBoqIn = false
+  includeFullBoqIn = false,
+  clientName?: string
 ): WarehouseMassItemDraft[] {
   let source: PhysicalMaterialItem[];
   if (mode === 'KELUAR') {
@@ -178,11 +182,11 @@ export function buildInitialWarehouseMassDrafts(
     const stok = Math.max(0, Number(pm.stok_fisik) || 0);
     const sisaBelumTiba = Math.max(0, Number((target - masuk).toFixed(3)));
 
-    const imkLines = (pm.budget_lines || []).filter((bl) =>
-      isClientProvidedRemark(bl.keterangan)
+    const clientLines = (pm.budget_lines || []).filter((bl) =>
+      isClientProvidedRemark(bl.keterangan, clientName)
     );
     const isJatahKlienDominant =
-      pm.budget_lines.length > 0 && imkLines.length === pm.budget_lines.length;
+      pm.budget_lines.length > 0 && clientLines.length === pm.budget_lines.length;
 
     const fallbackPrice =
       Number(pm.harga_beli_terakhir) ||
@@ -231,6 +235,7 @@ export interface BatchStockMutationHeaderInput {
   tujuanKeperluan?: string; // Khusus KELUAR (misal: "Pengecoran Kolom Lt. 1")
   catatan?: string;
   createdByName?: string;
+  clientName?: string;
 }
 
 export interface BatchStockPayloadBuildResult {
@@ -329,9 +334,11 @@ export function buildBatchStockMutationPayloads(
         tanggal: header.tanggalIso,
         tanggal_nota: header.tanggalIso,
         catatan: cleanNotes || undefined,
-        source_name: rowIsClient ? 'Jatah Klien (IMK)' : cleanStore || 'Toko / Suplier',
+        source_name: rowIsClient
+          ? `Jatah Klien (${(header.clientName || 'Klien').trim()})`
+          : cleanStore || 'Toko / Suplier',
         nama_toko: rowIsClient ? undefined : cleanStore || 'Toko / Suplier',
-        owner_type: rowIsClient ? 'IMK' : 'KONTRAKTOR',
+        owner_type: rowIsClient ? 'KLIEN' : 'KONTRAKTOR',
         asal_barang: rowIsClient ? 'KLIEN' : header.asalBarang || 'KONTRAKTOR',
         beban_biaya: rowIsClient ? 'KLIEN' : 'PROYEK_BOQ',
         harga_satuan_beli: unitPrice,
@@ -647,6 +654,167 @@ export function evaluateBatchApprovalCandidates<T>(
     canApprove,
     primaryActionLabel,
     smartHint,
+  };
+}
+
+// ============================================================================
+// 5. PRIORITAS 3A: EDIT MASSAL MASTER BOQ (100% MULTI-TENANT DINAMIS)
+// ============================================================================
+
+/**
+ * Menghasilkan label keterangan Jatah Klien yang 100% dinamis sesuai proyek & tenant aktif
+ * (tidak pernah hardcode nama klien tertentu).
+ */
+export function buildClientSupplyRemark(clientName?: string): string {
+  const clean = (clientName || '').trim();
+  return clean && clean.toLowerCase() !== 'klien'
+    ? `Jatah Klien (${clean})`
+    : 'Jatah Klien';
+}
+
+export interface BatchBoqEditEval {
+  selectedCount: number;
+  clientSupplyCount: number;
+  contractorSupplyCount: number;
+  stockItemCount: number;
+  serviceItemCount: number;
+  deletableDraftItems: ItemBarang[];
+  protectedHistoryItems: ItemBarang[];
+  canDeleteAny: boolean;
+  smartHint: string;
+}
+
+/**
+ * Mengevaluasi item BOQ yang dicentang di InventoryView:
+ * - Memisahkan sumber pengadaan (Jatah Klien proyek aktif vs Kontraktor)
+ * - Melindungi item yang sudah memiliki riwayat mutasi atau PO agar tidak bisa dihapus massal
+ */
+export function evaluateBatchBoqEdit(
+  selectedItems: ItemBarang[],
+  stockMutations: MutasiBarang[],
+  purchaseOrders: PurchaseOrder[],
+  clientName?: string
+): BatchBoqEditEval {
+  const valid = (selectedItems || []).filter(Boolean);
+  const usedItemIds = new Set<string>();
+
+  for (const m of stockMutations || []) {
+    if (!m.is_batal && m.barang_id) usedItemIds.add(m.barang_id);
+  }
+  for (const po of purchaseOrders || []) {
+    if (po.is_batal || po.status_dokumen === 'BATAL') continue;
+    for (const pi of po.items || []) {
+      if (pi.boq_item_id) usedItemIds.add(pi.boq_item_id);
+    }
+  }
+
+  let clientSupplyCount = 0;
+  let stockItemCount = 0;
+  const deletableDraftItems: ItemBarang[] = [];
+  const protectedHistoryItems: ItemBarang[] = [];
+
+  for (const item of valid) {
+    if (isClientProvidedRemark(item.keterangan, clientName)) {
+      clientSupplyCount++;
+    }
+    if (item.is_stock_item) {
+      stockItemCount++;
+    }
+    const hasLedgerHistory =
+      usedItemIds.has(item.id) ||
+      Boolean(item.has_stock_history) ||
+      (Number(item.qty_masuk_total) || 0) > 0 ||
+      (Number(item.qty_keluar_total) || 0) > 0;
+
+    if (hasLedgerHistory) {
+      protectedHistoryItems.push(item);
+    } else {
+      deletableDraftItems.push(item);
+    }
+  }
+
+  const contractorSupplyCount = valid.length - clientSupplyCount;
+  const serviceItemCount = valid.length - stockItemCount;
+  const canDeleteAny = deletableDraftItems.length > 0;
+
+  const clientLabel = (clientName || 'Klien').trim();
+  const smartHint =
+    valid.length === 0
+      ? 'Centang item BOQ untuk mengedit sumber pengadaan atau tipe stok secara massal.'
+      : `${contractorSupplyCount} Kontraktor · ${clientSupplyCount} Jatah ${clientLabel}${
+          protectedHistoryItems.length > 0
+            ? ` · ${protectedHistoryItems.length} item sudah bertransaksi (dilindungi dari hapus)`
+            : ''
+        }`;
+
+  return {
+    selectedCount: valid.length,
+    clientSupplyCount,
+    contractorSupplyCount,
+    stockItemCount,
+    serviceItemCount,
+    deletableDraftItems,
+    protectedHistoryItems,
+    canDeleteAny,
+    smartHint,
+  };
+}
+
+// ============================================================================
+// 6. PRIORITAS 3B: BUNDEL PDF NOTA TERPILIH (PATUH POV KLIEN VS KONTRAKTOR)
+// ============================================================================
+
+export interface BatchReceiptBundleEval {
+  selectedCount: number;
+  eligibleItems: ProjectReceiptAlbumItem[];
+  skippedVoidCount: number;
+  totalAttachmentCount: number;
+  totalValueRp: number;
+  canExportPdf: boolean;
+}
+
+/**
+ * Mengevaluasi nota yang dicentang di Album Nota Proyek untuk diekspor menjadi 1 bundel PDF.
+ * Otomatis menyaring nota BATAL/DIGANTI (hanya nota aktif sah) dan menghormati POV Klien.
+ */
+export function evaluateBatchReceiptBundle(
+  selectedItems: ProjectReceiptAlbumItem[],
+  hideCashDetails = false
+): BatchReceiptBundleEval {
+  const valid = (selectedItems || []).filter(Boolean);
+  const eligibleItems = valid.filter((it) => {
+    if (
+      it.is_batal ||
+      it.is_ganti ||
+      it.status_verifikasi === 'BATAL' ||
+      it.status_verifikasi === 'DIGANTI'
+    ) {
+      return false;
+    }
+    if (hideCashDetails && it.receiptScope === 'KAS_OPERASIONAL') return false;
+    return true;
+  });
+  const skippedVoidCount = valid.length - eligibleItems.length;
+  const totalAttachmentCount = eligibleItems.reduce(
+    (sum, it) => sum + (it.attachmentUrls?.length || 0),
+    0
+  );
+  const totalValueRp = hideCashDetails
+    ? 0
+    : Math.round(
+        eligibleItems.reduce(
+          (sum, it) => sum + Math.max(0, Number(it.totalPhysicalAmount) || 0),
+          0
+        )
+      );
+
+  return {
+    selectedCount: valid.length,
+    eligibleItems,
+    skippedVoidCount,
+    totalAttachmentCount,
+    totalValueRp,
+    canExportPdf: eligibleItems.length > 0,
   };
 }
 

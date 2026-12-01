@@ -1,6 +1,6 @@
 import { CurrencyInput } from './CurrencyInput';
 import { QuantityInput } from './QuantityInput';
-import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, startTransition } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   ImpersonateRole,
@@ -84,13 +84,27 @@ import {
   WarehouseRowEvaluation,
   BoqPosStatusKey
 } from '../lib/boqExecutionEngine';
-import { StockMutationWizardModal } from './StockMutationWizardModal';
-import { ExportSettingsModal, ExportTargetType, ExportSettingsConfig } from './ExportSettingsModal';
-import { BatchReceiptModal } from './BatchReceiptModal';
-import { MassStockMutationModal } from './MassStockMutationModal';
+import type { ExportTargetType, ExportSettingsConfig } from './ExportSettingsModal';
 import { WarehouseMaterialRow } from './WarehouseMaterialRow';
-import { ReceiptViewerModal } from './ReceiptViewerModal';
-import { ProjectReceiptAlbumModal } from './ProjectReceiptAlbumModal';
+
+const StockMutationWizardModal = lazy(() =>
+  import('./StockMutationWizardModal').then((m) => ({ default: m.StockMutationWizardModal }))
+);
+const ExportSettingsModal = lazy(() =>
+  import('./ExportSettingsModal').then((m) => ({ default: m.ExportSettingsModal }))
+);
+const BatchReceiptModal = lazy(() =>
+  import('./BatchReceiptModal').then((m) => ({ default: m.BatchReceiptModal }))
+);
+const MassStockMutationModal = lazy(() =>
+  import('./MassStockMutationModal').then((m) => ({ default: m.MassStockMutationModal }))
+);
+const ReceiptViewerModal = lazy(() =>
+  import('./ReceiptViewerModal').then((m) => ({ default: m.ReceiptViewerModal }))
+);
+const ProjectReceiptAlbumModal = lazy(() =>
+  import('./ProjectReceiptAlbumModal').then((m) => ({ default: m.ProjectReceiptAlbumModal }))
+);
 import { buildProjectReceiptAlbum } from '../lib/receiptStorage';
 import {
   evaluateBatchApprovalCandidates,
@@ -4915,7 +4929,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         </div>
       )}
 
-      {/* Modal Wizard Tanya-Jawab Cerdas (Conditional Mount untuk INP Optimal) */}
+      {/* Modal Wizard Tanya-Jawab Cerdas (Conditional Mount + Lazy Split untuk INP Optimal) */}
+      <Suspense fallback={null}>
       {isModalOpen && (
         <StockMutationWizardModal
           isOpen={isModalOpen}
@@ -5042,16 +5057,19 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       )}
 
       {/* Modal Pratinjau Foto/PDF Nota Resmi */}
-      <ReceiptViewerModal
-        isOpen={isReceiptViewerOpen}
-        onClose={() => setIsReceiptViewerOpen(false)}
-        primaryMutation={viewerPrimaryMutation}
-        allMutationsInReceipt={viewerRelatedMutations}
-        primaryCashMutation={isFinancialHidden ? null : viewerPrimaryCash}
-        allCashMutationsInReceipt={isFinancialHidden ? [] : viewerRelatedCash}
-        receiptScope={isFinancialHidden ? 'BELANJA_BARANG' : viewerReceiptScope}
-        hideFinancialDetails={activeRole === 'Viewer/Pengamat' || !canViewFinancials}
-      />
+      {isReceiptViewerOpen && (
+        <ReceiptViewerModal
+          isOpen={isReceiptViewerOpen}
+          onClose={() => setIsReceiptViewerOpen(false)}
+          primaryMutation={viewerPrimaryMutation}
+          allMutationsInReceipt={viewerRelatedMutations}
+          primaryCashMutation={isFinancialHidden ? null : viewerPrimaryCash}
+          allCashMutationsInReceipt={isFinancialHidden ? [] : viewerRelatedCash}
+          receiptScope={isFinancialHidden ? 'BELANJA_BARANG' : viewerReceiptScope}
+          hideFinancialDetails={activeRole === 'Viewer/Pengamat' || !canViewFinancials}
+        />
+      )}
+      </Suspense>
 
       {/* Modal Pop-up Rincian Jejak Audit (Pembatalan / Penggantian) */}
       {auditDetailMutation && (
