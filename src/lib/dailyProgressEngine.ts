@@ -10,12 +10,14 @@ import {
   DailyOverallStatus,
   DailyProgressReport,
   DailyWeatherCondition,
+  DailyWeatherEntry,
   DailyWorkItem,
   DailyWorkStatus,
   ImpersonateRole,
   ItemBarang,
   MutasiBarang,
   PhysicalMaterialItem,
+  ProjectWeatherLog,
   StatusDokumenWorkflow,
 } from '../types';
 import { isClientProvidedRemark } from './stockMutationEngine';
@@ -778,6 +780,72 @@ export function checkClientRequestMaterialArrived(
     arrived: qty > 0,
     totalQtyArrived: Number(qty.toFixed(3)),
     satuan: uom,
+  };
+}
+
+function formatJamMenit(iso?: string | null): string {
+  if (!iso) return 'Sekarang';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+/**
+ * Efek Domino Pencatatan Hujan Tersendiri -> Laporan Progres Harian:
+ * Menarik otomatis seluruh catatan hujan/cuaca dari tabel `project_weather_logs`
+ * pada tanggal laporan menjadi format DailyWeatherEntry[] (zero duplicate input!).
+ */
+export function extractDailyWeatherLogsForDate(
+  weatherLogs: ProjectWeatherLog[],
+  reportDate: string
+): { entries: DailyWeatherEntry[]; totalStopMinutes: number; rainEventCount: number } {
+  const targetDate = (reportDate || '').slice(0, 10);
+  const matched = (weatherLogs || [])
+    .filter((w) => (w.log_date || '').slice(0, 10) === targetDate)
+    .sort((a, b) => (a.started_at || '').localeCompare(b.started_at || ''));
+
+  if (matched.length === 0) {
+    return {
+      entries: [
+        {
+          id: `wx-auto-${targetDate}`,
+          rentang_jam: '07:00 - 17:00',
+          kondisi: 'CERAH',
+          dampak: 'NORMAL',
+          durasi_henti_menit: 0,
+          catatan: 'Tidak ada catatan hujan pada tanggal ini.',
+        },
+      ],
+      totalStopMinutes: 0,
+      rainEventCount: 0,
+    };
+  }
+
+  let totalStopMinutes = 0;
+  const entries: DailyWeatherEntry[] = matched.map((w) => {
+    const startStr = formatJamMenit(w.started_at);
+    const endStr = w.ended_at ? formatJamMenit(w.ended_at) : 'Berlangsung';
+    const durasi =
+      Number(w.durasi_henti_menit) > 0
+        ? Number(w.durasi_henti_menit)
+        : w.ended_at
+        ? Math.max(0, Math.round((new Date(w.ended_at).getTime() - new Date(w.started_at).getTime()) / 60000))
+        : 0;
+    if (w.dampak === 'HENTI_KERJA') totalStopMinutes += durasi;
+    return {
+      id: w.id,
+      rentang_jam: `${startStr} - ${endStr}`,
+      kondisi: w.kondisi,
+      dampak: w.dampak,
+      durasi_henti_menit: durasi,
+      catatan: w.catatan || undefined,
+    };
+  });
+
+  return {
+    entries,
+    totalStopMinutes,
+    rainEventCount: matched.length,
   };
 }
 

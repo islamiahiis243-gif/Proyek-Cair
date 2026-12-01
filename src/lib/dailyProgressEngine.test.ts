@@ -12,6 +12,7 @@ import {
   evaluateDailyReportRow,
   extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
+  extractDailyWeatherLogsForDate,
   generateDailyReportNo,
   getClientRequestStatusLabel,
   isClientRequestStillOpen,
@@ -366,4 +367,29 @@ test('10. deriveOverallStatusFromFacts menurunkan status otomatis dari fakta tan
     }),
     'KRITIS'
   );
+});
+
+test('11. extractDailyWeatherLogsForDate menarik otomatis catatan hujan per tanggal atau default Cerah', () => {
+  const emptyDay = extractDailyWeatherLogsForDate([], '2026-12-02');
+  assert.equal(emptyDay.rainEventCount, 0);
+  assert.equal(emptyDay.entries[0].kondisi, 'CERAH');
+
+  const rainyDay = extractDailyWeatherLogsForDate(
+    [
+      {
+        id: 'w1',
+        project_id: 'p1',
+        log_date: '2026-12-02',
+        started_at: '2026-12-02T00:05:00Z',
+        ended_at: '2026-12-02T00:30:00Z',
+        kondisi: 'HUJAN_DERAS',
+        dampak: 'HENTI_KERJA',
+        durasi_henti_menit: 25,
+      },
+    ],
+    '2026-12-02'
+  );
+  assert.equal(rainyDay.rainEventCount, 1);
+  assert.equal(rainyDay.totalStopMinutes, 25);
+  assert.equal(rainyDay.entries[0].kondisi, 'HUJAN_DERAS');
 });

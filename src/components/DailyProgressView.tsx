@@ -15,13 +15,22 @@ import {
   Ban,
   Camera,
   Package,
+  CloudRain,
+  Sun,
+  Trash2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DailyClientRequestStatus, DailyProgressReport } from '../types';
+import {
+  DailyClientRequestStatus,
+  DailyProgressReport,
+  DailyWeatherCondition,
+  DailyWeatherImpact,
+} from '../types';
 import {
   CLIENT_COMMENT_QUICK_TEMPLATES,
   CLIENT_REQUEST_CATEGORY_LABEL,
   OVERALL_STATUS_META,
+  WEATHER_CONDITION_LABEL,
   checkClientRequestMaterialArrived,
   collectOpenClientRequests,
   computeManpowerTotals,
@@ -35,12 +44,17 @@ import { DailyProgressModal } from './DailyProgressModal';
 export const DailyProgressView: React.FC = () => {
   const {
     dailyProgressReports,
+    projectWeatherLogs,
     dailyProgressKpi,
     saveDailyProgressReport,
     advanceDailyProgressWorkflow,
     updateDailyClientRequestStatus,
     acknowledgeDailyProgressReport,
     batalDailyProgressReport,
+    startRainWeatherLog,
+    stopRainWeatherLog,
+    addManualWeatherLog,
+    deleteWeatherLog,
     items,
     physicalMaterials,
     stockMutations,
@@ -51,7 +65,18 @@ export const DailyProgressView: React.FC = () => {
     user,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'CLIENT_REQUESTS'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'CLIENT_REQUESTS' | 'WEATHER'>('REPORTS');
+  const [rainFormDate, setRainFormDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rainStart, setRainStart] = useState('07:00');
+  const [rainEnd, setRainEnd] = useState('08:00');
+  const [rainCondition, setRainCondition] = useState<DailyWeatherCondition>('HUJAN_DERAS');
+  const [rainImpact, setRainImpact] = useState<DailyWeatherImpact>('HENTI_KERJA');
+  const [rainNote, setRainNote] = useState('');
+
+  const ongoingRainLog = useMemo(
+    () => projectWeatherLogs.find((w) => !w.ended_at) || null,
+    [projectWeatherLogs]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'BATAL'>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
@@ -243,14 +268,52 @@ export const DailyProgressView: React.FC = () => {
         </div>
 
         {canCreate && (
-          <button
-            type="button"
-            onClick={handleOpenNew}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
-          >
-            <Plus className="h-4 w-4" />
-            Buat Laporan Hari Ini
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Smart-Button Pencatatan Hujan Real-Time 1-Klik */}
+            {ongoingRainLog ? (
+              <button
+                type="button"
+                disabled={busyId === ongoingRainLog.id}
+                onClick={async () => {
+                  setBusyId(ongoingRainLog.id);
+                  const res = await stopRainWeatherLog(ongoingRainLog.id);
+                  setBusyId(null);
+                  showToast(res.success ? 'ok' : 'err', res.message);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-700"
+              >
+                <Sun className="h-4 w-4" />
+                Hujan Reda (Selesai)
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busyId === 'rain-start'}
+                onClick={async () => {
+                  setBusyId('rain-start');
+                  const res = await startRainWeatherLog({
+                    kondisi: 'HUJAN_DERAS',
+                    dampak: 'HENTI_KERJA',
+                  });
+                  setBusyId(null);
+                  showToast(res.success ? 'ok' : 'err', res.message);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2.5 text-xs font-bold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+              >
+                <CloudRain className="h-4 w-4" />
+                Catat Hujan Mulai
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleOpenNew}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+            >
+              <Plus className="h-4 w-4" />
+              Buat Laporan Hari Ini
+            </button>
+          </div>
         )}
       </div>
 
@@ -363,6 +426,18 @@ export const DailyProgressView: React.FC = () => {
                 {openClientRequests.length}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('WEATHER')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'WEATHER'
+                ? 'bg-sky-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <CloudRain className="h-3.5 w-3.5" />
+            <span>Catatan Hujan ({projectWeatherLogs.length})</span>
           </button>
         </div>
 
@@ -732,6 +807,174 @@ export const DailyProgressView: React.FC = () => {
         </div>
       )}
 
+      {/* TAB 3: PENCATATAN HUJAN TERSENDIRI (OTOMATIS DITARIK KE LAPORAN HARIAN) */}
+      {activeTab === 'WEATHER' && (
+        <div className="space-y-4">
+          {!isViewer && (
+            <div className="rounded-2xl border border-sky-500/25 bg-white p-4 dark:bg-slate-900">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                    <CloudRain className="h-4 w-4 text-sky-500" />
+                    Catat Kejadian Hujan (Rentang Jam)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Seluruh catatan hujan di sini otomatis ditarik ke Laporan Progres Harian sesuai tanggalnya.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                <input
+                  type="date"
+                  value={rainFormDate}
+                  onChange={(e) => setRainFormDate(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+                <input
+                  type="time"
+                  value={rainStart}
+                  onChange={(e) => setRainStart(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+                <input
+                  type="time"
+                  value={rainEnd}
+                  onChange={(e) => setRainEnd(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+                <select
+                  value={rainCondition}
+                  onChange={(e) => setRainCondition(e.target.value as DailyWeatherCondition)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  <option value="HUJAN_DERAS">Hujan Deras</option>
+                  <option value="HUJAN_RINGAN">Hujan Ringan</option>
+                  <option value="ANGIN_KENCANG">Angin Kencang</option>
+                </select>
+                <select
+                  value={rainImpact}
+                  onChange={(e) => setRainImpact(e.target.value as DailyWeatherImpact)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  <option value="HENTI_KERJA">Henti Kerja</option>
+                  <option value="NORMAL">Tetap Jalan</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={busyId === 'rain-manual'}
+                  onClick={async () => {
+                    setBusyId('rain-manual');
+                    const res = await addManualWeatherLog({
+                      log_date: rainFormDate,
+                      start_time: rainStart,
+                      end_time: rainEnd,
+                      kondisi: rainCondition,
+                      dampak: rainImpact,
+                      catatan: rainNote,
+                    });
+                    setBusyId(null);
+                    if (res.success) setRainNote('');
+                    showToast(res.success ? 'ok' : 'err', res.message);
+                  }}
+                  className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700 sm:col-span-2"
+                >
+                  Simpan
+                </button>
+              </div>
+              <input
+                type="text"
+                value={rainNote}
+                onChange={(e) => setRainNote(e.target.value)}
+                placeholder="Catatan singkat (opsional, mis. Area tapak cor tergenang)..."
+                className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+            </div>
+          )}
+
+          {projectWeatherLogs.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900">
+              Belum ada catatan hujan. Gunakan tombol <strong>Catat Hujan Mulai</strong> di atas saat hujan turun di lapangan.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {projectWeatherLogs.map((w) => {
+                const startJam = new Date(w.started_at).toLocaleTimeString('id-ID', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                });
+                const endJam = w.ended_at
+                  ? new Date(w.ended_at).toLocaleTimeString('id-ID', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    })
+                  : 'Sedang Berlangsung';
+                return (
+                  <div
+                    key={w.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono font-bold text-sky-700 dark:text-sky-400">{w.log_date}</span>
+                        <span className="font-semibold text-slate-800 dark:text-white">
+                          {startJam} – {endJam}
+                        </span>
+                        <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                          {WEATHER_CONDITION_LABEL[w.kondisi]}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            w.dampak === 'HENTI_KERJA'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {w.dampak === 'HENTI_KERJA' ? `Henti Kerja (${w.durasi_henti_menit} mnt)` : 'Tetap Jalan'}
+                        </span>
+                      </div>
+                      {w.catatan && <p className="text-xs text-slate-600 dark:text-slate-400">{w.catatan}</p>}
+                    </div>
+                    {!isViewer && (
+                      <div className="flex items-center gap-1.5">
+                        {!w.ended_at && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setBusyId(w.id);
+                              const res = await stopRainWeatherLog(w.id);
+                              setBusyId(null);
+                              showToast(res.success ? 'ok' : 'err', res.message);
+                            }}
+                            className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-bold text-white"
+                          >
+                            Hujan Reda
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setBusyId(w.id);
+                            const res = await deleteWeatherLog(w.id);
+                            setBusyId(null);
+                            showToast(res.success ? 'ok' : 'err', res.message);
+                          }}
+                          className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-500/10"
+                          title="Hapus catatan"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Dialog Konfirmasi Ringan Non-Blocking (Pengganti window.prompt) */}
       {actionDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
@@ -803,6 +1046,7 @@ export const DailyProgressView: React.FC = () => {
       {modalOpen && (
         <DailyProgressModal
           existingReports={dailyProgressReports}
+          projectWeatherLogs={projectWeatherLogs}
           editingReport={editingReport}
           readOnly={modalReadOnly}
           canAssess={!isViewer && activeRole !== 'Clerk'}

@@ -495,6 +495,23 @@ export interface DailyWeatherEntry {
   catatan?: string;
 }
 
+export interface ProjectWeatherLog {
+  id: string;
+  workspace_id?: string;
+  project_id: string;
+  log_date: string; // YYYY-MM-DD
+  started_at: string; // ISO string
+  ended_at?: string | null; // ISO string (null bila hujan masih berlangsung)
+  kondisi: DailyWeatherCondition;
+  dampak: DailyWeatherImpact;
+  durasi_henti_menit: number;
+  catatan?: string;
+  created_by?: string;
+  created_by_name?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface DailyNextPlanItem {
   id: string;
   area_zona: string;

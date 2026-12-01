@@ -28,6 +28,9 @@ import {
   CustomRolePermissions,
   DailyProgressReport,
   DailyClientRequestStatus,
+  DailyWeatherCondition,
+  DailyWeatherImpact,
+  ProjectWeatherLog,
 } from '../types';
 import {
   DailyProgressKpiSummary,
@@ -192,7 +195,26 @@ interface AppContextType {
   documents: DokumenLaporan[];
   projectReceipts: ProjectReceipt[];
   dailyProgressReports: DailyProgressReport[];
+  projectWeatherLogs: ProjectWeatherLog[];
   dailyProgressKpi: DailyProgressKpiSummary;
+  startRainWeatherLog: (params?: {
+    kondisi?: DailyWeatherCondition;
+    dampak?: DailyWeatherImpact;
+    catatan?: string;
+  }) => Promise<{ success: boolean; message: string }>;
+  stopRainWeatherLog: (
+    logId: string,
+    catatan?: string
+  ) => Promise<{ success: boolean; message: string }>;
+  addManualWeatherLog: (params: {
+    log_date: string;
+    start_time: string;
+    end_time: string;
+    kondisi: DailyWeatherCondition;
+    dampak: DailyWeatherImpact;
+    catatan?: string;
+  }) => Promise<{ success: boolean; message: string }>;
+  deleteWeatherLog: (logId: string) => Promise<{ success: boolean; message: string }>;
   pendingDailyProgressApprovalCount: number;
   saveDailyProgressReport: (
     input: Omit<DailyProgressReport, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> & { id?: string }
@@ -539,6 +561,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [documents, setDocuments] = useState<DokumenLaporan[]>([]);
   const [projectReceipts, setProjectReceipts] = useState<ProjectReceipt[]>([]);
   const [dailyProgressReports, setDailyProgressReports] = useState<DailyProgressReport[]>([]);
+  const [projectWeatherLogs, setProjectWeatherLogs] = useState<ProjectWeatherLog[]>([]);
 
   const cashWriteAccess = appMode === 'IMPERSONATE'
     ? rolePermissions.canIssue
@@ -1181,6 +1204,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updated_at: r.updated_at || undefined,
       }));
       setDailyProgressReports(mappedDpr);
+    }
+
+    // Muat Pencatatan Hujan & Cuaca Lapangan langsung dari Supabase (100% live cloud)
+    const { data: weatherRows, error: weatherErr } = await client
+      .from('project_weather_logs')
+      .select('*')
+      .eq('project_id', activeProjectId)
+      .order('log_date', { ascending: false })
+      .order('started_at', { ascending: false });
+
+    if (weatherErr) {
+      setProjectWeatherLogs([]);
+    } else {
+      setProjectWeatherLogs(
+        (weatherRows || []).map((w: any) => ({
+          id: w.id,
+          workspace_id: w.workspace_id || undefined,
+          project_id: w.project_id,
+          log_date: w.log_date,
+          started_at: w.started_at,
+          ended_at: w.ended_at || null,
+          kondisi: w.kondisi || 'HUJAN_DERAS',
+          dampak: w.dampak || 'HENTI_KERJA',
+          durasi_henti_menit: Number(w.durasi_henti_menit) || 0,
+          catatan: w.catatan || undefined,
+          created_by: w.created_by || undefined,
+          created_by_name: w.created_by_name || undefined,
+          created_at: w.created_at || undefined,
+          updated_at: w.updated_at || undefined,
+        }))
+      );
     }
 
     setDataError(null);
@@ -3169,6 +3223,143 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeRole]
   );
 
+  const startRainWeatherLog = useCallback(
+    async (params?: {
+      kondisi?: DailyWeatherCondition;
+      dampak?: DailyWeatherImpact;
+      catatan?: string;
+    }): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Viewer/Pengamat hanya dapat melihat catatan cuaca.' };
+      }
+      if (!activeProjectId) return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      const now = new Date();
+      const logDate = now.toISOString().slice(0, 10);
+      try {
+        const { error } = await client.from('project_weather_logs').insert({
+          workspace_id: activeWorkspaceId || null,
+          project_id: activeProjectId,
+          log_date: logDate,
+          started_at: now.toISOString(),
+          ended_at: null,
+          kondisi: params?.kondisi || 'HUJAN_DERAS',
+          dampak: params?.dampak || 'HENTI_KERJA',
+          durasi_henti_menit: 0,
+          catatan: params?.catatan?.trim() || null,
+          created_by: user.id || null,
+          created_by_name: user.name || activeRole || 'Pelaksana',
+        });
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Catatan hujan mulai direkam. Klik "Hujan Reda" saat selesai.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal mencatat hujan.' };
+      }
+    },
+    [activeRole, activeProjectId, activeWorkspaceId, user]
+  );
+
+  const stopRainWeatherLog = useCallback(
+    async (logId: string, catatan?: string): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Viewer/Pengamat tidak dapat mengubah catatan cuaca.' };
+      }
+      const target = projectWeatherLogs.find((w) => w.id === logId);
+      if (!target) return { success: false, message: 'Catatan hujan tidak ditemukan.' };
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      const now = new Date();
+      const minutes = Math.max(
+        1,
+        Math.round((now.getTime() - new Date(target.started_at).getTime()) / 60000)
+      );
+      try {
+        const { error } = await client
+          .from('project_weather_logs')
+          .update({
+            ended_at: now.toISOString(),
+            durasi_henti_menit: minutes,
+            catatan: catatan?.trim() ? catatan.trim() : target.catatan || null,
+            updated_at: now.toISOString(),
+          })
+          .eq('id', logId);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: `Hujan reda dicatat (durasi ${minutes} menit) & siap ditarik ke laporan.` };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal menghentikan catatan hujan.' };
+      }
+    },
+    [activeRole, projectWeatherLogs]
+  );
+
+  const addManualWeatherLog = useCallback(
+    async (params: {
+      log_date: string;
+      start_time: string;
+      end_time: string;
+      kondisi: DailyWeatherCondition;
+      dampak: DailyWeatherImpact;
+      catatan?: string;
+    }): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Viewer/Pengamat tidak dapat menambah catatan cuaca.' };
+      }
+      if (!activeProjectId) return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      const startIso = new Date(`${params.log_date}T${params.start_time || '08:00'}:00`).toISOString();
+      const endIso = new Date(`${params.log_date}T${params.end_time || '09:00'}:00`).toISOString();
+      const durasi = Math.max(0, Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60000));
+
+      try {
+        const { error } = await client.from('project_weather_logs').insert({
+          workspace_id: activeWorkspaceId || null,
+          project_id: activeProjectId,
+          log_date: params.log_date,
+          started_at: startIso,
+          ended_at: endIso,
+          kondisi: params.kondisi,
+          dampak: params.dampak,
+          durasi_henti_menit: durasi,
+          catatan: params.catatan?.trim() || null,
+          created_by: user.id || null,
+          created_by_name: user.name || activeRole || 'Pelaksana',
+        });
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Catatan hujan tersimpan & otomatis masuk ke laporan tanggal terkait.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal menyimpan catatan hujan.' };
+      }
+    },
+    [activeRole, activeProjectId, activeWorkspaceId, user]
+  );
+
+  const deleteWeatherLog = useCallback(
+    async (logId: string): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Viewer/Pengamat tidak dapat menghapus catatan cuaca.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+      try {
+        const { error } = await client.from('project_weather_logs').delete().eq('id', logId);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Catatan hujan dihapus.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal menghapus catatan hujan.' };
+      }
+    },
+    [activeRole]
+  );
+
   const pendingApprovalCount =
     pendingStockApprovalCount +
     pendingCashApprovalCount +
@@ -3209,6 +3400,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         documents,
         projectReceipts,
         dailyProgressReports,
+        projectWeatherLogs,
         dailyProgressKpi,
         pendingDailyProgressApprovalCount,
         saveDailyProgressReport,
@@ -3216,6 +3408,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateDailyClientRequestStatus,
         acknowledgeDailyProgressReport,
         batalDailyProgressReport,
+        startRainWeatherLog,
+        stopRainWeatherLog,
+        addManualWeatherLog,
+        deleteWeatherLog,
         refreshProjectReceipts,
         saveProjectStore,
         createPurchaseOrder,
