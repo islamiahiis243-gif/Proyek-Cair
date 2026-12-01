@@ -299,3 +299,25 @@ test('10. Campuran item belum masuk, masuk sebagian, habis terpakai & penuh BOQ 
   const outDrafts = buildInitialWarehouseMassDrafts(mixed, 'KELUAR');
   assert.equal(outDrafts.length, 2);
 });
+
+test('11. Bayar Banyak Nota Sekaligus: otomatis melewati nota Rp 0 (harga menyusul) tanpa memblokir nota valid', () => {
+  const rcs = [
+    makeReceipt({ key: 'r1', receiptNo: 'INV-101', totalAmountRp: 1200000 }),
+    makeReceipt({ key: 'r2', receiptNo: 'INV-102', storeName: 'TB Maju', totalAmountRp: 0 }),
+  ];
+
+  const evalRes = evaluateBatchReceiptPayment(rcs, 2000000);
+  assert.equal(evalRes.selectedCount, 1);
+  assert.equal(evalRes.skippedZeroAmountCount, 1);
+  assert.equal(evalRes.totalAmountRp, 1200000);
+  assert.equal(evalRes.isBalanceSufficient, true);
+
+  const built = buildBatchReceiptCashPayloads(rcs, 2000000, {
+    tanggalIso: '2026-12-01T12:00:00.000Z',
+    pic: 'Kasir Ani',
+    paymentMethod: 'TRANSFER',
+  });
+  assert.equal(built.valid, true);
+  assert.equal(built.payloads.length, 1);
+  assert.equal(built.payloads[0].nomor_kuitansi, 'INV-101');
+});

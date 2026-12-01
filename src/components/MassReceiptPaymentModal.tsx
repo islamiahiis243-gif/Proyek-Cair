@@ -231,8 +231,18 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
               </div>
             </div>
 
+            {/* Info nota Rp 0 (harga menyusul) yang otomatis dilewati */}
+            {evalPay.skippedZeroAmountCount > 0 && (
+              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                <span>
+                  <strong>{evalPay.skippedZeroAmountCount} nota</strong> bernominal <strong>Rp 0 (harga menyusul)</strong> otomatis dilewati — lengkapi harga nota terlebih dahulu di modul Gudang sebelum dibayar.
+                </span>
+              </div>
+            )}
+
             {/* Peringatan Saldo Tidak Cukup */}
-            {!evalPay.isBalanceSufficient && (
+            {!evalPay.isBalanceSufficient && evalPay.selectedCount > 0 && (
               <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <div>
@@ -311,7 +321,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
-                {selectedReceipts.map((rc) => (
+                {evalPay.payableReceipts.map((rc) => (
                   <div
                     key={rc.key}
                     className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-slate-800/40"

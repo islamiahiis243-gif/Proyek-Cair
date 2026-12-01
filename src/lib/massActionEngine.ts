@@ -371,6 +371,8 @@ export type BatchReceiptPaymentAction = 'BAYAR_SEKALIGUS' | 'ISI_KAS_DULU';
 
 export interface BatchReceiptPaymentEval {
   selectedCount: number;
+  payableReceipts: UnreconciledStockReceiptItem[];
+  skippedZeroAmountCount: number;
   totalAmountRp: number;
   currentBalanceRp: number;
   projectedBalanceAfterRp: number;
@@ -385,38 +387,47 @@ export interface BatchReceiptPaymentEval {
 
 /**
  * Mengevaluasi daftar nota gudang belum terbayar yang dicentang di Arus Kas.
- * Jika saldo kas proyek tidak cukup, Smart Button otomatis menyarankan "Isi Kas Dulu".
+ * - Nota bernominal Rp 0 (harga menyusul) otomatis dilewati agar tidak memblokir pelunasan nota valid.
+ * - Jika saldo kas proyek tidak cukup, Smart Button otomatis menyarankan "Isi Kas Dulu".
  */
 export function evaluateBatchReceiptPayment(
   selectedReceipts: UnreconciledStockReceiptItem[],
   currentCashBalanceRp: number
 ): BatchReceiptPaymentEval {
   const valid = (selectedReceipts || []).filter(Boolean);
-  const selectedCount = valid.length;
+  const payableReceipts = valid.filter((rc) => Math.round(Number(rc.totalAmountRp) || 0) > 0);
+  const skippedZeroAmountCount = valid.length - payableReceipts.length;
+  const selectedCount = payableReceipts.length;
   const totalAmountRp = Math.round(
-    valid.reduce((sum, rc) => sum + Math.max(0, Number(rc.totalAmountRp) || 0), 0)
+    payableReceipts.reduce((sum, rc) => sum + Math.max(0, Number(rc.totalAmountRp) || 0), 0)
   );
   const currentBalanceRp = Math.round(Number(currentCashBalanceRp) || 0);
   const isBalanceSufficient = selectedCount > 0 && currentBalanceRp >= totalAmountRp && totalAmountRp > 0;
   const shortfallRp = Math.max(0, totalAmountRp - currentBalanceRp);
   const projectedBalanceAfterRp = currentBalanceRp - totalAmountRp;
 
-  const talanganCount = valid.filter((r) => r.isTalangan).length;
+  const talanganCount = payableReceipts.filter((r) => r.isTalangan).length;
   const contractorCount = selectedCount - talanganCount;
   const uniqueStores = Array.from(
-    new Set(valid.map((r) => (r.storeName || 'Toko / Suplier').trim()).filter(Boolean))
+    new Set(payableReceipts.map((r) => (r.storeName || 'Toko / Suplier').trim()).filter(Boolean))
   );
 
   const primaryAction: BatchReceiptPaymentAction =
-    currentBalanceRp <= 0 || shortfallRp > 0 ? 'ISI_KAS_DULU' : 'BAYAR_SEKALIGUS';
+    selectedCount > 0 && (currentBalanceRp <= 0 || shortfallRp > 0)
+      ? 'ISI_KAS_DULU'
+      : 'BAYAR_SEKALIGUS';
 
   const smartButtonLabel =
-    primaryAction === 'ISI_KAS_DULU'
+    selectedCount === 0
+      ? 'Lengkapi Harga Nota di Gudang'
+      : primaryAction === 'ISI_KAS_DULU'
       ? `Isi Kas Dulu (Kurang Rp ${shortfallRp.toLocaleString('id-ID')})`
       : `Bayar ${selectedCount} Nota (Rp ${totalAmountRp.toLocaleString('id-ID')})`;
 
   return {
     selectedCount,
+    payableReceipts,
+    skippedZeroAmountCount,
     totalAmountRp,
     currentBalanceRp,
     projectedBalanceAfterRp,
@@ -486,17 +497,8 @@ export function buildBatchReceiptCashPayloads(
   const cleanNote = (form.catatan || '').trim();
   const payloads: Array<Omit<MutasiKas, 'id' | 'saldo_setelah'>> = [];
 
-  for (const rc of selectedReceipts) {
+  for (const rc of evaluation.payableReceipts) {
     const amount = Math.round(Number(rc.totalAmountRp) || 0);
-    if (amount <= 0) {
-      return {
-        valid: false,
-        error: `Nota ${rc.receiptNo} (${rc.storeName}) memiliki nominal Rp 0 dan tidak dapat dibayar otomatis.`,
-        payloads: [],
-        totalAmountRp: evaluation.totalAmountRp,
-      };
-    }
-
     const kategori = rc.isTalangan ? 'Talangan Klien' : 'Material';
     const bebanBiaya: BebanBiaya = deriveBebanBiayaFromCategory('KELUAR', kategori);
     const hasAttachments = Array.isArray(rc.attachmentUrls) && rc.attachmentUrls.length > 0;
@@ -512,8 +514,8 @@ export function buildBatchReceiptCashPayloads(
       nomor_kuitansi: rc.receiptNo,
       tanggal: form.tanggalIso,
       catatan: cleanNote
-        ? `${cleanNote} [Bayar Massal ${selectedReceipts.length} Nota]`
-        : `Pembayaran massal (${selectedReceipts.length} nota gudang)`,
+        ? `${cleanNote} [Bayar Massal ${evaluation.payableReceipts.length} Nota]`
+        : `Pembayaran massal (${evaluation.payableReceipts.length} nota gudang)`,
       payment_method: form.paymentMethod || 'TUNAI',
       status_bukti: statusBukti,
       nama_toko: rc.storeName,
