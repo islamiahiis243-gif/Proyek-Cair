@@ -2367,6 +2367,50 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
               {/* Tabel 1 Baris per Nama Material ("Satukan Masuk") */}
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+                {/* Bilah Aksi Massal Inline Tepat di Atas Tabel (Langsung Terlihat Saat Klik Pilih Semua) */}
+                {evalContext.authority === 'EKSEKUTOR' && massWarehouseEval.selectedCount > 0 && (
+                  <div className="px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-600 text-white">
+                        {massWarehouseEval.selectedCount} Material Dipilih
+                      </span>
+                      <span className="text-[11px] text-blue-900 dark:text-blue-200 font-medium">
+                        {massWarehouseEval.smartHint}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setMassStockModalState({ isOpen: true, mode: 'MASUK' })}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <ArrowDownLeft className="w-3.5 h-3.5" />
+                        <span>Catat Masuk ({massWarehouseEval.eligibleForIn.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!massWarehouseEval.canQuickOut}
+                        title={
+                          massWarehouseEval.canQuickOut
+                            ? `Keluarkan ${massWarehouseEval.eligibleForOut.length} item yang punya stok`
+                            : 'Stok seluruh material terpilih masih 0'
+                        }
+                        onClick={() => setMassStockModalState({ isOpen: true, mode: 'KELUAR' })}
+                        className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 text-white text-xs font-extrabold shadow-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                        <span>Pakai Lapangan ({massWarehouseEval.eligibleForOut.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedWarehouseIds([])}
+                        className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
+                      >
+                        Batal Pilih
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
@@ -2532,9 +2576,9 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                 )}
               </div>
 
-              {/* Smart Floating Action Bar — Aksi Massal Gudang (Tab 1) */}
+              {/* Smart Floating Action Bar — Selalu Melayang Terlihat di Bawah Layar (Tab 1) */}
               {evalContext.authority === 'EKSEKUTOR' && massWarehouseEval.selectedCount > 0 && (
-                <div className="sticky bottom-3 z-30 mx-auto max-w-4xl rounded-2xl bg-slate-900 dark:bg-slate-950 text-white border border-slate-700/80 shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-3xl rounded-2xl bg-slate-900 dark:bg-slate-950 text-white border border-blue-500/40 shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-600 text-white">
@@ -4719,7 +4763,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
                 {/* Smart Floating Action Bar — Sahkan Massal Dokumen Resmi Stok (Tab 4) */}
                 {batchStockDocEval.selectedCount > 0 && (
-                  <div className="px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border-t border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-bottom-2 duration-150">
+                  <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-3xl rounded-2xl px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border border-amber-500/40 shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500 text-slate-950">
                         {batchStockDocEval.eligibleTargets.length} Dokumen Siap Disahkan

@@ -1617,7 +1617,7 @@ export const ProcurementView: React.FC = () => {
 
           {/* Smart Floating Action Bar — Sahkan Massal PO (Tab 2) */}
           {batchPoApprovalEval.selectedCount > 0 && (
-            <div className="px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border-t border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-bottom-2 duration-150">
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-3xl rounded-2xl px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border border-amber-500/40 shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500 text-slate-950">
                   {batchPoApprovalEval.eligibleTargets.length} PO Siap Disahkan
