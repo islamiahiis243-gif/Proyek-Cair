@@ -347,9 +347,39 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   const runningBalances = useMemo(() => computeRunningCashBalances(cashMutations), [cashMutations]);
 
   // 8 Pos Anggaran (Tab 1)
+  // Tab 2: Antrean Nota Gudang Belum Dibayar, Panjar Terbuka, Piutang Talangan Klien
+  const unreconciledReceipts = useMemo(
+    () =>
+      findUnreconciledStockReceipts(
+        stockMutations,
+        projectReceipts,
+        cashMutations,
+        tenantBranding.clientName
+      ),
+    [stockMutations, projectReceipts, cashMutations, tenantBranding.clientName]
+  );
+
+  const openKasbonList = useMemo(() => summarizeOpenKasbon(cashMutations), [cashMutations]);
+  const clientAdvanceSummary = useMemo(
+    () => summarizeClientAdvanceReceivables(cashMutations),
+    [cashMutations]
+  );
+
   const budgetCategories = useMemo(
-    () => evaluateBudgetCategories(cashMutations, items, cashEvalContext),
-    [cashMutations, items, cashEvalContext]
+    () =>
+      evaluateBudgetCategories(cashMutations, items, cashEvalContext, {
+        unreconciledReceiptsCount: unreconciledReceipts.length,
+        openKasbonCount: openKasbonList.length,
+        remainingClientAdvanceRp: clientAdvanceSummary.sisaPiutangRp,
+      }),
+    [
+      cashMutations,
+      items,
+      cashEvalContext,
+      unreconciledReceipts.length,
+      openKasbonList.length,
+      clientAdvanceSummary.sisaPiutangRp,
+    ]
   );
 
   // Total Pagu Kontrak BOQ Kontraktor & Belanja Nota Gudang untuk Kartu KPI 3
@@ -376,24 +406,6 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
         : 0;
     return { paguBoqKontraktor, belanjaNotaGudang, serapanKontrakPct };
   }, [budgetCategories, stockMutations, cashSummaryMetrics.totalKeluarAktif, tenantBranding.clientName]);
-
-  // Tab 2: Antrean Nota Gudang Belum Dibayar, Panjar Terbuka, Piutang Talangan Klien
-  const unreconciledReceipts = useMemo(
-    () =>
-      findUnreconciledStockReceipts(
-        stockMutations,
-        projectReceipts,
-        cashMutations,
-        tenantBranding.clientName
-      ),
-    [stockMutations, projectReceipts, cashMutations, tenantBranding.clientName]
-  );
-
-  const openKasbonList = useMemo(() => summarizeOpenKasbon(cashMutations), [cashMutations]);
-  const clientAdvanceSummary = useMemo(
-    () => summarizeClientAdvanceReceivables(cashMutations),
-    [cashMutations]
-  );
 
   // Album Kuitansi & Nota Proyek Terpadu
   const projectAlbumItems = useMemo(
@@ -1564,14 +1576,27 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                     onClick={() => {
                                       if (cat.actionType === 'ISI_KAS') {
                                         openWizard({ jenis: 'MASUK', category: 'Dana Termin Proyek' });
+                                      } else if (cat.actionType === 'TERIMA_GANTI') {
+                                        openWizard({
+                                          jenis: 'MASUK',
+                                          category: 'Penggantian Talangan Klien',
+                                          amount: clientAdvanceSummary.sisaPiutangRp,
+                                        });
+                                      } else if (
+                                        cat.actionType === 'REKONSILIASI_NOTA' ||
+                                        cat.actionType === 'LPJ_PANJAR'
+                                      ) {
+                                        setActiveTab('RECONCILIATION');
                                       } else {
                                         openWizard({ jenis: 'KELUAR', category: cat.categoryKey });
                                       }
                                     }}
-                                    className={`inline-flex items-center justify-center gap-1 min-w-[82px] h-7 sm:h-7 min-h-[34px] sm:min-h-0 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${getCashActionVariantClass(cat.actionVariant)}`}
+                                    className={`inline-flex items-center justify-center gap-1 min-w-[106px] h-7 sm:h-7 min-h-[34px] sm:min-h-0 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${getCashActionVariantClass(cat.actionVariant)}`}
                                   >
-                                    {cat.actionType === 'ISI_KAS' ? (
+                                    {cat.actionType === 'ISI_KAS' || cat.actionType === 'TERIMA_GANTI' ? (
                                       <ArrowDownLeft className="w-3 h-3 shrink-0" />
+                                    ) : cat.actionType === 'REKONSILIASI_NOTA' || cat.actionType === 'LPJ_PANJAR' ? (
+                                      <CheckCircle2 className="w-3 h-3 shrink-0" />
                                     ) : (
                                       <ArrowUpRight className="w-3 h-3 shrink-0" />
                                     )}
@@ -1579,14 +1604,20 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    title={`Filter jurnal untuk pos ${cat.label}`}
+                                    disabled={cat.txCount === 0}
+                                    title={
+                                      cat.txCount > 0
+                                        ? `Lihat ${cat.txCount} transaksi pada pos ${cat.label}`
+                                        : `Belum ada transaksi pada pos ${cat.label}`
+                                    }
                                     aria-label={`Lihat riwayat ${cat.label}`}
                                     onClick={() => {
+                                      if (cat.txCount === 0) return;
                                       setFilterCategory(cat.categoryKey);
                                       setFilterType('KELUAR');
                                       setActiveTab('JOURNAL');
                                     }}
-                                    className="w-7 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
+                                    className="w-7 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                                   >
                                     <Clock className="w-3.5 h-3.5" />
                                   </button>

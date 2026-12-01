@@ -138,6 +138,20 @@ export interface CashSummaryMetrics {
   pendingWorkflowCount: number;
 }
 
+export type BudgetCategoryActionType =
+  | 'BAYAR'
+  | 'ISI_KAS'
+  | 'RIWAYAT'
+  | 'REKONSILIASI_NOTA'
+  | 'LPJ_PANJAR'
+  | 'TERIMA_GANTI';
+
+export interface BudgetCategorySmartHints {
+  unreconciledReceiptsCount?: number;
+  openKasbonCount?: number;
+  remainingClientAdvanceRp?: number;
+}
+
 export interface BudgetCategoryEvaluation {
   categoryKey: CashOutCategory;
   label: string;
@@ -150,7 +164,7 @@ export interface BudgetCategoryEvaluation {
   stateCode: BudgetCategoryStateCode;
   statusLabel: 'Belum Keluar' | 'Aman' | 'Waspada' | 'Lebih';
   statusBadgeClass: string;
-  actionType: 'BAYAR' | 'ISI_KAS' | 'RIWAYAT';
+  actionType: BudgetCategoryActionType;
   actionLabel: string;
   actionVariant: CashActionVariant;
   actionTooltip: string;
@@ -1703,7 +1717,8 @@ export function computeCashSummaryMetrics(
 export function evaluateBudgetCategories(
   cashMutations: MutasiKas[],
   boqItems: ItemBarang[],
-  context: CashEvalContext
+  context: CashEvalContext,
+  smartHints?: BudgetCategorySmartHints
 ): BudgetCategoryEvaluation[] {
   // Hitung pagu BOQ Kontraktor (Material vs Upah/Jasa)
   let paguMaterial = 0;
@@ -1821,11 +1836,15 @@ export function evaluateBudgetCategories(
         'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800';
     }
 
-    let actionType: 'BAYAR' | 'ISI_KAS' | 'RIWAYAT' = 'RIWAYAT';
+    let actionType: BudgetCategoryActionType = 'RIWAYAT';
     let actionLabel = 'Riwayat';
     let actionVariant: CashActionVariant = 'neutral';
     let actionTooltip = `Lihat riwayat transaksi pos ${def.label}`;
     let showSecondaryHistoryIcon = false;
+
+    const unreconciledCount = Number(smartHints?.unreconciledReceiptsCount) || 0;
+    const openKasbonCount = Number(smartHints?.openKasbonCount) || 0;
+    const remainingAdvanceRp = Number(smartHints?.remainingClientAdvanceRp) || 0;
 
     if (context.authority === 'EKSEKUTOR' && context.canIssue) {
       if (stateCode === 'A-4') {
@@ -1834,18 +1853,79 @@ export function evaluateBudgetCategories(
         actionVariant = 'neutral';
         actionTooltip = 'Realisasi telah melampaui pagu kontrak — tinjau riwayat pos';
         showSecondaryHistoryIcon = false;
+      } else if (def.key === 'Talangan Klien' && remainingAdvanceRp > 0) {
+        // Smart Suggestion: ada piutang talangan klien terbuka -> tawarkan Terima Ganti (Kas Masuk)
+        actionType = 'TERIMA_GANTI';
+        actionLabel = 'Terima Ganti';
+        actionVariant = 'emerald';
+        actionTooltip = `Ada piutang talangan ${context.clientName} belum diganti — catat penggantian kas masuk`;
+        showSecondaryHistoryIcon = true;
+      } else if (def.key === 'Panjar / Kasbon' && openKasbonCount > 0) {
+        // Smart Suggestion: ada panjar terbuka belum LPJ -> arahkan ke penyelesaian LPJ Panjar
+        actionType = 'LPJ_PANJAR';
+        actionLabel = `LPJ Panjar (${openKasbonCount})`;
+        actionVariant = 'amber';
+        actionTooltip = `${openKasbonCount} panjar lapangan masih terbuka — selesaikan LPJ sebelum beri panjar baru`;
+        showSecondaryHistoryIcon = true;
       } else if (isCashEmpty) {
         actionType = 'ISI_KAS';
         actionLabel = 'Isi Kas';
         actionVariant = 'emerald';
         actionTooltip = 'Saldo kas Rp 0 — catat dana masuk sebelum membayar pos ini';
         showSecondaryHistoryIcon = true;
+      } else if (def.key === 'Material' && unreconciledCount > 0) {
+        // Smart Suggestion: ada nota belanja gudang siap bayar -> arahkan langsung ke antrean nota
+        actionType = 'REKONSILIASI_NOTA';
+        actionLabel = `Bayar Nota (${unreconciledCount})`;
+        actionVariant = stateCode === 'A-3' ? 'amber' : 'rose';
+        actionTooltip = `${unreconciledCount} nota gudang menunggu pembayaran — lunasi langsung di Tab Rekonsiliasi`;
+        showSecondaryHistoryIcon = true;
       } else {
         actionType = 'BAYAR';
-        actionLabel = 'Bayar';
-        actionVariant = stateCode === 'A-3' ? 'amber' : 'rose';
-        actionTooltip = `Catat pembayaran kas keluar untuk pos ${def.label}`;
         showSecondaryHistoryIcon = true;
+        switch (def.key) {
+          case 'Material':
+            actionLabel = 'Bayar Material';
+            actionVariant = stateCode === 'A-3' ? 'amber' : 'rose';
+            actionTooltip = 'Catat pembayaran belanja material proyek';
+            break;
+          case 'Upah & Konsumsi':
+            actionLabel = 'Bayar Upah';
+            actionVariant = stateCode === 'A-3' ? 'amber' : 'rose';
+            actionTooltip = 'Catat pembayaran upah tukang/mandor atau konsumsi kerja';
+            break;
+          case 'Sewa Alat & Angkut':
+            actionLabel = 'Bayar Sewa';
+            actionVariant = 'rose';
+            actionTooltip = 'Catat pembayaran sewa alat kerja atau angkutan material';
+            break;
+          case 'Operasional':
+            actionLabel = 'Catat Biaya';
+            actionVariant = 'sky';
+            actionTooltip = 'Catat biaya operasional lapangan (BBM, listrik, ATK, dll.)';
+            break;
+          case 'Panjar / Kasbon':
+            actionLabel = 'Beri Panjar';
+            actionVariant = 'sky';
+            actionTooltip = 'Berikan uang muka / panjar kerja ke mandor atau staf lapangan';
+            break;
+          case 'Talangan Klien':
+            actionLabel = 'Catat Talangan';
+            actionVariant = 'amber';
+            actionTooltip = `Catat biaya talangan di luar kontrak untuk ditagihkan ke ${context.clientName}`;
+            break;
+          case 'Bonus Klien':
+            actionLabel = 'Catat Bonus';
+            actionVariant = 'sky';
+            actionTooltip = `Catat biaya apresiasi/bonus di luar tagihan kontrak ${context.clientName}`;
+            break;
+          case 'Lainnya':
+          default:
+            actionLabel = 'Catat Keluar';
+            actionVariant = 'neutral';
+            actionTooltip = 'Catat pengeluaran kas lain di luar pos utama';
+            break;
+        }
       }
     }
 
