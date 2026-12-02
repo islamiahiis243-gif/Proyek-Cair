@@ -15,6 +15,7 @@ import {
   extractDailyMaterialSummary,
   extractDailyOutgoingWorkSuggestions,
   extractDailyWeatherLogsForDate,
+  extractLocalDateFromIso,
   generateDailyReportNo,
   getClientRequestStatusLabel,
   getLocalDateIso,
@@ -397,9 +398,11 @@ test('11. extractDailyWeatherLogsForDate menarik otomatis catatan hujan per tang
   assert.equal(rainyDay.entries[0].kondisi, 'HUJAN_DERAS');
 });
 
-test('12. getLocalDateIso memformat YYYY-MM-DD sesuai tanggal lokal (anti-geser UTC pagi hari WIB/WITA/WIT)', () => {
+test('12. getLocalDateIso & extractLocalDateFromIso akurat untuk tanggal lokal & ISO UTC', () => {
   const localMorning = new Date(2026, 11, 2, 6, 15, 0); // 2 Des 2026 06:15 lokal
   assert.equal(getLocalDateIso(localMorning), '2026-12-02');
+  assert.equal(extractLocalDateFromIso('2026-12-02'), '2026-12-02');
+  assert.equal(extractLocalDateFromIso(localMorning.toISOString()), '2026-12-02');
 });
 
 test('13. Sinkronisasi 2-arah Gudang (Barang Keluar) <-> Pos BOQ Kartu 1 tanpa potong stok ganda', () => {

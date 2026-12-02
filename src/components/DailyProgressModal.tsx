@@ -209,12 +209,15 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   }, [reportDate, todayStr]);
 
   // AUTO-PULL 1: Log Hujan / Cuaca dari pencatatan hujan tersendiri pada tanggal laporan
+  // (Pertahankan log cuaca tersimpan pada laporan lama bila tidak ada log hujan baru di tanggal tsb)
   const autoWeatherForDate = useMemo(
     () => extractDailyWeatherLogsForDate(projectWeatherLogs, reportDate),
     [projectWeatherLogs, reportDate]
   );
   const effectiveWeatherLogs =
-    readOnly && editingReport?.weather_logs?.length
+    autoWeatherForDate.rainEventCount > 0
+      ? autoWeatherForDate.entries
+      : editingReport?.weather_logs?.length
       ? editingReport.weather_logs
       : autoWeatherForDate.entries;
 
@@ -229,32 +232,32 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     () => extractDailyOutgoingWorkSuggestions(stockMutations, items, reportDate),
     [stockMutations, items, reportDate]
   );
+  const remainingOutgoingSuggestions = useMemo(() => {
+    const existingBoqIds = new Set(workItems.map((w) => w.boq_item_id).filter(Boolean));
+    return outgoingWorkSuggestions.filter((s) => !existingBoqIds.has(s.boqItemId));
+  }, [outgoingWorkSuggestions, workItems]);
 
   const handlePullOutgoingWork = () => {
-    if (outgoingWorkSuggestions.length === 0) return;
+    if (remainingOutgoingSuggestions.length === 0) return;
+    const addedCount = remainingOutgoingSuggestions.length;
     setWorkItems((prev) => {
       const cleaned = prev.filter((w) => w.uraian_pekerjaan.trim() !== '');
-      const existingBoqIds = new Set(cleaned.map((w) => w.boq_item_id).filter(Boolean));
-      const additions: DailyWorkItem[] = [];
-      for (const s of outgoingWorkSuggestions) {
-        if (existingBoqIds.has(s.boqItemId)) continue;
-        additions.push({
-          id: makeId('work-out'),
-          area_zona: s.areaZona,
-          uraian_pekerjaan: s.uraianPekerjaan,
-          boq_item_id: s.boqItemId,
-          kode_boq: s.kodeBoq,
-          realisasi_volume: s.totalQtyKeluar,
-          satuan: s.satuan,
-          progress_persen: 100,
-          status: 'SELESAI',
-        });
-      }
-      return additions.length > 0 ? [...cleaned, ...additions] : prev;
+      const additions: DailyWorkItem[] = remainingOutgoingSuggestions.map((s) => ({
+        id: makeId('work-out'),
+        area_zona: s.areaZona,
+        uraian_pekerjaan: s.uraianPekerjaan,
+        boq_item_id: s.boqItemId,
+        kode_boq: s.kodeBoq,
+        realisasi_volume: s.totalQtyKeluar,
+        satuan: s.satuan,
+        progress_persen: 100,
+        status: 'SELESAI',
+      }));
+      return [...cleaned, ...additions];
     });
     setFeedback({
       type: 'ok',
-      text: `Berhasil menarik ${outgoingWorkSuggestions.length} pos pekerjaan dari Barang Keluar Gudang (${reportDate}) tanpa memotong stok lagi.`,
+      text: `Berhasil menarik ${addedCount} pos pekerjaan dari Barang Keluar Gudang (${reportDate}) tanpa memotong stok lagi.`,
     });
   };
 
@@ -553,16 +556,21 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     Ketik kegiatan lapangan atau tarik 1-klik dari Barang Keluar Gudang hari ini.
                   </p>
                 </div>
-                {outgoingWorkSuggestions.length > 0 && (
+                {remainingOutgoingSuggestions.length > 0 ? (
                   <button
                     type="button"
                     onClick={handlePullOutgoingWork}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                   >
                     <Package className="h-3.5 w-3.5" />
-                    Tarik dari Barang Keluar ({outgoingWorkSuggestions.length} Pos)
+                    Tarik dari Barang Keluar ({remainingOutgoingSuggestions.length} Pos)
                   </button>
-                )}
+                ) : outgoingWorkSuggestions.length > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Barang Keluar Hari Ini Sudah Ditarik
+                  </span>
+                ) : null}
               </div>
 
               <div className="space-y-2">
@@ -680,7 +688,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             }`}
                           >
                             <option value="">Tautkan Pos BOQ (opsional)</option>
-                            {items.slice(0, 150).map((b) => (
+                            {items.map((b) => (
                               <option key={b.id} value={b.id}>
                                 [{b.kode_boq}] {b.nama_barang}
                               </option>

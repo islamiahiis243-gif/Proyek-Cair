@@ -222,6 +222,19 @@ export function getLocalDateIso(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Mengonversi tanggal/timestamp (baik "YYYY-MM-DD" maupun ISO UTC "2026-12-01T23:15:00Z")
+ * menjadi tanggal lokal perangkat YYYY-MM-DD agar transaksi pagi WIB/WITA/WIT cocok 100%.
+ */
+export function extractLocalDateFromIso(isoOrDate?: string | null): string {
+  const raw = (isoOrDate || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw.slice(0, 10);
+  return getLocalDateIso(parsed);
+}
+
 export function createDefaultHseChecklist(): DailyHseChecklist {
   return {
     status_k3: 'NIHIL_KECELAKAAN',
@@ -360,7 +373,7 @@ export function extractDailyMaterialSummary(
 
   for (const m of stockMutations || []) {
     if (m.is_batal || m.is_ganti) continue;
-    const txDate = (m.tanggal || '').slice(0, 10);
+    const txDate = extractLocalDateFromIso(m.tanggal);
     if (!targetDate || txDate !== targetDate) continue;
 
     const name = (m.nama_barang || 'Material').trim();
@@ -781,7 +794,7 @@ export function checkClientRequestMaterialArrived(
   for (const m of stockMutations || []) {
     if (m.is_batal || m.is_ganti || m.jenis !== 'MASUK') continue;
     if (m.barang_id !== boqItemId) continue;
-    const txDate = (m.tanggal || '').slice(0, 10);
+    const txDate = extractLocalDateFromIso(m.tanggal);
     if (fromDate && txDate < fromDate) continue;
     qty += Number(m.jumlah) || 0;
     if (!uom) uom = m.satuan || '';
@@ -907,7 +920,7 @@ export function extractDailyOutgoingWorkSuggestions(
 
   for (const m of stockMutations || []) {
     if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR') continue;
-    const txDate = (m.tanggal || '').slice(0, 10);
+    const txDate = extractLocalDateFromIso(m.tanggal);
     if (txDate !== targetDate) continue;
     if (!m.barang_id) continue;
 
@@ -970,7 +983,7 @@ export function checkBoqWarehouseSyncForDate(
   for (const m of stockMutations || []) {
     if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR') continue;
     if (m.barang_id !== boqItemId) continue;
-    if ((m.tanggal || '').slice(0, 10) !== targetDate) continue;
+    if (extractLocalDateFromIso(m.tanggal) !== targetDate) continue;
     qtyOut += Number(m.jumlah) || 0;
     if (m.satuan) uom = m.satuan;
   }
