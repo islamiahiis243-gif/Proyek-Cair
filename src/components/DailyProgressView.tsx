@@ -19,6 +19,8 @@ import {
   Sun,
   Trash2,
   TrendingUp,
+  Film,
+  Play,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -43,12 +45,19 @@ import {
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
 import { DailyProgressModal } from './DailyProgressModal';
 import { ScheduleCurvePanel } from './ScheduleCurvePanel';
+import { ProjectMediaAlbumPanel } from './ProjectMediaAlbumPanel';
+import { DailyReelPlayerModal } from './DailyReelPlayerModal';
+import { groupMediaIntoDailyReels } from '../lib/projectMediaEngine';
 
 export const DailyProgressView: React.FC = () => {
   const {
     dailyProgressReports,
     projectWeatherLogs,
     projectSchedule,
+    projectMediaAssets,
+    addProjectMediaAsset,
+    deleteProjectMediaAsset,
+    reactProjectMedia,
     saveProjectSchedule,
     updateScheduleWbsProgress,
     dailyProgressKpi,
@@ -73,16 +82,27 @@ export const DailyProgressView: React.FC = () => {
     user,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'SCHEDULE' | 'CLIENT_REQUESTS' | 'WEATHER'>(() => {
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'SCHEDULE' | 'MEDIA' | 'CLIENT_REQUESTS' | 'WEATHER'>(() => {
     try {
       const requested = sessionStorage.getItem('proyek_cair_dpr_initial_tab');
-      if (requested === 'SCHEDULE' || requested === 'WEATHER' || requested === 'CLIENT_REQUESTS') {
+      if (requested === 'SCHEDULE' || requested === 'MEDIA' || requested === 'WEATHER' || requested === 'CLIENT_REQUESTS') {
         sessionStorage.removeItem('proyek_cair_dpr_initial_tab');
         return requested;
       }
     } catch {}
     return 'REPORTS';
   });
+  const [reelPlayerIndex, setReelPlayerIndex] = useState<number | null>(null);
+
+  const dailyReels = useMemo(
+    () => groupMediaIntoDailyReels(projectMediaAssets, dailyProgressReports, projectWeatherLogs),
+    [projectMediaAssets, dailyProgressReports, projectWeatherLogs]
+  );
+
+  const handleOpenReelForDate = (date: string) => {
+    const idx = dailyReels.findIndex((r) => r.date === date);
+    if (idx >= 0) setReelPlayerIndex(idx);
+  };
   const [rainFormDate, setRainFormDate] = useState(() => getLocalDateIso());
   const [rainStart, setRainStart] = useState('07:00');
   const [rainEnd, setRainEnd] = useState('08:00');
@@ -433,9 +453,49 @@ export const DailyProgressView: React.FC = () => {
         </div>
       </div>
 
+      {/* Strip Reel Harian Proyek (1 Klik Tonton Update Visual per Tanggal) */}
+      {dailyReels.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+              <Film className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              <span>Reel Harian Proyek ({dailyReels.length} Hari)</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('MEDIA')}
+              className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              Kelola Album →
+            </button>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {dailyReels.slice(0, 12).map((reel, idx) => (
+              <button
+                key={reel.date}
+                type="button"
+                onClick={() => setReelPlayerIndex(idx)}
+                className="group flex shrink-0 items-center gap-2.5 rounded-xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/70 to-purple-50/70 px-3 py-2 text-left transition-all hover:border-indigo-400 dark:border-indigo-900/70 dark:from-indigo-950/40 dark:to-purple-950/30"
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-600 to-purple-600 text-white shadow-xs group-hover:scale-105 transition-transform">
+                  <Play className="h-3.5 w-3.5 fill-current pl-0.5" />
+                </span>
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">{reel.date}</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {reel.items.length} media
+                    {typeof reel.actualCumPct === 'number' ? ` · ${reel.actualCumPct.toFixed(1)}%` : ''}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Main Sub-Tabs & Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActiveTab('REPORTS')}
@@ -458,6 +518,18 @@ export const DailyProgressView: React.FC = () => {
           >
             <TrendingUp className="h-3.5 w-3.5" />
             <span>Jadwal & Kurva "S"</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('MEDIA')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'MEDIA'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Film className="h-3.5 w-3.5" />
+            <span>Album Media & Reel ({projectMediaAssets.length})</span>
           </button>
           <button
             type="button"
@@ -1118,12 +1190,40 @@ export const DailyProgressView: React.FC = () => {
         />
       )}
 
+      {/* Tab Album Media, Lampiran PDF & Reel Harian */}
+      {activeTab === 'MEDIA' && (
+        <ProjectMediaAlbumPanel
+          projectId={activeProjectId}
+          assets={projectMediaAssets}
+          dailyReports={dailyProgressReports}
+          weatherLogs={projectWeatherLogs}
+          schedule={projectSchedule}
+          canUpload={!isViewer}
+          onAddAsset={addProjectMediaAsset}
+          onDeleteAsset={deleteProjectMediaAsset}
+          onOpenReelForDate={handleOpenReelForDate}
+          onNotify={showToast}
+        />
+      )}
+
+      {/* Pemutar Reel Harian Layar Penuh */}
+      {reelPlayerIndex !== null && dailyReels.length > 0 && (
+        <DailyReelPlayerModal
+          reels={dailyReels}
+          initialReelIndex={reelPlayerIndex}
+          projectName={tenantBranding.projectName}
+          onClose={() => setReelPlayerIndex(null)}
+          onReact={reactProjectMedia}
+        />
+      )}
+
       {/* Conditionally mounted 13-point composer/detail modal */}
       {modalOpen && (
         <DailyProgressModal
           existingReports={dailyProgressReports}
           projectWeatherLogs={projectWeatherLogs}
           projectSchedule={projectSchedule}
+          projectMediaAssets={projectMediaAssets}
           editingReport={editingReport}
           readOnly={modalReadOnly}
           canAssess={!isViewer && activeRole !== 'Clerk'}

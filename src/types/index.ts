@@ -611,6 +611,42 @@ export interface ProjectSchedule {
   updated_at?: string;
 }
 
+export type ProjectMediaType = 'PHOTO' | 'VIDEO' | 'PDF';
+export type ProjectMediaVisibility = 'PROJECT_ONLY' | 'PORTFOLIO_CANDIDATE' | 'PORTFOLIO_VERIFIED';
+
+export interface ProjectMediaComment {
+  id: string;
+  author_name: string;
+  role: string;
+  text: string;
+  created_at: string;
+}
+
+export interface ProjectMediaAsset {
+  id: string;
+  workspace_id?: string;
+  project_id: string;
+  media_date: string; // YYYY-MM-DD
+  media_type: ProjectMediaType;
+  storage_path?: string;
+  media_url: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size_bytes: number;
+  duration_sec?: number | null;
+  caption: string;
+  area_zona?: string;
+  wbs_code?: string;
+  daily_report_id?: string | null;
+  visibility: ProjectMediaVisibility;
+  likes_count: number;
+  client_notes: ProjectMediaComment[];
+  created_by?: string;
+  created_by_name?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface DailyProgressReport {
   id: string;
   workspace_id?: string;

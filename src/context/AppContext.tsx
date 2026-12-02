@@ -33,6 +33,8 @@ import {
   ProjectWeatherLog,
   ProjectSchedule,
   ProjectScheduleItem,
+  ProjectMediaAsset,
+  ProjectMediaType,
 } from '../types';
 import {
   DailyProgressKpiSummary,
@@ -201,6 +203,26 @@ interface AppContextType {
   dailyProgressReports: DailyProgressReport[];
   projectWeatherLogs: ProjectWeatherLog[];
   projectSchedule: ProjectSchedule | null;
+  projectMediaAssets: ProjectMediaAsset[];
+  addProjectMediaAsset: (params: {
+    media_date: string;
+    media_type: ProjectMediaType;
+    storage_path?: string | null;
+    media_url: string;
+    file_name?: string;
+    mime_type?: string;
+    file_size_bytes: number;
+    duration_sec?: number | null;
+    caption: string;
+    area_zona?: string;
+    wbs_code?: string;
+    daily_report_id?: string | null;
+  }) => Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }>;
+  deleteProjectMediaAsset: (assetId: string) => Promise<{ success: boolean; message: string }>;
+  reactProjectMedia: (
+    mediaId: string,
+    params: { addLike?: boolean; comment?: string }
+  ) => Promise<{ success: boolean; message: string }>;
   saveProjectSchedule: (
     draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
   ) => Promise<{ success: boolean; message: string }>;
@@ -574,6 +596,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dailyProgressReports, setDailyProgressReports] = useState<DailyProgressReport[]>([]);
   const [projectWeatherLogs, setProjectWeatherLogs] = useState<ProjectWeatherLog[]>([]);
   const [projectSchedule, setProjectSchedule] = useState<ProjectSchedule | null>(null);
+  const [projectMediaAssets, setProjectMediaAssets] = useState<ProjectMediaAsset[]>([]);
 
   const cashWriteAccess = appMode === 'IMPERSONATE'
     ? rolePermissions.canIssue
@@ -1284,6 +1307,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         created_at: schRow.created_at || undefined,
         updated_at: schRow.updated_at || undefined,
       });
+    }
+
+    // Muat Album Media & Reel Harian proyek dari Supabase (100% live cloud, multi-tenant)
+    const { data: mediaRows, error: mediaErr } = await client
+      .from('project_media_assets')
+      .select('*')
+      .eq('project_id', activeProjectId)
+      .order('media_date', { ascending: false })
+      .order('created_at', { ascending: false });
+
+    if (mediaErr) {
+      setProjectMediaAssets([]);
+    } else {
+      setProjectMediaAssets(
+        (mediaRows || []).map((m: any) => ({
+          id: m.id,
+          workspace_id: m.workspace_id || undefined,
+          project_id: m.project_id,
+          media_date: String(m.media_date || '').slice(0, 10),
+          media_type: (m.media_type as ProjectMediaType) || 'PHOTO',
+          storage_path: m.storage_path || undefined,
+          media_url: m.media_url,
+          file_name: m.file_name || undefined,
+          mime_type: m.mime_type || undefined,
+          file_size_bytes: Number(m.file_size_bytes) || 0,
+          duration_sec: m.duration_sec != null ? Number(m.duration_sec) : null,
+          caption: m.caption || '',
+          area_zona: m.area_zona || undefined,
+          wbs_code: m.wbs_code || undefined,
+          daily_report_id: m.daily_report_id || null,
+          visibility: m.visibility || 'PROJECT_ONLY',
+          likes_count: Number(m.likes_count) || 0,
+          client_notes: Array.isArray(m.client_notes) ? m.client_notes : [],
+          created_by: m.created_by || undefined,
+          created_by_name: m.created_by_name || undefined,
+          created_at: m.created_at || undefined,
+          updated_at: m.updated_at || undefined,
+        }))
+      );
     }
 
     setDataError(null);
@@ -3511,6 +3573,119 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeRole, projectSchedule, user]
   );
 
+  const addProjectMediaAsset = useCallback(
+    async (params: {
+      media_date: string;
+      media_type: ProjectMediaType;
+      storage_path?: string | null;
+      media_url: string;
+      file_name?: string;
+      mime_type?: string;
+      file_size_bytes: number;
+      duration_sec?: number | null;
+      caption: string;
+      area_zona?: string;
+      wbs_code?: string;
+      daily_report_id?: string | null;
+    }): Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Klien/Pengamat hanya dapat menonton & memberi tanggapan pada Reel.' };
+      }
+      if (!activeProjectId) {
+        return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      try {
+        const { data, error } = await client
+          .from('project_media_assets')
+          .insert({
+            workspace_id: activeWorkspaceId || null,
+            project_id: activeProjectId,
+            media_date: params.media_date || getLocalDateIso(),
+            media_type: params.media_type,
+            storage_path: params.storage_path || null,
+            media_url: params.media_url,
+            file_name: params.file_name || null,
+            mime_type: params.mime_type || null,
+            file_size_bytes: Math.max(0, Math.round(params.file_size_bytes || 0)),
+            duration_sec: params.duration_sec ?? null,
+            caption: params.caption || '',
+            area_zona: params.area_zona || null,
+            wbs_code: params.wbs_code || null,
+            daily_report_id: params.daily_report_id || null,
+            created_by: user.id || null,
+            created_by_name: user.name || activeRole || 'Pelaksana',
+          })
+          .select()
+          .single();
+        if (error) throw error;
+        await refreshData();
+        return {
+          success: true,
+          message: 'Media berhasil disimpan ke Album Proyek & Reel Harian.',
+          asset: data as ProjectMediaAsset,
+        };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal menyimpan media proyek.' };
+      }
+    },
+    [activeRole, activeProjectId, activeWorkspaceId, user]
+  );
+
+  const deleteProjectMediaAsset = useCallback(
+    async (assetId: string): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Klien/Pengamat tidak dapat menghapus media proyek.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      try {
+        const target = projectMediaAssets.find((m) => m.id === assetId);
+        if (target?.storage_path) {
+          await client.storage.from('receipts').remove([target.storage_path]);
+        }
+        const { error } = await client.from('project_media_assets').delete().eq('id', assetId);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Media dihapus dari Album Proyek.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal menghapus media.' };
+      }
+    },
+    [activeRole, projectMediaAssets]
+  );
+
+  const reactProjectMedia = useCallback(
+    async (
+      mediaId: string,
+      params: { addLike?: boolean; comment?: string }
+    ): Promise<{ success: boolean; message: string }> => {
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+      try {
+        const { data, error } = await client.rpc('react_project_media', {
+          p_media_id: mediaId,
+          p_add_like: Boolean(params.addLike),
+          p_comment: params.comment || null,
+          p_author_name: user.name || activeRole || 'Anggota Proyek',
+          p_role: activeRole || 'Anggota',
+        });
+        if (error) throw error;
+        if (data && data.success === false) {
+          return { success: false, message: data.message || 'Gagal menyimpan tanggapan.' };
+        }
+        await refreshData();
+        return { success: true, message: params.comment ? 'Catatan tersimpan di Reel.' : 'Apresiasi terkirim!' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal mengirim tanggapan.' };
+      }
+    },
+    [activeRole, user]
+  );
+
   const pendingApprovalCount =
     pendingStockApprovalCount +
     pendingCashApprovalCount +
@@ -3553,6 +3728,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dailyProgressReports,
         projectWeatherLogs,
         projectSchedule,
+        projectMediaAssets,
+        addProjectMediaAsset,
+        deleteProjectMediaAsset,
+        reactProjectMedia,
         saveProjectSchedule,
         updateScheduleWbsProgress,
         dailyProgressKpi,
