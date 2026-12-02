@@ -154,6 +154,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   );
   const [expandedWorkIds, setExpandedWorkIds] = useState<Record<string, boolean>>({});
   const [boqSearchByWorkId, setBoqSearchByWorkId] = useState<Record<string, string>>({});
+  const [showAllBoqByWorkId, setShowAllBoqByWorkId] = useState<Record<string, boolean>>({});
 
   const getWorkBoqLinks = (w: DailyWorkItem): DailyWorkBoqLink[] => {
     if (Array.isArray(w.boq_links) && w.boq_links.length > 0) return w.boq_links;
@@ -639,13 +640,23 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         )
                       : null;
                   const boqQuery = (boqSearchByWorkId[w.id] || '').trim().toLowerCase();
-                  const filteredBoqItems = boqQuery
-                    ? items.filter(
-                        (b) =>
-                          b.nama_barang.toLowerCase().includes(boqQuery) ||
-                          (b.kode_boq || '').toLowerCase().includes(boqQuery)
-                      )
-                    : items;
+                  const filteredBoqItems = (
+                    boqQuery
+                      ? items.filter(
+                          (b) =>
+                            b.nama_barang.toLowerCase().includes(boqQuery) ||
+                            (b.kode_boq || '').toLowerCase().includes(boqQuery)
+                        )
+                      : items
+                  ).slice().sort((a, b) => {
+                    const aScore = (linkedIdSet.has(a.id) ? 2 : 0) + (outgoingBoqIdSet.has(a.id) ? 1 : 0);
+                    const bScore = (linkedIdSet.has(b.id) ? 2 : 0) + (outgoingBoqIdSet.has(b.id) ? 1 : 0);
+                    return bScore - aScore;
+                  });
+                  const showAllBoq = Boolean(showAllBoqByWorkId[w.id]);
+                  const visibleBoqItems = showAllBoq ? filteredBoqItems : filteredBoqItems.slice(0, 40);
+                  const canMassCheckAllFiltered =
+                    filteredBoqItems.length > 0 && (boqQuery.length > 0 || filteredBoqItems.length <= 40);
 
                   return (
                     <div
@@ -742,9 +753,17 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                                   Sinkron Gudang · {multiSync.syncedCount}/{multiSync.totalLinked} item sudah keluar hari ini
                                 </span>
                               ) : multiSync.notYetOutCount > 0 ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300"
+                                  title={`Belum keluar gudang hari ini: ${multiSync.notYetOutNames.join(', ')}`}
+                                >
                                   <AlertTriangle className="h-3 w-3" />
-                                  {multiSync.syncedCount} sinkron · {multiSync.notYetOutCount} belum keluar Gudang hari ini
+                                  {multiSync.syncedCount} sinkron · {multiSync.notYetOutCount} belum keluar Gudang
+                                  {multiSync.notYetOutNames.length > 0
+                                    ? ` (${multiSync.notYetOutNames.slice(0, 2).join(', ')}${
+                                        multiSync.notYetOutNames.length > 2 ? ', dll.' : ''
+                                      })`
+                                    : ''}
                                 </span>
                               ) : null}
                             </div>
@@ -818,7 +837,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                                     Centang Keluar Hari Ini ({outgoingWorkSuggestions.length})
                                   </button>
                                 )}
-                                {filteredBoqItems.length > 0 && (
+                                {canMassCheckAllFiltered && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -857,58 +876,71 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             />
 
                             <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
-                              {filteredBoqItems.length === 0 ? (
+                              {visibleBoqItems.length === 0 ? (
                                 <p className="py-2 text-center text-[11px] text-slate-400">
                                   Tidak ada item BOQ yang cocok.
                                 </p>
                               ) : (
-                                filteredBoqItems.map((b) => {
-                                  const checked = linkedIdSet.has(b.id);
-                                  const isOutToday = outgoingBoqIdSet.has(b.id);
-                                  return (
-                                    <label
-                                      key={b.id}
-                                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] transition-colors ${
-                                        checked
-                                          ? 'bg-blue-500/10 text-blue-900 dark:text-blue-200'
-                                          : 'hover:bg-slate-100 dark:hover:bg-slate-800'
-                                      }`}
+                                <>
+                                  {visibleBoqItems.map((b) => {
+                                    const checked = linkedIdSet.has(b.id);
+                                    const isOutToday = outgoingBoqIdSet.has(b.id);
+                                    return (
+                                      <label
+                                        key={b.id}
+                                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                                          checked
+                                            ? 'bg-blue-500/10 text-blue-900 dark:text-blue-200'
+                                            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-2 truncate">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={(e) => {
+                                              if (e.target.checked) {
+                                                setWorkBoqLinks(idx, [
+                                                  ...linkedBoqs,
+                                                  {
+                                                    boq_item_id: b.id,
+                                                    kode_boq: b.kode_boq,
+                                                    nama_barang: b.nama_barang,
+                                                  },
+                                                ]);
+                                              } else {
+                                                setWorkBoqLinks(
+                                                  idx,
+                                                  linkedBoqs.filter((x) => x.boq_item_id !== b.id)
+                                                );
+                                              }
+                                            }}
+                                            className="h-3.5 w-3.5 rounded text-blue-600"
+                                          />
+                                          <span className="truncate">
+                                            <strong className="font-mono text-[10px]">[{b.kode_boq}]</strong> {b.nama_barang}
+                                          </span>
+                                        </span>
+                                        {isOutToday && (
+                                          <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                                            Keluar Hari Ini
+                                          </span>
+                                        )}
+                                      </label>
+                                    );
+                                  })}
+                                  {filteredBoqItems.length > visibleBoqItems.length && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setShowAllBoqByWorkId((prev) => ({ ...prev, [w.id]: true }))
+                                      }
+                                      className="w-full rounded-md py-1 text-center text-[11px] font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-slate-800"
                                     >
-                                      <span className="flex items-center gap-2 truncate">
-                                        <input
-                                          type="checkbox"
-                                          checked={checked}
-                                          onChange={(e) => {
-                                            if (e.target.checked) {
-                                              setWorkBoqLinks(idx, [
-                                                ...linkedBoqs,
-                                                {
-                                                  boq_item_id: b.id,
-                                                  kode_boq: b.kode_boq,
-                                                  nama_barang: b.nama_barang,
-                                                },
-                                              ]);
-                                            } else {
-                                              setWorkBoqLinks(
-                                                idx,
-                                                linkedBoqs.filter((x) => x.boq_item_id !== b.id)
-                                              );
-                                            }
-                                          }}
-                                          className="h-3.5 w-3.5 rounded text-blue-600"
-                                        />
-                                        <span className="truncate">
-                                          <strong className="font-mono text-[10px]">[{b.kode_boq}]</strong> {b.nama_barang}
-                                        </span>
-                                      </span>
-                                      {isOutToday && (
-                                        <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
-                                          Keluar Hari Ini
-                                        </span>
-                                      )}
-                                    </label>
-                                  );
-                                })
+                                      Tampilkan semua {filteredBoqItems.length} item (atau gunakan kotak cari)
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
                           </div>
@@ -1642,12 +1674,22 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
                   <div className="mb-1.5 text-xs font-bold text-slate-800 dark:text-white">Daftar Pekerjaan</div>
                   <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                    {workItems.filter((w) => w.uraian_pekerjaan.trim()).map((w) => (
-                      <li key={w.id} className="flex justify-between gap-2">
-                        <span>• {w.uraian_pekerjaan}</span>
-                        <span className="font-semibold">{WORK_STATUS_LABEL[w.status]}</span>
-                      </li>
-                    ))}
+                    {workItems.filter((w) => w.uraian_pekerjaan.trim()).map((w) => {
+                      const links = getWorkBoqLinks(w);
+                      return (
+                        <li key={w.id} className="space-y-0.5">
+                          <div className="flex justify-between gap-2">
+                            <span>• {w.uraian_pekerjaan}</span>
+                            <span className="shrink-0 font-semibold">{WORK_STATUS_LABEL[w.status]}</span>
+                          </div>
+                          {links.length > 0 && (
+                            <div className="pl-3 text-[10px] text-blue-600 dark:text-blue-400">
+                              BOQ: {links.map((l) => (l.kode_boq ? `[${l.kode_boq}] ${l.nama_barang}` : l.nama_barang)).join(', ')}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
