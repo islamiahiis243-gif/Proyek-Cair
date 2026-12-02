@@ -151,15 +151,21 @@ export async function generateDailyProgressPDF(
   y = drawSectionHeading(doc, '2. Capaian Pekerjaan Fisik & Tautan BOQ', y);
   const workBody =
     (report.work_items || []).length > 0
-      ? report.work_items.map((w, i) => [
-          String(i + 1),
-          w.area_zona || '-',
-          `${w.uraian_pekerjaan}${w.kode_boq ? `\n[BOQ: ${w.kode_boq}]` : ''}${w.metode_alat ? `\nAlat/Metode: ${w.metode_alat}` : ''}`,
-          w.target_rencana || '-',
-          `${Number(w.realisasi_volume || 0).toLocaleString('id-ID')} ${w.satuan || ''}`.trim(),
-          `${Number(w.progress_persen || 0)}%`,
-          WORK_STATUS_LABEL[w.status] || w.status,
-        ])
+      ? report.work_items.map((w, i) => {
+          const boqCodes =
+            Array.isArray(w.boq_links) && w.boq_links.length > 0
+              ? w.boq_links.map((l) => l.kode_boq).filter(Boolean).join(', ')
+              : w.kode_boq || '';
+          return [
+            String(i + 1),
+            w.area_zona || '-',
+            `${w.uraian_pekerjaan}${boqCodes ? `\n[BOQ: ${boqCodes}]` : ''}${w.metode_alat ? `\nAlat/Metode: ${w.metode_alat}` : ''}`,
+            w.target_rencana || '-',
+            `${Number(w.realisasi_volume || 0).toLocaleString('id-ID')} ${w.satuan || ''}`.trim(),
+            `${Number(w.progress_persen || 0)}%`,
+            WORK_STATUS_LABEL[w.status] || w.status,
+          ];
+        })
       : [['-', '-', 'Belum ada catatan capaian pekerjaan fisik pada tanggal ini.', '-', '-', '-', '-']];
 
   autoTable(doc, {

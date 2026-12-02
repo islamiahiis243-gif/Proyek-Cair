@@ -1018,6 +1018,50 @@ export function checkBoqWarehouseSyncForDate(
   };
 }
 
+export interface MultiBoqWarehouseSyncSummary {
+  totalLinked: number;
+  syncedCount: number;
+  notYetOutCount: number;
+  notYetOutNames: string[];
+}
+
+/**
+ * Mengecek sinkronisasi Gudang untuk BANYAK Pos BOQ sekaligus dalam 1 kegiatan fisik
+ * (misal: Pengecoran menggunakan Semen + Pasir + Gravel secara bersamaan).
+ */
+export function summarizeMultiBoqWarehouseSync(
+  boqItemIds: string[],
+  reportDate: string,
+  stockMutations: MutasiBarang[],
+  items: ItemBarang[]
+): MultiBoqWarehouseSyncSummary | null {
+  const uniqueIds = Array.from(new Set((boqItemIds || []).filter(Boolean)));
+  if (uniqueIds.length === 0) return null;
+
+  let syncedCount = 0;
+  let notYetOutCount = 0;
+  const notYetOutNames: string[] = [];
+
+  for (const id of uniqueIds) {
+    const res = checkBoqWarehouseSyncForDate(id, reportDate, stockMutations, items);
+    if (!res) continue;
+    if (res.status === 'SINKRON') {
+      syncedCount += 1;
+    } else if (res.status === 'BELUM_KELUAR_GUDANG') {
+      notYetOutCount += 1;
+      const boq = items.find((i) => i.id === id);
+      if (boq) notYetOutNames.push(boq.nama_barang);
+    }
+  }
+
+  return {
+    totalLinked: uniqueIds.length,
+    syncedCount,
+    notYetOutCount,
+    notYetOutNames,
+  };
+}
+
 /**
  * Menyusun Ringkasan Eksekutif otomatis dalam Bahasa Indonesia yang rapi
  * berdasarkan pekerjaan, tenaga kerja, K3, kendala, dan permohonan klien

@@ -22,6 +22,7 @@ import {
   isClientRequestStillOpen,
   suggestNextDayNumber,
   summarizeDailyProgressMetrics,
+  summarizeMultiBoqWarehouseSync,
   validateDailyProgressTransition,
 } from './dailyProgressEngine';
 import { DailyProgressReport, ItemBarang, MutasiBarang } from '../types';
@@ -480,4 +481,10 @@ test('13. Sinkronisasi 2-arah Gudang (Barang Keluar) <-> Pos BOQ Kartu 1 tanpa p
   const notYetOut = checkBoqWarehouseSyncForDate('boq-semen', '2026-12-02', mutations, boqItems);
   assert.equal(notYetOut?.status, 'BELUM_KELUAR_GUDANG');
   assert.equal(notYetOut?.stokSaatIni, 40);
+
+  // Multi-BOQ dalam 1 kegiatan (mis. Atap + Semen sekaligus)
+  const multi = summarizeMultiBoqWarehouseSync(['boq-atap', 'boq-semen'], '2026-12-02', mutations, boqItems);
+  assert.equal(multi?.totalLinked, 2);
+  assert.equal(multi?.syncedCount, 1);
+  assert.equal(multi?.notYetOutCount, 1);
 });

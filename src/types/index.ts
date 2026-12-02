@@ -433,12 +433,19 @@ export type DailyClientRequestCategory =
   | 'LAINNYA';
 export type DailyClientRequestStatus = 'DIAJUKAN' | 'DIPROSES' | 'DISETUJUI' | 'DITOLAK' | 'DIKEMBALIKAN';
 
+export interface DailyWorkBoqLink {
+  boq_item_id: string;
+  kode_boq: string;
+  nama_barang: string;
+}
+
 export interface DailyWorkItem {
   id: string;
   area_zona: string;
   uraian_pekerjaan: string;
   boq_item_id?: string | null;
   kode_boq?: string;
+  boq_links?: DailyWorkBoqLink[];
   metode_alat?: string;
   target_rencana?: string;
   realisasi_volume: number;

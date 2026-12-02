@@ -34,6 +34,7 @@ import {
   DailyOverallStatus,
   DailyPhotoAttachment,
   DailyProgressReport,
+  DailyWorkBoqLink,
   DailyWorkItem,
   DailyWorkStatus,
   ItemBarang,
@@ -66,6 +67,7 @@ import {
   getClientRequestStatusLabel,
   getLocalDateIso,
   suggestNextDayNumber,
+  summarizeMultiBoqWarehouseSync,
 } from '../lib/dailyProgressEngine';
 import { uploadReceiptFile } from '../lib/receiptStorage';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
@@ -151,6 +153,39 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         ]
   );
   const [expandedWorkIds, setExpandedWorkIds] = useState<Record<string, boolean>>({});
+  const [boqSearchByWorkId, setBoqSearchByWorkId] = useState<Record<string, string>>({});
+
+  const getWorkBoqLinks = (w: DailyWorkItem): DailyWorkBoqLink[] => {
+    if (Array.isArray(w.boq_links) && w.boq_links.length > 0) return w.boq_links;
+    if (w.boq_item_id) {
+      const found = items.find((b) => b.id === w.boq_item_id);
+      return [
+        {
+          boq_item_id: w.boq_item_id,
+          kode_boq: w.kode_boq || found?.kode_boq || '',
+          nama_barang: found?.nama_barang || w.uraian_pekerjaan || 'Item BOQ',
+        },
+      ];
+    }
+    return [];
+  };
+
+  const setWorkBoqLinks = (idx: number, nextLinks: DailyWorkBoqLink[]) => {
+    const deduped = Array.from(new Map(nextLinks.map((l) => [l.boq_item_id, l])).values());
+    const first = deduped[0] || null;
+    setWorkItems((prev) =>
+      prev.map((x, i) =>
+        i === idx
+          ? {
+              ...x,
+              boq_links: deduped,
+              boq_item_id: first?.boq_item_id || null,
+              kode_boq: deduped.map((l) => l.kode_boq).filter(Boolean).join(', '),
+            }
+          : x
+      )
+    );
+  };
 
   const [manpowerLogs, setManpowerLogs] = useState<DailyManpowerEntry[]>(
     editingReport?.manpower_logs?.length
@@ -233,9 +268,18 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     [stockMutations, items, reportDate]
   );
   const remainingOutgoingSuggestions = useMemo(() => {
-    const existingBoqIds = new Set(workItems.map((w) => w.boq_item_id).filter(Boolean));
+    const existingBoqIds = new Set<string>();
+    for (const w of workItems) {
+      if (w.boq_item_id) existingBoqIds.add(w.boq_item_id);
+      for (const l of w.boq_links || []) existingBoqIds.add(l.boq_item_id);
+    }
     return outgoingWorkSuggestions.filter((s) => !existingBoqIds.has(s.boqItemId));
   }, [outgoingWorkSuggestions, workItems]);
+
+  const outgoingBoqIdSet = useMemo(
+    () => new Set(outgoingWorkSuggestions.map((s) => s.boqItemId)),
+    [outgoingWorkSuggestions]
+  );
 
   const handlePullOutgoingWork = () => {
     if (remainingOutgoingSuggestions.length === 0) return;
@@ -248,6 +292,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         uraian_pekerjaan: s.uraianPekerjaan,
         boq_item_id: s.boqItemId,
         kode_boq: s.kodeBoq,
+        boq_links: [{ boq_item_id: s.boqItemId, kode_boq: s.kodeBoq, nama_barang: s.namaBarang }],
         realisasi_volume: s.totalQtyKeluar,
         satuan: s.satuan,
         progress_persen: 100,
@@ -576,12 +621,32 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
               <div className="space-y-2">
                 {workItems.map((w, idx) => {
                   const isExpanded = Boolean(expandedWorkIds[w.id]);
-                  const syncInfo = checkBoqWarehouseSyncForDate(
-                    w.boq_item_id,
+                  const linkedBoqs = getWorkBoqLinks(w);
+                  const linkedIdSet = new Set(linkedBoqs.map((l) => l.boq_item_id));
+                  const multiSync = summarizeMultiBoqWarehouseSync(
+                    linkedBoqs.map((l) => l.boq_item_id),
                     reportDate,
                     stockMutations,
                     items
                   );
+                  const singleSync =
+                    linkedBoqs.length === 1
+                      ? checkBoqWarehouseSyncForDate(
+                          linkedBoqs[0].boq_item_id,
+                          reportDate,
+                          stockMutations,
+                          items
+                        )
+                      : null;
+                  const boqQuery = (boqSearchByWorkId[w.id] || '').trim().toLowerCase();
+                  const filteredBoqItems = boqQuery
+                    ? items.filter(
+                        (b) =>
+                          b.nama_barang.toLowerCase().includes(boqQuery) ||
+                          (b.kode_boq || '').toLowerCase().includes(boqQuery)
+                      )
+                    : items;
+
                   return (
                     <div
                       key={w.id}
@@ -632,93 +697,221 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         )}
                       </div>
 
-                      {/* Lencana Sinkronisasi 2-Arah Pos BOQ <-> Barang Keluar Gudang */}
-                      {syncInfo && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
-                          {syncInfo.status === 'SINKRON' ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                              <CheckCircle2 className="h-3 w-3" />
-                              Sinkron Gudang · Keluar {syncInfo.qtyKeluarHariIni} {syncInfo.satuan} hari ini
-                              {syncInfo.kodeBoq ? ` (${syncInfo.kodeBoq})` : ''}
-                            </span>
-                          ) : syncInfo.status === 'BELUM_KELUAR_GUDANG' ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
-                              <AlertTriangle className="h-3 w-3" />
-                              Belum tercatat keluar di Gudang hari ini (Stok tersedia: {syncInfo.stokSaatIni} {syncInfo.satuan})
-                            </span>
-                          ) : null}
+                      {/* Chip Multi-BOQ Terpilih & Lencana Sinkronisasi Gudang */}
+                      {linkedBoqs.length > 0 && (
+                        <div className="mt-2 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {linkedBoqs.map((l) => (
+                              <span
+                                key={l.boq_item_id}
+                                className="inline-flex items-center gap-1 rounded-md border border-blue-500/25 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300"
+                              >
+                                {l.kode_boq ? `[${l.kode_boq}] ` : ''}
+                                {l.nama_barang}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setWorkBoqLinks(
+                                      idx,
+                                      linkedBoqs.filter((x) => x.boq_item_id !== l.boq_item_id)
+                                    )
+                                  }
+                                  className="ml-0.5 text-blue-500 hover:text-rose-500"
+                                  title="Lepas item BOQ"
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          {multiSync && (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              {linkedBoqs.length === 1 && singleSync?.status === 'SINKRON' ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Sinkron Gudang · Keluar {singleSync.qtyKeluarHariIni} {singleSync.satuan} hari ini
+                                </span>
+                              ) : linkedBoqs.length === 1 && singleSync?.status === 'BELUM_KELUAR_GUDANG' ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  Belum tercatat keluar di Gudang hari ini (Stok: {singleSync.stokSaatIni} {singleSync.satuan})
+                                </span>
+                              ) : multiSync.notYetOutCount === 0 && multiSync.syncedCount > 0 ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Sinkron Gudang · {multiSync.syncedCount}/{multiSync.totalLinked} item sudah keluar hari ini
+                                </span>
+                              ) : multiSync.notYetOutCount > 0 ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  {multiSync.syncedCount} sinkron · {multiSync.notYetOutCount} belum keluar Gudang hari ini
+                                </span>
+                              ) : null}
+                            </div>
+                          )}
                         </div>
                       )}
 
                       {isExpanded && (
-                        <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-slate-200 pt-2.5 sm:grid-cols-12 dark:border-slate-700">
-                          <input
-                            type="text"
-                            value={w.area_zona}
-                            onChange={(e) =>
-                              setWorkItems((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, area_zona: e.target.value } : x))
-                              )
-                            }
-                            placeholder="Area / Zona (opsional)"
-                            className={`rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white ${
-                              canAssess ? 'sm:col-span-4' : 'sm:col-span-5'
-                            }`}
-                          />
-                          <select
-                            value={w.boq_item_id || ''}
-                            onChange={(e) => {
-                              const boq = items.find((b) => b.id === e.target.value);
-                              setWorkItems((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx
-                                    ? {
-                                        ...x,
-                                        boq_item_id: boq?.id || null,
-                                        kode_boq: boq?.kode_boq || '',
-                                        satuan: boq?.satuan || x.satuan,
-                                        uraian_pekerjaan: x.uraian_pekerjaan || boq?.nama_barang || '',
-                                      }
-                                    : x
+                        <div className="mt-2.5 space-y-2.5 border-t border-slate-200 pt-2.5 dark:border-slate-700">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                            <input
+                              type="text"
+                              value={w.area_zona}
+                              onChange={(e) =>
+                                setWorkItems((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, area_zona: e.target.value } : x))
                                 )
-                              );
-                            }}
-                            className={`rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white ${
-                              canAssess ? 'sm:col-span-5' : 'sm:col-span-7'
-                            }`}
-                          >
-                            <option value="">Tautkan Pos BOQ (opsional)</option>
-                            {items.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                [{b.kode_boq}] {b.nama_barang}
-                              </option>
-                            ))}
-                          </select>
-                          {canAssess && (
-                            <div className="flex items-center gap-1 sm:col-span-3">
-                              <input
-                                type="number"
-                                min={0}
-                                max={100}
-                                value={w.progress_persen}
-                                onChange={(e) =>
-                                  setWorkItems((prev) =>
-                                    prev.map((x, i) =>
-                                      i === idx
-                                        ? {
-                                            ...x,
-                                            progress_persen: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
-                                          }
-                                        : x
+                              }
+                              placeholder="Area / Zona (opsional)"
+                              className={`rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white ${
+                                canAssess ? 'sm:col-span-9' : 'sm:col-span-12'
+                              }`}
+                            />
+                            {canAssess && (
+                              <div className="flex items-center gap-1 sm:col-span-3">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  value={w.progress_persen}
+                                  onChange={(e) =>
+                                    setWorkItems((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              progress_persen: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                                            }
+                                          : x
+                                      )
                                     )
-                                  )
-                                }
-                                title="Penilaian Progres (%)"
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
-                              />
-                              <span className="text-xs text-slate-500">%</span>
+                                  }
+                                  title="Penilaian Progres (%)"
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                                />
+                                <span className="text-xs text-slate-500">%</span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Multi-Select Pos BOQ + Mass Toggle (1 kegiatan bisa banyak item: pasir + gravel + semen) */}
+                          <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-900">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                Tautkan Item BOQ (Bisa Pilih Banyak · {linkedBoqs.length} dipilih)
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {outgoingWorkSuggestions.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const outLinks: DailyWorkBoqLink[] = outgoingWorkSuggestions.map((s) => ({
+                                        boq_item_id: s.boqItemId,
+                                        kode_boq: s.kodeBoq,
+                                        nama_barang: s.namaBarang,
+                                      }));
+                                      setWorkBoqLinks(idx, [...linkedBoqs, ...outLinks]);
+                                    }}
+                                    className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+                                  >
+                                    Centang Keluar Hari Ini ({outgoingWorkSuggestions.length})
+                                  </button>
+                                )}
+                                {filteredBoqItems.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const allFiltered: DailyWorkBoqLink[] = filteredBoqItems.map((b) => ({
+                                        boq_item_id: b.id,
+                                        kode_boq: b.kode_boq,
+                                        nama_barang: b.nama_barang,
+                                      }));
+                                      setWorkBoqLinks(idx, [...linkedBoqs, ...allFiltered]);
+                                    }}
+                                    className="rounded-md bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold text-blue-700 hover:bg-blue-500/25 dark:text-blue-300"
+                                  >
+                                    Centang Semua ({filteredBoqItems.length})
+                                  </button>
+                                )}
+                                {linkedBoqs.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setWorkBoqLinks(idx, [])}
+                                    className="rounded-md bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-500/20"
+                                  >
+                                    Bersihkan
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          )}
+
+                            <input
+                              type="text"
+                              value={boqSearchByWorkId[w.id] || ''}
+                              onChange={(e) =>
+                                setBoqSearchByWorkId((prev) => ({ ...prev, [w.id]: e.target.value }))
+                              }
+                              placeholder="Cari cepat item BOQ (mis. pasir, gravel, semen, atap)..."
+                              className="w-full rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                            />
+
+                            <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                              {filteredBoqItems.length === 0 ? (
+                                <p className="py-2 text-center text-[11px] text-slate-400">
+                                  Tidak ada item BOQ yang cocok.
+                                </p>
+                              ) : (
+                                filteredBoqItems.map((b) => {
+                                  const checked = linkedIdSet.has(b.id);
+                                  const isOutToday = outgoingBoqIdSet.has(b.id);
+                                  return (
+                                    <label
+                                      key={b.id}
+                                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                                        checked
+                                          ? 'bg-blue-500/10 text-blue-900 dark:text-blue-200'
+                                          : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-2 truncate">
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={(e) => {
+                                            if (e.target.checked) {
+                                              setWorkBoqLinks(idx, [
+                                                ...linkedBoqs,
+                                                {
+                                                  boq_item_id: b.id,
+                                                  kode_boq: b.kode_boq,
+                                                  nama_barang: b.nama_barang,
+                                                },
+                                              ]);
+                                            } else {
+                                              setWorkBoqLinks(
+                                                idx,
+                                                linkedBoqs.filter((x) => x.boq_item_id !== b.id)
+                                              );
+                                            }
+                                          }}
+                                          className="h-3.5 w-3.5 rounded text-blue-600"
+                                        />
+                                        <span className="truncate">
+                                          <strong className="font-mono text-[10px]">[{b.kode_boq}]</strong> {b.nama_barang}
+                                        </span>
+                                      </span>
+                                      {isOutToday && (
+                                        <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
+                                          Keluar Hari Ini
+                                        </span>
+                                      )}
+                                    </label>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
                         </div>
                       )}
                     </div>
