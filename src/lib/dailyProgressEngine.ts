@@ -860,6 +860,151 @@ export function extractDailyWeatherLogsForDate(
   };
 }
 
+export interface DailyOutgoingWorkSuggestion {
+  boqItemId: string;
+  kodeBoq: string;
+  namaBarang: string;
+  areaZona: string;
+  uraianPekerjaan: string;
+  totalQtyKeluar: number;
+  satuan: string;
+}
+
+export interface BoqWarehouseSyncStatus {
+  status: 'SINKRON' | 'BELUM_KELUAR_GUDANG' | 'INFO_SAJA';
+  qtyKeluarHariIni: number;
+  satuan: string;
+  stokSaatIni: number;
+  kodeBoq?: string;
+}
+
+/**
+ * Arah 1 (Gudang -> Laporan Harian):
+ * Menarik otomatis saran baris pekerjaan fisik dari transaksi Barang Keluar (KELUAR)
+ * pada tanggal laporan agar Clerk tidak perlu input ulang & tidak memotong stok ganda.
+ */
+export function extractDailyOutgoingWorkSuggestions(
+  stockMutations: MutasiBarang[],
+  items: ItemBarang[],
+  reportDate: string
+): DailyOutgoingWorkSuggestion[] {
+  const targetDate = (reportDate || getLocalDateIso()).slice(0, 10);
+  const itemById = new Map<string, ItemBarang>();
+  for (const it of items || []) itemById.set(it.id, it);
+
+  const grouped = new Map<
+    string,
+    {
+      boqItemId: string;
+      kodeBoq: string;
+      namaBarang: string;
+      purposes: Set<string>;
+      areas: Set<string>;
+      totalQtyKeluar: number;
+      satuan: string;
+    }
+  >();
+
+  for (const m of stockMutations || []) {
+    if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR') continue;
+    const txDate = (m.tanggal || '').slice(0, 10);
+    if (txDate !== targetDate) continue;
+    if (!m.barang_id) continue;
+
+    const boq = itemById.get(m.barang_id);
+    const existing = grouped.get(m.barang_id);
+    const qty = Number(m.jumlah) || 0;
+    const purpose = (m.tujuan_keperluan || m.purpose || '').trim();
+    const area = (m.destination_name || '').trim();
+
+    if (!existing) {
+      grouped.set(m.barang_id, {
+        boqItemId: m.barang_id,
+        kodeBoq: boq?.kode_boq || '',
+        namaBarang: boq?.nama_barang || m.nama_barang || 'Material BOQ',
+        purposes: new Set(purpose && purpose !== '-' ? [purpose] : []),
+        areas: new Set(area ? [area] : []),
+        totalQtyKeluar: Number(qty.toFixed(3)),
+        satuan: m.satuan || boq?.satuan || 'Unit',
+      });
+    } else {
+      existing.totalQtyKeluar = Number((existing.totalQtyKeluar + qty).toFixed(3));
+      if (purpose && purpose !== '-') existing.purposes.add(purpose);
+      if (area) existing.areas.add(area);
+    }
+  }
+
+  return Array.from(grouped.values()).map((g) => {
+    const purposeText = Array.from(g.purposes).slice(0, 2).join('; ');
+    return {
+      boqItemId: g.boqItemId,
+      kodeBoq: g.kodeBoq,
+      namaBarang: g.namaBarang,
+      areaZona: Array.from(g.areas)[0] || '',
+      uraianPekerjaan: purposeText
+        ? `${purposeText} (${g.namaBarang})`
+        : `Pemasangan / pemakaian ${g.namaBarang}`,
+      totalQtyKeluar: g.totalQtyKeluar,
+      satuan: g.satuan,
+    };
+  });
+}
+
+/**
+ * Arah 2 (Laporan Harian -> Gudang):
+ * Mengecek konsistensi Pos BOQ yang ditautkan di Kartu 1 terhadap transaksi Barang Keluar hari ini.
+ */
+export function checkBoqWarehouseSyncForDate(
+  boqItemId: string | null | undefined,
+  reportDate: string,
+  stockMutations: MutasiBarang[],
+  items: ItemBarang[]
+): BoqWarehouseSyncStatus | null {
+  if (!boqItemId) return null;
+  const targetDate = (reportDate || getLocalDateIso()).slice(0, 10);
+  const boq = (items || []).find((i) => i.id === boqItemId);
+
+  let qtyOut = 0;
+  let uom = boq?.satuan || 'Unit';
+
+  for (const m of stockMutations || []) {
+    if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR') continue;
+    if (m.barang_id !== boqItemId) continue;
+    if ((m.tanggal || '').slice(0, 10) !== targetDate) continue;
+    qtyOut += Number(m.jumlah) || 0;
+    if (m.satuan) uom = m.satuan;
+  }
+
+  const stokSaatIni = Number(boq?.stok_saat_ini || 0);
+  if (qtyOut > 0) {
+    return {
+      status: 'SINKRON',
+      qtyKeluarHariIni: Number(qtyOut.toFixed(3)),
+      satuan: uom,
+      stokSaatIni,
+      kodeBoq: boq?.kode_boq,
+    };
+  }
+
+  if (boq?.is_stock_item && stokSaatIni > 0) {
+    return {
+      status: 'BELUM_KELUAR_GUDANG',
+      qtyKeluarHariIni: 0,
+      satuan: uom,
+      stokSaatIni,
+      kodeBoq: boq?.kode_boq,
+    };
+  }
+
+  return {
+    status: 'INFO_SAJA',
+    qtyKeluarHariIni: 0,
+    satuan: uom,
+    stokSaatIni,
+    kodeBoq: boq?.kode_boq,
+  };
+}
+
 /**
  * Menyusun Ringkasan Eksekutif otomatis dalam Bahasa Indonesia yang rapi
  * berdasarkan pekerjaan, tenaga kerja, K3, kendala, dan permohonan klien

@@ -52,6 +52,7 @@ import {
   WORK_STATUS_LABEL,
   buildAutoExecutiveSummary,
   carryOverOpenItemsFromPreviousReport,
+  checkBoqWarehouseSyncForDate,
   collectActiveLoanedClientEquipment,
   collectRelevantPtwPermits,
   computeManpowerTotals,
@@ -59,6 +60,7 @@ import {
   deriveOverallStatusFromFacts,
   extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
+  extractDailyOutgoingWorkSuggestions,
   extractDailyWeatherLogsForDate,
   generateDailyReportNo,
   getClientRequestStatusLabel,
@@ -221,6 +223,40 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     () => extractDailyMaterialSummary(stockMutations, reportDate, clientLabel),
     [stockMutations, reportDate, clientLabel]
   );
+
+  // AUTO-PULL 2B: Saran baris pekerjaan fisik dari transaksi Barang Keluar hari ini (anti input ganda)
+  const outgoingWorkSuggestions = useMemo(
+    () => extractDailyOutgoingWorkSuggestions(stockMutations, items, reportDate),
+    [stockMutations, items, reportDate]
+  );
+
+  const handlePullOutgoingWork = () => {
+    if (outgoingWorkSuggestions.length === 0) return;
+    setWorkItems((prev) => {
+      const cleaned = prev.filter((w) => w.uraian_pekerjaan.trim() !== '');
+      const existingBoqIds = new Set(cleaned.map((w) => w.boq_item_id).filter(Boolean));
+      const additions: DailyWorkItem[] = [];
+      for (const s of outgoingWorkSuggestions) {
+        if (existingBoqIds.has(s.boqItemId)) continue;
+        additions.push({
+          id: makeId('work-out'),
+          area_zona: s.areaZona,
+          uraian_pekerjaan: s.uraianPekerjaan,
+          boq_item_id: s.boqItemId,
+          kode_boq: s.kodeBoq,
+          realisasi_volume: s.totalQtyKeluar,
+          satuan: s.satuan,
+          progress_persen: 100,
+          status: 'SELESAI',
+        });
+      }
+      return additions.length > 0 ? [...cleaned, ...additions] : prev;
+    });
+    setFeedback({
+      type: 'ok',
+      text: `Berhasil menarik ${outgoingWorkSuggestions.length} pos pekerjaan dari Barang Keluar Gudang (${reportDate}) tanpa memotong stok lagi.`,
+    });
+  };
 
   // AUTO-PULL 3: BOQ Jatah Klien belum tiba, Alat Pinjaman aktif & Izin PTW
   const clientShortageItems = useMemo(
@@ -507,19 +543,37 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
           {/* ================================================================ */}
           {step === 1 && !readOnly && (
             <div className="space-y-3">
-              <div>
-                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-                  <ClipboardList className="h-5 w-5 text-blue-500" />
-                  Apa saja yang dikerjakan hari ini?
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Cukup ketik kegiatan yang dikerjakan di lapangan. Rincian BOQ & volume bersifat opsional.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+                    <ClipboardList className="h-5 w-5 text-blue-500" />
+                    Apa saja yang dikerjakan hari ini?
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Ketik kegiatan lapangan atau tarik 1-klik dari Barang Keluar Gudang hari ini.
+                  </p>
+                </div>
+                {outgoingWorkSuggestions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handlePullOutgoingWork}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                  >
+                    <Package className="h-3.5 w-3.5" />
+                    Tarik dari Barang Keluar ({outgoingWorkSuggestions.length} Pos)
+                  </button>
+                )}
               </div>
 
               <div className="space-y-2">
                 {workItems.map((w, idx) => {
                   const isExpanded = Boolean(expandedWorkIds[w.id]);
+                  const syncInfo = checkBoqWarehouseSyncForDate(
+                    w.boq_item_id,
+                    reportDate,
+                    stockMutations,
+                    items
+                  );
                   return (
                     <div
                       key={w.id}
@@ -569,6 +623,24 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                           </button>
                         )}
                       </div>
+
+                      {/* Lencana Sinkronisasi 2-Arah Pos BOQ <-> Barang Keluar Gudang */}
+                      {syncInfo && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                          {syncInfo.status === 'SINKRON' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Sinkron Gudang · Keluar {syncInfo.qtyKeluarHariIni} {syncInfo.satuan} hari ini
+                              {syncInfo.kodeBoq ? ` (${syncInfo.kodeBoq})` : ''}
+                            </span>
+                          ) : syncInfo.status === 'BELUM_KELUAR_GUDANG' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                              <AlertTriangle className="h-3 w-3" />
+                              Belum tercatat keluar di Gudang hari ini (Stok tersedia: {syncInfo.stokSaatIni} {syncInfo.satuan})
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
 
                       {isExpanded && (
                         <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-slate-200 pt-2.5 sm:grid-cols-12 dark:border-slate-700">

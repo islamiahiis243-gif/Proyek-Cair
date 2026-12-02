@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   carryOverOpenItemsFromPreviousReport,
+  checkBoqWarehouseSyncForDate,
   checkClientRequestMaterialArrived,
   collectActiveLoanedClientEquipment,
   collectOpenClientRequests,
@@ -12,6 +13,7 @@ import {
   evaluateDailyReportRow,
   extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
+  extractDailyOutgoingWorkSuggestions,
   extractDailyWeatherLogsForDate,
   generateDailyReportNo,
   getClientRequestStatusLabel,
@@ -398,4 +400,81 @@ test('11. extractDailyWeatherLogsForDate menarik otomatis catatan hujan per tang
 test('12. getLocalDateIso memformat YYYY-MM-DD sesuai tanggal lokal (anti-geser UTC pagi hari WIB/WITA/WIT)', () => {
   const localMorning = new Date(2026, 11, 2, 6, 15, 0); // 2 Des 2026 06:15 lokal
   assert.equal(getLocalDateIso(localMorning), '2026-12-02');
+});
+
+test('13. Sinkronisasi 2-arah Gudang (Barang Keluar) <-> Pos BOQ Kartu 1 tanpa potong stok ganda', () => {
+  const boqItems: ItemBarang[] = [
+    {
+      id: 'boq-atap',
+      kode_boq: 'I/H/6',
+      nama_barang: 'Atap Spandek 0.35mm',
+      kategori: 'Atap',
+      satuan: 'lembar',
+      qty_boq: 150,
+      is_stock_item: true,
+      has_stock_history: true,
+      qty_tambahan_disetujui: 0,
+      target_kebutuhan_total: 150,
+      qty_masuk_total: 50,
+      qty_keluar_total: 20,
+      qty_pemenuhan_sisa: 130,
+      progress_pemenuhan: 13,
+      status_pemenuhan: 'Dalam pemenuhan',
+      harga_satuan: 300000,
+      stok_saat_ini: 30,
+      stok_minimum: 5,
+      status: 'Tersedia',
+    },
+    {
+      id: 'boq-semen',
+      kode_boq: 'I/B/3',
+      nama_barang: 'Semen Portland',
+      kategori: 'Struktur',
+      satuan: 'sak',
+      qty_boq: 100,
+      is_stock_item: true,
+      has_stock_history: true,
+      qty_tambahan_disetujui: 0,
+      target_kebutuhan_total: 100,
+      qty_masuk_total: 40,
+      qty_keluar_total: 0,
+      qty_pemenuhan_sisa: 100,
+      progress_pemenuhan: 0,
+      status_pemenuhan: 'Belum dipenuhi',
+      harga_satuan: 70000,
+      stok_saat_ini: 40,
+      stok_minimum: 5,
+      status: 'Tersedia',
+    },
+  ];
+  const mutations: MutasiBarang[] = [
+    {
+      id: 'out-1',
+      barang_id: 'boq-atap',
+      nama_barang: 'Atap Spandek 0.35mm',
+      jenis: 'KELUAR',
+      jumlah: 20,
+      satuan: 'lembar',
+      tujuan_keperluan: 'Pemasangan atap kantor',
+      pic_penerima_penyerah: 'Mandor A',
+      tanggal: '2026-12-02T09:00:00Z',
+      stok_sebelum: 50,
+      stok_sesudah: 30,
+    },
+  ];
+
+  // Arah 1: Gudang -> Laporan Harian
+  const suggestions = extractDailyOutgoingWorkSuggestions(mutations, boqItems, '2026-12-02');
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].kodeBoq, 'I/H/6');
+  assert.equal(suggestions[0].totalQtyKeluar, 20);
+
+  // Arah 2: Laporan Harian -> Gudang
+  const synced = checkBoqWarehouseSyncForDate('boq-atap', '2026-12-02', mutations, boqItems);
+  assert.equal(synced?.status, 'SINKRON');
+  assert.equal(synced?.qtyKeluarHariIni, 20);
+
+  const notYetOut = checkBoqWarehouseSyncForDate('boq-semen', '2026-12-02', mutations, boqItems);
+  assert.equal(notYetOut?.status, 'BELUM_KELUAR_GUDANG');
+  assert.equal(notYetOut?.stokSaatIni, 40);
 });
