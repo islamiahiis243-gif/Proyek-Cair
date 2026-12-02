@@ -34,6 +34,7 @@ import { isClientProvidedRemark } from '../lib/stockMutationEngine';
 import { resolveEvalContext, evaluateBoqPos } from '../lib/boqExecutionEngine';
 import { isCashRowExcluded } from '../lib/cashflowEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
+import { evaluateScheduleProgress } from '../lib/scheduleEngine';
 
 interface DashboardViewProps {
   onOpenStockModal: (type?: 'MASUK' | 'KELUAR') => void;
@@ -68,7 +69,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     activeRole,
     rolePermissions,
     canViewFinancials,
+    projectSchedule,
+    dailyProgressReports,
+    projectWeatherLogs,
   } = useApp();
+
+  const scheduleSummary = useMemo(() => {
+    if (!projectSchedule) return null;
+    return evaluateScheduleProgress(
+      projectSchedule,
+      dailyProgressReports,
+      projectWeatherLogs,
+      getLocalDateIso()
+    );
+  }, [projectSchedule, dailyProgressReports, projectWeatherLogs]);
 
   const isViewer = activeRole === 'Viewer/Pengamat';
   const hasFinancialAccess = !isViewer && Boolean(canViewFinancials);
@@ -783,6 +797,90 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Ringkasan Jadwal Induk & Kurva "S" (Aman Multi-POV: tanpa nominal Rp internal) */}
+      {projectSchedule && scheduleSummary && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4" />
+            </div>
+            <div className="text-xs space-y-1 flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-900 dark:text-white">
+                  Jadwal & Kurva "S" Proyek
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                  {scheduleSummary.isBeforeStart
+                    ? 'Pra-Mulai'
+                    : `Minggu ${scheduleSummary.currentWeek} / ${projectSchedule.total_weeks}`}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    scheduleSummary.deviationPct >= 0
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                      : scheduleSummary.deviationPct >= -2
+                      ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
+                      : scheduleSummary.deviationPct >= -5
+                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                      : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
+                  }`}
+                >
+                  {scheduleSummary.statusLabel} ({scheduleSummary.deviationPct >= 0 ? '+' : ''}
+                  {scheduleSummary.deviationPct.toFixed(2)}%)
+                </span>
+              </div>
+              <div className="text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                <span>
+                  Rencana Hari Ini:{' '}
+                  <strong className="font-mono text-blue-700 dark:text-blue-300">
+                    {scheduleSummary.plannedCumPct.toFixed(2)}%
+                  </strong>
+                </span>
+                <span>·</span>
+                <span>
+                  Realisasi Fisik:{' '}
+                  <strong className="font-mono text-emerald-700 dark:text-emerald-300">
+                    {scheduleSummary.actualCumPct.toFixed(2)}%
+                  </strong>
+                </span>
+                {scheduleSummary.activeWbsThisWeek.length > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>
+                      {scheduleSummary.activeWbsThisWeek.length} sub-divisi aktif minggu ini
+                    </span>
+                  </>
+                )}
+              </div>
+              {/* Mini Progress Bar Rencana vs Realisasi */}
+              <div className="relative h-2 w-full max-w-md overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                <div
+                  className="absolute inset-y-0 left-0 rounded-full bg-blue-300/70 dark:bg-blue-500/40"
+                  style={{ width: `${Math.min(100, scheduleSummary.plannedCumPct)}%` }}
+                />
+                <div
+                  className="absolute inset-y-0 left-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                  style={{ width: `${Math.min(100, scheduleSummary.actualCumPct)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                sessionStorage.setItem('proyek_cair_dpr_initial_tab', 'SCHEDULE');
+              } catch {}
+              setCurrentView('daily_progress');
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <span>Buka Kurva "S"</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Ringkasan Komitmen Pengadaan & PO Toko (Khusus Kontraktor / Non-Pengamat dengan Akses Finansial) */}
       {hasFinancialAccess && (procurementSummary.activePoCount > 0 || procurementSummary.needOrderItemsCount > 0) && (

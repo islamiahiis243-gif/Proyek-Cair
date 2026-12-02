@@ -558,6 +558,59 @@ export interface DailyClientRequest {
   dari_carry_over?: boolean;
 }
 
+export interface DailyWbsProgressSnapshot {
+  wbs_code: string;
+  name: string;
+  weight_pct: number;
+  actual_pct: number; // 0..100
+  weighted_pct: number; // (actual_pct / 100) * weight_pct
+}
+
+export interface ProjectScheduleWeek {
+  week: number; // 1..N
+  label: string; // M1..Mn
+  date: string; // YYYY-MM-DD (tanggal awal/patokan minggu)
+}
+
+export interface ProjectScheduleItem {
+  id: string;
+  wbs_code: string; // Mis. 'I.A', 'I.C.1', 'I.D.2.2-5', 'IV.B.1-4'
+  division_code: string; // Mis. 'I. SIPIL', 'II. PLUMBING'
+  name: string;
+  budget_rp: number; // Disembunyikan di UI untuk POV Klien/Viewer
+  weight_pct: number; // Bobot (%) terhadap 100%
+  weekly_weights: Record<string, number>; // { M1: 0.15, M2: 0.15, ... }
+  start_week: number; // 1..N
+  end_week: number; // 1..N
+  is_time_based?: boolean; // True untuk Manpower / Operasional berbasis hari kalender
+  actual_pct: number; // 0..100 progres fisik terkini dikonfirmasi Supervisor/PM
+  actual_updated_at?: string;
+  actual_updated_by?: string;
+}
+
+export interface ProjectSchedule {
+  id: string;
+  workspace_id?: string;
+  project_id: string;
+  title: string;
+  work_name?: string;
+  location?: string;
+  boq_ref?: string;
+  contractor_name?: string;
+  revision: string;
+  start_date: string; // YYYY-MM-DD
+  total_weeks: number;
+  retention_days: number;
+  retention_date?: string | null;
+  total_budget_rp: number;
+  week_dates: ProjectScheduleWeek[];
+  items: ProjectScheduleItem[];
+  created_by?: string;
+  created_by_name?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface DailyProgressReport {
   id: string;
   workspace_id?: string;
@@ -577,6 +630,9 @@ export interface DailyProgressReport {
   next_day_plan: DailyNextPlanItem[];
   photo_attachments: DailyPhotoAttachment[];
   client_requests: DailyClientRequest[];
+  planned_cum_pct?: number | null;
+  actual_cum_pct?: number | null;
+  wbs_progress?: DailyWbsProgressSnapshot[];
   status_dokumen: StatusDokumenWorkflow;
   created_by?: string;
   created_by_name?: string;

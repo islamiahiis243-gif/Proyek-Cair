@@ -40,6 +40,7 @@ import {
   ItemBarang,
   MutasiBarang,
   PhysicalMaterialItem,
+  ProjectSchedule,
   ProjectWeatherLog,
   TenantBranding,
 } from '../types';
@@ -71,10 +72,12 @@ import {
 } from '../lib/dailyProgressEngine';
 import { uploadReceiptFile } from '../lib/receiptStorage';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
+import { evaluateScheduleProgress } from '../lib/scheduleEngine';
 
 interface DailyProgressModalProps {
   existingReports: DailyProgressReport[];
   projectWeatherLogs: ProjectWeatherLog[];
+  projectSchedule?: ProjectSchedule | null;
   editingReport: DailyProgressReport | null;
   readOnly: boolean;
   canAssess: boolean;
@@ -99,6 +102,7 @@ const TOTAL_STEPS = 4;
 export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   existingReports,
   projectWeatherLogs,
+  projectSchedule,
   editingReport,
   readOnly,
   canAssess,
@@ -437,6 +441,14 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     }
   };
 
+  const scheduleEval = useMemo(
+    () =>
+      projectSchedule
+        ? evaluateScheduleProgress(projectSchedule, existingReports, projectWeatherLogs, reportDate)
+        : null,
+    [projectSchedule, existingReports, projectWeatherLogs, reportDate]
+  );
+
   const buildCurrentDraft = (): Omit<
     DailyProgressReport,
     'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'
@@ -458,6 +470,9 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     client_requests: hasClientReqToday
       ? clientRequests.filter((cr) => cr.uraian_permohonan.trim() !== '')
       : [],
+    planned_cum_pct: scheduleEval?.plannedCumPct ?? editingReport?.planned_cum_pct ?? null,
+    actual_cum_pct: scheduleEval?.actualCumPct ?? editingReport?.actual_cum_pct ?? null,
+    wbs_progress: scheduleEval?.wbsSnapshot ?? editingReport?.wbs_progress ?? [],
     status_dokumen: editingReport?.status_dokumen || 'DITERBITKAN',
     created_by_name: editingReport?.created_by_name || actorName,
     diperiksa_oleh: editingReport?.diperiksa_oleh,
@@ -618,6 +633,66 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   </span>
                 ) : null}
               </div>
+
+              {/* Smart Suggestion dari Jadwal Kurva "S" Minggu Aktif */}
+              {!readOnly && scheduleEval && scheduleEval.activeWbsThisWeek.length > 0 && (
+                <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-2.5 dark:border-blue-900/60 dark:bg-blue-950/20">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-blue-800 dark:text-blue-200">
+                    <span>
+                      Saran Jadwal Kurva "S" — Minggu ke-{scheduleEval.currentWeek || 1} (klik untuk tambah kegiatan):
+                    </span>
+                    <span className="font-mono text-[10px]">
+                      Rencana: {scheduleEval.plannedCumPct.toFixed(1)}% · Realisasi: {scheduleEval.actualCumPct.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {scheduleEval.activeWbsThisWeek.slice(0, 8).map((wbs) => {
+                      const label = `${wbs.wbs_code} - ${wbs.name}`;
+                      const alreadyAdded = workItems.some((wi) =>
+                        wi.uraian_pekerjaan.toLowerCase().includes(wbs.name.toLowerCase())
+                      );
+                      return (
+                        <button
+                          key={wbs.id}
+                          type="button"
+                          disabled={alreadyAdded}
+                          onClick={() => {
+                            const emptyIdx = workItems.findIndex((wi) => !wi.uraian_pekerjaan.trim());
+                            if (emptyIdx >= 0) {
+                              setWorkItems((prev) =>
+                                prev.map((x, i) =>
+                                  i === emptyIdx ? { ...x, uraian_pekerjaan: label } : x
+                                )
+                              );
+                            } else {
+                              setWorkItems((prev) => [
+                                ...prev,
+                                {
+                                  id: makeId('w'),
+                                  area_zona: '',
+                                  uraian_pekerjaan: label,
+                                  realisasi_volume: 0,
+                                  satuan: '',
+                                  progress_persen: 0,
+                                  status: 'BERJALAN',
+                                },
+                              ]);
+                            }
+                          }}
+                          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                            alreadyAdded
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : 'border-blue-200 bg-white text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-blue-950/60'
+                          }`}
+                        >
+                          {alreadyAdded ? '✓ ' : '+ '}
+                          {wbs.wbs_code} {wbs.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2">
                 {workItems.map((w, idx) => {

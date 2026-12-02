@@ -1,0 +1,241 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildScheduleFromBoq,
+  computeSuggestedActualPct,
+  evaluateLookAheadMaterialAlerts,
+  evaluateScheduleProgress,
+  expandWbsCodePrefixes,
+  matchBoqItemsToWbs,
+  parseScheduleCsv,
+} from './scheduleEngine';
+import type { ItemBarang, MutasiBarang, ProjectSchedule, PurchaseOrder } from '../types';
+
+const makeItem = (overrides: Partial<ItemBarang> & { id: string; kode_boq: string; nama_barang: string }): ItemBarang => ({
+  kategori: 'Sipil',
+  satuan: 'unit',
+  qty_boq: 10,
+  is_stock_item: true,
+  has_stock_history: false,
+  qty_tambahan_disetujui: 0,
+  target_kebutuhan_total: overrides.qty_boq ?? 10,
+  qty_masuk_total: 0,
+  qty_keluar_total: 0,
+  qty_pemenuhan_sisa: overrides.qty_boq ?? 10,
+  progress_pemenuhan: 0,
+  status_pemenuhan: 'Belum dipenuhi',
+  harga_satuan: 100000,
+  stok_saat_ini: 0,
+  stok_minimum: 0,
+  status: 'Belum Dicatat',
+  ...overrides,
+});
+
+const SAMPLE_CSV = `"TIME SCHEDULE & KURVA ""S"" RENCANA PELAKSANAAN PEKERJAAN",,,,,,,,,,,,,,,,
+Proyek: Pembangunan Office & Trainer Room 250 m² | Kontraktor: CV. Contoh Konstruksi,,,,,,,,,,,,,,,,
+Nama Pekerjaan,Pembangunan Office & Trainer Room (250 m²),,,,,,,,,,,,,,,
+Lokasi Pekerjaan,Area Proyek Utama,,,,,,,,,,,,,,,
+BOQ Ref,rev.03_BOQ,,,,,,,,,,,,,,,
+Pelaksana Konstruksi,CV. Contoh Konstruksi,,,,,,,,,,,,,,,
+Nilai Total Proyek,720000000,,,,,,,,,,,,,,,
+Waktu Pelaksanaan,12 Minggu (3 Bulan); Start: 13-11-26,,,,,,,,,,,,,,,
+Rev.,01,,,,,,,,,,,,,,,
+No.,Uraian Pekerjaan / Sub-Divisi,Jumlah Biaya (Rp),Bobot (%),JADWAL PELAKSANAAN PEKERJAAN (MINGGU KE-),,,,,,,,,,,,Retensi
+,,,,M1,M2,M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,30_D
+I. SIPIL,,,,,,,,,,,,,,,,
+I.A,Pekerjaan Bowplank,2168500,0.30118055,0.15059028,0.15059028,,,,,,,,,,,
+I.B,Pekerjaan Batu Pondasi,12401323,1.72240597,,0.57413532,0.57413532,0.57413532,,,,,,,,,
+I.D.2.2-5,"Plesteran, Acian, Sloof & Kolom",14480133,2.01112958,,,0.33518826,0.33518826,0.33518826,0.33518826,0.33518826,0.33518826,,,,,
+IV. JASA & MANPOWER,,,,,,,,,,,,,,,,
+IV.B.1-4,"Tenaga Kerja Sipil, Plumbing, Electrical, Supervisor",180000000,25,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,2.08333333,
+,,,TIMELINE,2026-11-13,2026-11-20,2026-11-27,2026-12-04,2026-12-11,2026-12-18,2026-12-25,2027-01-01,2027-01-08,2027-01-15,2027-01-22,2027-01-29,2027-02-28`;
+
+test('parseScheduleCsv parses metadata, weeks, quoted commas, and time-based flags accurately', () => {
+  const res = parseScheduleCsv(SAMPLE_CSV);
+  assert.equal(res.success, true);
+  assert.ok(res.draft);
+  assert.equal(res.draft.total_weeks, 12);
+  assert.equal(res.draft.start_date, '2026-11-13');
+  assert.equal(res.draft.retention_date, '2027-02-28');
+  assert.equal(res.draft.retention_days, 30);
+  assert.equal(res.draft.items.length, 4);
+
+  const bowplank = res.draft.items[0];
+  assert.equal(bowplank.wbs_code, 'I.A');
+  assert.equal(bowplank.start_week, 1);
+  assert.equal(bowplank.end_week, 2);
+  assert.equal(bowplank.is_time_based, false);
+
+  const plesteran = res.draft.items[2];
+  assert.equal(plesteran.wbs_code, 'I.D.2.2-5');
+  assert.equal(plesteran.name, 'Plesteran, Acian, Sloof & Kolom');
+  assert.equal(plesteran.start_week, 3);
+  assert.equal(plesteran.end_week, 8);
+
+  const manpower = res.draft.items[3];
+  assert.equal(manpower.wbs_code, 'IV.B.1-4');
+  assert.equal(manpower.is_time_based, true);
+});
+
+test('expandWbsCodePrefixes and matchBoqItemsToWbs handle range codes like I.D.2.2-5', () => {
+  assert.deepEqual(expandWbsCodePrefixes('I.D.2.2-5'), ['I.D.2.2', 'I.D.2.3', 'I.D.2.4', 'I.D.2.5']);
+  const materials: ItemBarang[] = [
+    makeItem({ id: 'm1', kode_boq: 'I.D.2.2.01', nama_barang: 'Semen', satuan: 'zak', qty_boq: 100, harga_satuan: 60000 }),
+    makeItem({ id: 'm2', kode_boq: 'I.D.2.4.01', nama_barang: 'Pasir', satuan: 'm3', qty_boq: 20, harga_satuan: 300000 }),
+    makeItem({ id: 'm3', kode_boq: 'I.H.01', nama_barang: 'Spandek', satuan: 'lbr', qty_boq: 50, harga_satuan: 120000, kategori: 'Atap' }),
+  ];
+  const matched = matchBoqItemsToWbs('I.D.2.2-5', materials);
+  assert.equal(matched.length, 2);
+  assert.deepEqual(matched.map((m) => m.id), ['m1', 'm2']);
+});
+
+test('computeSuggestedActualPct uses warehouse KELUAR ratio for physical WBS and calendar days for time-based WBS', () => {
+  const schedule: ProjectSchedule = {
+    id: 'sch-1',
+    project_id: 'prj-1',
+    title: 'Jadwal Uji',
+    revision: '01',
+    start_date: '2026-11-13',
+    total_weeks: 12,
+    retention_days: 30,
+    total_budget_rp: 100000000,
+    week_dates: Array.from({ length: 12 }, (_, i) => ({
+      week: i + 1,
+      label: `M${i + 1}`,
+      date: `2026-11-${String(13 + i * 7).padStart(2, '0')}`,
+    })),
+    items: [
+      {
+        id: 'w1',
+        wbs_code: 'I.B',
+        division_code: 'I. SIPIL',
+        name: 'Batu Pondasi',
+        budget_rp: 12000000,
+        weight_pct: 50,
+        weekly_weights: { M2: 25, M3: 25 },
+        start_week: 2,
+        end_week: 3,
+        is_time_based: false,
+        actual_pct: 0,
+      },
+      {
+        id: 'w2',
+        wbs_code: 'IV.B.1-4',
+        division_code: 'IV. JASA',
+        name: 'Tenaga Kerja',
+        budget_rp: 12000000,
+        weight_pct: 50,
+        weekly_weights: { M1: 25, M2: 25 },
+        start_week: 1,
+        end_week: 2,
+        is_time_based: true,
+        actual_pct: 0,
+      },
+    ],
+  };
+
+  const materials: ItemBarang[] = [
+    makeItem({ id: 'm1', kode_boq: 'I.B.01', nama_barang: 'Batu Kali', satuan: 'm3', qty_boq: 10, harga_satuan: 250000 }),
+  ];
+  const txs: MutasiBarang[] = [
+    {
+      id: 't1',
+      barang_id: 'm1',
+      nama_barang: 'Batu Kali',
+      jenis: 'KELUAR',
+      jumlah: 6,
+      satuan: 'm3',
+      tujuan_keperluan: 'Pondasi',
+      pic_penerima_penyerah: 'Mandor',
+      tanggal: '2026-11-21',
+      stok_sebelum: 10,
+      stok_sesudah: 4,
+      status_dokumen: 'DITERBITKAN',
+    },
+  ];
+
+  const physSug = computeSuggestedActualPct(schedule.items[0], materials, txs, '2026-11-20', schedule);
+  assert.equal(physSug.basis, 'GUDANG_KELUAR');
+  assert.equal(physSug.suggestedPct, 60);
+
+  const timeSug = computeSuggestedActualPct(schedule.items[1], materials, txs, '2026-11-20', schedule);
+  assert.equal(timeSug.basis, 'HARI_KALENDER');
+  assert.equal(timeSug.suggestedPct, 50); // 7 dari 14 hari
+});
+
+test('evaluateScheduleProgress interpolates planned S-curve, computes weighted actual & deviation', () => {
+  const parsed = parseScheduleCsv(SAMPLE_CSV);
+  assert.ok(parsed.draft);
+  const schedule: ProjectSchedule = {
+    id: 'sch-2',
+    project_id: 'prj-1',
+    ...parsed.draft,
+    items: parsed.draft.items.map((it) =>
+      it.wbs_code === 'I.A' ? { ...it, actual_pct: 100 } : it
+    ),
+  };
+
+  const ev = evaluateScheduleProgress(schedule, [], [], '2026-11-19');
+  assert.equal(ev.currentWeek, 1);
+  assert.equal(ev.actualCumPct, 0.3); // 100% * 0.3012%
+  assert.ok(ev.plannedCumPct > 0);
+  assert.equal(ev.curvePoints.length, 12);
+  assert.ok(ev.activeWbsThisWeek.some((w) => w.wbs_code === 'IV.B.1-4'));
+});
+
+test('evaluateLookAheadMaterialAlerts detects unordered materials within 2 weeks horizon', () => {
+  const schedule: ProjectSchedule = {
+    id: 'sch-3',
+    project_id: 'prj-1',
+    title: 'Jadwal',
+    revision: '01',
+    start_date: '2026-11-13',
+    total_weeks: 6,
+    retention_days: 30,
+    total_budget_rp: 50000000,
+    week_dates: [
+      { week: 1, label: 'M1', date: '2026-11-13' },
+      { week: 2, label: 'M2', date: '2026-11-20' },
+      { week: 3, label: 'M3', date: '2026-11-27' },
+      { week: 4, label: 'M4', date: '2026-12-04' },
+      { week: 5, label: 'M5', date: '2026-12-11' },
+      { week: 6, label: 'M6', date: '2026-12-18' },
+    ],
+    items: [
+      {
+        id: 'w-atap',
+        wbs_code: 'I.H',
+        division_code: 'I. SIPIL',
+        name: 'Atap Spandek',
+        budget_rp: 50000000,
+        weight_pct: 100,
+        weekly_weights: { M3: 50, M4: 50 },
+        start_week: 3,
+        end_week: 4,
+        actual_pct: 0,
+      },
+    ],
+  };
+
+  const materials: ItemBarang[] = [
+    makeItem({ id: 'm-atap', kode_boq: 'I.H.01', nama_barang: 'Spandek 0.35mm', satuan: 'lbr', qty_boq: 100, harga_satuan: 120000, kategori: 'Atap' }),
+  ];
+  const alerts = evaluateLookAheadMaterialAlerts(schedule, materials, [], [] as PurchaseOrder[], '2026-11-20', 2);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].wbsCode, 'I.H');
+  assert.equal(alerts[0].missingItemCount, 1);
+  assert.equal(alerts[0].daysUntilStart, 7);
+});
+
+test('buildScheduleFromBoq generates normalized 100% schedule from multi-tenant BOQ', () => {
+  const materials: ItemBarang[] = [
+    makeItem({ id: '1', kode_boq: 'I.A.01', nama_barang: 'Bowplank', satuan: 'm', qty_boq: 10, harga_satuan: 100000, kategori: 'Sipil - Bowplank' }),
+    makeItem({ id: '2', kode_boq: 'II.01', nama_barang: 'Pipa PVC', satuan: 'btg', qty_boq: 30, harga_satuan: 100000, kategori: 'Plumbing' }),
+  ];
+  const built = buildScheduleFromBoq(materials, '2026-12-01', 8, 30);
+  assert.equal(built.total_weeks, 8);
+  assert.equal(built.items.length, 2);
+  assert.equal(built.total_budget_rp, 4000000);
+  const sumWeight = built.items.reduce((s, it) => s + it.weight_pct, 0);
+  assert.equal(Math.round(sumWeight), 100);
+});

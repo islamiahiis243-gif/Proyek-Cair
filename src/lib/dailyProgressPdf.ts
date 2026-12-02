@@ -145,6 +145,25 @@ export async function generateDailyProgressPDF(
   doc.text(summaryLines, 14, y);
   y += summaryLines.length * 4.2 + 4;
 
+  // Ringkasan Baseline Kurva "S" vs Realisasi (jika tersedia)
+  if (typeof report.planned_cum_pct === 'number' || typeof report.actual_cum_pct === 'number') {
+    const planned = Number(report.planned_cum_pct ?? 0);
+    const actual = Number(report.actual_cum_pct ?? 0);
+    const dev = Math.round((actual - planned) * 100) / 100;
+    doc.setFillColor(240, 253, 244);
+    doc.setDrawColor(167, 243, 208);
+    doc.roundedRect(14, y, pageWidth - 28, 10, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(22, 101, 52);
+    doc.text(
+      `Progres Kurva "S":   Rencana Kumulatif: ${planned.toFixed(2)}%   |   Realisasi Fisik: ${actual.toFixed(2)}%   |   Deviasi: ${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%`,
+      17,
+      y + 6.2
+    );
+    y += 14;
+  }
+
   // ============================================================================
   // POIN #3: CAPAIAN PEKERJAAN FISIK (TERTAUT BOQ)
   // ============================================================================

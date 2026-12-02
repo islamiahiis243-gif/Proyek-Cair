@@ -18,6 +18,7 @@ import {
   CloudRain,
   Sun,
   Trash2,
+  TrendingUp,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -41,11 +42,15 @@ import {
 } from '../lib/dailyProgressEngine';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
 import { DailyProgressModal } from './DailyProgressModal';
+import { ScheduleCurvePanel } from './ScheduleCurvePanel';
 
 export const DailyProgressView: React.FC = () => {
   const {
     dailyProgressReports,
     projectWeatherLogs,
+    projectSchedule,
+    saveProjectSchedule,
+    updateScheduleWbsProgress,
     dailyProgressKpi,
     saveDailyProgressReport,
     advanceDailyProgressWorkflow,
@@ -59,6 +64,7 @@ export const DailyProgressView: React.FC = () => {
     items,
     physicalMaterials,
     stockMutations,
+    purchaseOrders,
     tenantBranding,
     activeProjectId,
     activeRole,
@@ -66,7 +72,16 @@ export const DailyProgressView: React.FC = () => {
     user,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'REPORTS' | 'CLIENT_REQUESTS' | 'WEATHER'>('REPORTS');
+  const [activeTab, setActiveTab] = useState<'REPORTS' | 'SCHEDULE' | 'CLIENT_REQUESTS' | 'WEATHER'>(() => {
+    try {
+      const requested = sessionStorage.getItem('proyek_cair_dpr_initial_tab');
+      if (requested === 'SCHEDULE' || requested === 'WEATHER' || requested === 'CLIENT_REQUESTS') {
+        sessionStorage.removeItem('proyek_cair_dpr_initial_tab');
+        return requested;
+      }
+    } catch {}
+    return 'REPORTS';
+  });
   const [rainFormDate, setRainFormDate] = useState(() => getLocalDateIso());
   const [rainStart, setRainStart] = useState('07:00');
   const [rainEnd, setRainEnd] = useState('08:00');
@@ -430,6 +445,18 @@ export const DailyProgressView: React.FC = () => {
             }`}
           >
             Daftar Laporan Harian ({dailyProgressKpi.totalReports})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('SCHEDULE')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'SCHEDULE'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <TrendingUp className="h-3.5 w-3.5" />
+            <span>Jadwal & Kurva "S"</span>
           </button>
           <button
             type="button"
@@ -1068,11 +1095,32 @@ export const DailyProgressView: React.FC = () => {
         </div>
       )}
 
+      {/* Tab Jadwal Induk & Kurva "S" */}
+      {activeTab === 'SCHEDULE' && (
+        <ScheduleCurvePanel
+          schedule={projectSchedule}
+          dailyReports={dailyProgressReports}
+          weatherLogs={projectWeatherLogs}
+          materials={items}
+          transactions={stockMutations}
+          purchaseOrders={purchaseOrders}
+          isClientViewer={isViewer}
+          canUpdateProgress={!isViewer && activeRole !== 'Clerk'}
+          canManageSchedule={!isViewer}
+          projectName={tenantBranding.projectName}
+          contractorName={tenantBranding.contractorName}
+          onSaveSchedule={saveProjectSchedule}
+          onUpdateWbsProgress={updateScheduleWbsProgress}
+          onNotify={showToast}
+        />
+      )}
+
       {/* Conditionally mounted 13-point composer/detail modal */}
       {modalOpen && (
         <DailyProgressModal
           existingReports={dailyProgressReports}
           projectWeatherLogs={projectWeatherLogs}
+          projectSchedule={projectSchedule}
           editingReport={editingReport}
           readOnly={modalReadOnly}
           canAssess={!isViewer && activeRole !== 'Clerk'}

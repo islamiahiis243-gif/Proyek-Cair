@@ -31,6 +31,8 @@ import {
   DailyWeatherCondition,
   DailyWeatherImpact,
   ProjectWeatherLog,
+  ProjectSchedule,
+  ProjectScheduleItem,
 } from '../types';
 import {
   DailyProgressKpiSummary,
@@ -198,6 +200,13 @@ interface AppContextType {
   projectReceipts: ProjectReceipt[];
   dailyProgressReports: DailyProgressReport[];
   projectWeatherLogs: ProjectWeatherLog[];
+  projectSchedule: ProjectSchedule | null;
+  saveProjectSchedule: (
+    draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
+  ) => Promise<{ success: boolean; message: string }>;
+  updateScheduleWbsProgress: (
+    updatedItems: ProjectScheduleItem[]
+  ) => Promise<{ success: boolean; message: string }>;
   dailyProgressKpi: DailyProgressKpiSummary;
   startRainWeatherLog: (params?: {
     kondisi?: DailyWeatherCondition;
@@ -564,6 +573,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [projectReceipts, setProjectReceipts] = useState<ProjectReceipt[]>([]);
   const [dailyProgressReports, setDailyProgressReports] = useState<DailyProgressReport[]>([]);
   const [projectWeatherLogs, setProjectWeatherLogs] = useState<ProjectWeatherLog[]>([]);
+  const [projectSchedule, setProjectSchedule] = useState<ProjectSchedule | null>(null);
 
   const cashWriteAccess = appMode === 'IMPERSONATE'
     ? rolePermissions.canIssue
@@ -1191,6 +1201,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         next_day_plan: Array.isArray(r.next_day_plan) ? r.next_day_plan : [],
         photo_attachments: Array.isArray(r.photo_attachments) ? r.photo_attachments : [],
         client_requests: Array.isArray(r.client_requests) ? r.client_requests : [],
+        planned_cum_pct: r.planned_cum_pct != null ? Number(r.planned_cum_pct) : null,
+        actual_cum_pct: r.actual_cum_pct != null ? Number(r.actual_cum_pct) : null,
+        wbs_progress: Array.isArray(r.wbs_progress) ? r.wbs_progress : [],
         status_dokumen: (r.status_dokumen as StatusDokumenWorkflow) || 'DITERBITKAN',
         created_by: r.created_by || undefined,
         created_by_name: r.created_by_name || undefined,
@@ -1237,6 +1250,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updated_at: w.updated_at || undefined,
         }))
       );
+    }
+
+    // Muat Jadwal Induk & Kurva "S" proyek langsung dari Supabase (100% live cloud, multi-tenant)
+    const { data: schRow, error: schErr } = await client
+      .from('project_schedules')
+      .select('*')
+      .eq('project_id', activeProjectId)
+      .maybeSingle();
+
+    if (schErr || !schRow) {
+      setProjectSchedule(null);
+    } else {
+      setProjectSchedule({
+        id: schRow.id,
+        workspace_id: schRow.workspace_id || undefined,
+        project_id: schRow.project_id,
+        title: schRow.title || 'Time Schedule & Kurva S',
+        work_name: schRow.work_name || undefined,
+        location: schRow.location || undefined,
+        boq_ref: schRow.boq_ref || undefined,
+        contractor_name: schRow.contractor_name || undefined,
+        revision: schRow.revision || '01',
+        start_date: String(schRow.start_date || '').slice(0, 10),
+        total_weeks: Number(schRow.total_weeks) || 12,
+        retention_days: Number(schRow.retention_days ?? 30),
+        retention_date: schRow.retention_date ? String(schRow.retention_date).slice(0, 10) : null,
+        total_budget_rp: Number(schRow.total_budget_rp) || 0,
+        week_dates: Array.isArray(schRow.week_dates) ? schRow.week_dates : [],
+        items: Array.isArray(schRow.items) ? schRow.items : [],
+        created_by: schRow.created_by || undefined,
+        created_by_name: schRow.created_by_name || undefined,
+        created_at: schRow.created_at || undefined,
+        updated_at: schRow.updated_at || undefined,
+      });
     }
 
     setDataError(null);
@@ -3040,6 +3087,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         next_day_plan: input.next_day_plan || [],
         photo_attachments: input.photo_attachments || [],
         client_requests: input.client_requests || [],
+        planned_cum_pct: input.planned_cum_pct ?? null,
+        actual_cum_pct: input.actual_cum_pct ?? null,
+        wbs_progress: input.wbs_progress || [],
         status_dokumen: input.status_dokumen || 'DITERBITKAN',
         created_by: user.id || null,
         created_by_name: input.created_by_name || actorName,
@@ -3374,6 +3424,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeRole]
   );
 
+  const saveProjectSchedule = useCallback(
+    async (
+      draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
+    ): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Klien/Pengamat tidak dapat mengubah jadwal induk proyek.' };
+      }
+      if (!activeProjectId) {
+        return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      try {
+        const { error } = await client
+          .from('project_schedules')
+          .upsert(
+            {
+              workspace_id: activeWorkspaceId || null,
+              project_id: activeProjectId,
+              title: draft.title || 'Time Schedule & Kurva S',
+              work_name: draft.work_name || null,
+              location: draft.location || null,
+              boq_ref: draft.boq_ref || null,
+              contractor_name: draft.contractor_name || null,
+              revision: draft.revision || '01',
+              start_date: draft.start_date,
+              total_weeks: draft.total_weeks,
+              retention_days: draft.retention_days ?? 30,
+              retention_date: draft.retention_date || null,
+              total_budget_rp: draft.total_budget_rp || 0,
+              week_dates: draft.week_dates || [],
+              items: draft.items || [],
+              created_by: user.id || null,
+              created_by_name: user.name || activeRole || 'Pelaksana',
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'project_id' }
+          );
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Jadwal Induk & Kurva "S" berhasil disimpan.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal menyimpan jadwal proyek.' };
+      }
+    },
+    [activeRole, activeProjectId, activeWorkspaceId, user]
+  );
+
+  const updateScheduleWbsProgress = useCallback(
+    async (updatedItems: ProjectScheduleItem[]): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Klien/Pengamat tidak dapat mengubah progres fisik WBS.' };
+      }
+      if (!projectSchedule) {
+        return { success: false, message: 'Jadwal induk belum tersedia untuk proyek ini.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      const nowIso = new Date().toISOString();
+      const actorName = user.name || activeRole || 'Pengawas';
+      const stamped = updatedItems.map((it) => ({
+        ...it,
+        actual_pct: Math.max(0, Math.min(100, Number(it.actual_pct || 0))),
+        actual_updated_at: nowIso,
+        actual_updated_by: actorName,
+      }));
+
+      try {
+        const { error } = await client
+          .from('project_schedules')
+          .update({
+            items: stamped,
+            updated_at: nowIso,
+          })
+          .eq('id', projectSchedule.id);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Realisasi progres Kurva "S" berhasil diperbarui.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal memperbarui progres Kurva "S".' };
+      }
+    },
+    [activeRole, projectSchedule, user]
+  );
+
   const pendingApprovalCount =
     pendingStockApprovalCount +
     pendingCashApprovalCount +
@@ -3415,6 +3552,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         projectReceipts,
         dailyProgressReports,
         projectWeatherLogs,
+        projectSchedule,
+        saveProjectSchedule,
+        updateScheduleWbsProgress,
         dailyProgressKpi,
         pendingDailyProgressApprovalCount,
         saveDailyProgressReport,
