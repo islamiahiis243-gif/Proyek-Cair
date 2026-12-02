@@ -129,7 +129,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
         }
       }
     } catch {}
-    return null; // default: posisi existing (bottom-right)
+    return null; // default: posisi kiri bawah (di atas tombol bawah sidebar)
   });
 
   const [isWidgetCollapsed, setIsWidgetCollapsed] = useState<boolean>(() => {
@@ -1288,7 +1288,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
         onPointerDown={handlePointerDown}
         style={widgetPosition ? { left: `${widgetPosition.x}px`, top: `${widgetPosition.y}px` } : undefined}
         className={`${
-          widgetPosition ? 'fixed' : 'fixed bottom-5 right-5 z-40 sm:bottom-6 sm:right-6'
+          widgetPosition ? 'fixed' : 'fixed bottom-4 left-3 md:bottom-20 md:left-2.5'
         } z-40 flex items-center select-none touch-none ${
           isDragging ? 'cursor-grabbing scale-105 opacity-95 ring-2 ring-white/60 shadow-2xl' : 'cursor-grab'
         }`}
