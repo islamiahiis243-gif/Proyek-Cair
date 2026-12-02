@@ -15,7 +15,8 @@ import {
   Camera,
   Trash2,
   XCircle,
-  ArrowLeft
+  ArrowLeft,
+  ArrowRight
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getSupabaseClient, resolveMyActiveContext } from '../lib/supabase';
@@ -83,6 +84,7 @@ export const CompanyConsole: React.FC = () => {
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [projectQaStep, setProjectQaStep] = useState<1 | 2 | 3>(1);
   const [isLogoModalOpen, setIsLogoModalOpen] = useState(false);
   const [isSavingLogo, setIsSavingLogo] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<{
@@ -344,15 +346,47 @@ export const CompanyConsole: React.FC = () => {
         if (!changeResult.error) setProfileChanges(changeResult.data || []);
       }
     } catch (e: any) {
-      setError(e?.message || 'Gagal memperbarui workspace.');
+      setError(e?.message || 'Gagal memperbarui ruang kerja perusahaan.');
+    }
+  };
+
+  const handleNextProjectQaStep = () => {
+    setError('');
+    if (projectQaStep === 1) {
+      const code = projectCode.trim().toUpperCase();
+      const name = projectName.trim();
+      if (!/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) {
+        setError('Kode Proyek harus 2–40 karakter: huruf kapital, angka, garis bawah, atau tanda hubung.');
+        return;
+      }
+      if (projects.some(p => p.project_code.toUpperCase() === code)) {
+        setError('Kode Proyek sudah digunakan pada Ruang Kerja Perusahaan ini.');
+        return;
+      }
+      if (name.length < 2 || name.length > 160) {
+        setError('Nama Proyek harus 2–160 karakter.');
+        return;
+      }
+      setProjectQaStep(2);
+    } else if (projectQaStep === 2) {
+      const client = clientName.trim();
+      if (client.length < 2 || client.length > 200) {
+        setError('Nama klien harus 2–200 karakter.');
+        return;
+      }
+      setProjectQaStep(3);
     }
   };
 
   const createProject = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    if (projectQaStep < 3) {
+      handleNextProjectQaStep();
+      return;
+    }
     if (!adminWorkspaceIds.includes(workspaceId)) {
-      setError('Akses Company Super Admin tidak terverifikasi untuk workspace ini.');
+      setError('Akses Admin Utama Perusahaan tidak terverifikasi untuk ruang kerja ini.');
       return;
     }
     const code = projectCode.trim().toUpperCase();
@@ -390,6 +424,7 @@ export const CompanyConsole: React.FC = () => {
       if (rpcError) throw rpcError;
       await loadProjects(workspaceId);
       setProjectCode(''); setProjectName(''); setDescription(''); setClientName(''); setCommercialReference('');
+      setProjectQaStep(1);
       setNotice('Proyek baru dan hubungan klien berhasil didaftarkan.');
     } catch (e: any) {
       setError(e?.message || 'Proyek belum dapat dibuat. Periksa data kembali.');
@@ -430,7 +465,7 @@ export const CompanyConsole: React.FC = () => {
       });
       if (rpcErr) throw rpcErr;
       setCompanyLegalName(''); setProfileNpwp(''); setChangeNpwp(false); setProfileReason('');
-      setNotice('Permohonan perubahan profil perusahaan telah dikirim ke Platform Super Admin. Ref: ' + String(data).slice(0, 8).toUpperCase());
+      setNotice('Permohonan perubahan profil perusahaan telah dikirim ke Pengelola Platform. Ref: ' + String(data).slice(0, 8).toUpperCase());
       await refresh();
     } catch (e: any) {
       setError(e?.message || 'Permohonan perubahan profil gagal dikirim.');
@@ -487,13 +522,13 @@ export const CompanyConsole: React.FC = () => {
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">Konsol Perusahaan (CSA)</h1>
+              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">Konsol Perusahaan</h1>
               <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                ADMIN
+                ADMIN UTAMA
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Tata kelola tenant resmi, penerbitan undangan tim (RFIN-B), dan manajemen proyek.
+              Tata kelola perusahaan resmi, penerbitan undangan tim (RFIN-B), dan manajemen proyek.
             </p>
           </div>
         </div>
@@ -589,7 +624,7 @@ export const CompanyConsole: React.FC = () => {
         <div className="grid min-h-64 place-items-center text-sm text-slate-500">
           <div className="flex flex-col items-center gap-3">
             <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-            <p className="font-medium">Memverifikasi keanggotaan Company Super Admin…</p>
+            <p className="font-medium">Memverifikasi keanggotaan Admin Utama Perusahaan…</p>
           </div>
         </div>
       ) : !workspaces.length ? (
@@ -597,15 +632,15 @@ export const CompanyConsole: React.FC = () => {
           <ShieldAlert className="mx-auto h-10 w-10 text-slate-400" />
           <h2 className="mt-3 font-semibold text-base">Ruang Kerja Perusahaan belum tersedia</h2>
           <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
-            Akun ini belum memiliki Ruang Kerja Perusahaan aktif. Silakan ajukan pendaftaran perusahaan atau hubungi Platform Super Admin.
+            Akun ini belum memiliki Ruang Kerja Perusahaan aktif. Silakan ajukan pendaftaran perusahaan atau hubungi Pengelola Platform.
           </p>
         </section>
       ) : !canAdmin ? (
         <section className="rounded-2xl border border-amber-300 bg-amber-50 p-8 text-center dark:border-amber-900/60 dark:bg-amber-950/20">
           <ShieldAlert className="mx-auto h-10 w-10 text-amber-600" />
-          <h2 className="mt-3 font-semibold text-base text-amber-900 dark:text-amber-200">Akses Company Super Admin Diperlukan</h2>
+          <h2 className="mt-3 font-semibold text-base text-amber-900 dark:text-amber-200">Akses Admin Utama Perusahaan Diperlukan</h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
-            Konsol Perusahaan hanya dapat diakses oleh pemegang kursi Company Super Admin resmi yang telah mengklaim undangan RFIN-A.
+            Konsol Perusahaan hanya dapat diakses oleh pemegang kursi Admin Utama Perusahaan resmi yang telah mengklaim undangan RFIN-A.
           </p>
         </section>
       ) : (
@@ -618,14 +653,14 @@ export const CompanyConsole: React.FC = () => {
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <span className="text-[11px] font-bold tracking-wider text-blue-600 dark:text-blue-400 uppercase">
-                      Perusahaan / Tenant Aktif
+                      Perusahaan Aktif
                     </span>
                     <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">
                       {activeWorkspace?.name || currentCompanyLegalName || 'Perusahaan'}
                     </h2>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                       <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                      Status Administrator: <b>Company Super Admin Terverifikasi</b>
+                      Status Administrator: <b>Admin Utama Perusahaan Terverifikasi</b>
                     </p>
                   </div>
 
@@ -918,73 +953,201 @@ export const CompanyConsole: React.FC = () => {
                     </p>
                   </div>
 
-                  <form onSubmit={createProject} className="space-y-3 text-xs">
-                    <div>
-                      <label className="block font-medium mb-1">Kode Proyek *</label>
-                      <input
-                        required
-                        maxLength={40}
-                        value={projectCode}
-                        onChange={e => setProjectCode(e.target.value.toUpperCase())}
-                        placeholder="Contoh: PRJ-01"
-                        className="w-full rounded-lg border border-slate-300 bg-white p-2.5 uppercase dark:border-slate-700 dark:bg-slate-950 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Nama Proyek Operasional *</label>
-                      <input
-                        required
-                        minLength={2}
-                        maxLength={160}
-                        value={projectName}
-                        onChange={e => setProjectName(e.target.value)}
-                        placeholder="Contoh: Pembangunan Gedung Kantor Proyek"
-                        className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Deskripsi Proyek (Opsional)</label>
-                      <textarea
-                        maxLength={2000}
-                        rows={2}
-                        value={description}
-                        onChange={e => setDescription(e.target.value)}
-                        placeholder="Ringkasan lingkup pekerjaan"
-                        className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
-                      />
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                      <div>
-                        <label className="block font-medium mb-1">Nama Klien / Pemberi Kerja *</label>
-                        <input
-                          required
-                          minLength={2}
-                          maxLength={200}
-                          value={clientName}
-                          onChange={e => setClientName(e.target.value)}
-                          placeholder="Contoh: PT Pemilik Proyek Utama"
-                          className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
-                        />
+                  <form onSubmit={createProject} className="space-y-4 text-xs">
+                    {/* Indikator Langkah QA Cards */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-blue-700 dark:text-blue-300">
+                          Langkah {projectQaStep} dari 3 —{' '}
+                          {projectQaStep === 1
+                            ? 'Identitas Proyek'
+                            : projectQaStep === 2
+                            ? 'Klien & Kontrak'
+                            : 'Ringkasan & Simpan'}
+                        </span>
+                        <span className="text-slate-400">{Math.round((projectQaStep / 3) * 100)}%</span>
                       </div>
-                      <div>
-                        <label className="block font-medium mb-1">Referensi Kontrak / SPK (Opsional)</label>
-                        <input
-                          maxLength={200}
-                          value={commercialReference}
-                          onChange={e => setCommercialReference(e.target.value)}
-                          placeholder="Nomor kontrak atau surat perintah kerja"
-                          className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
-                        />
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {([1, 2, 3] as const).map((s) => (
+                          <div
+                            key={s}
+                            className={`h-1.5 rounded-full transition-colors ${
+                              s <= projectQaStep
+                                ? 'bg-blue-600 dark:bg-blue-400'
+                                : 'bg-slate-200 dark:bg-slate-800'
+                            }`}
+                          />
+                        ))}
                       </div>
                     </div>
 
-                    <button
-                      disabled={busy || !canAdmin}
-                      className="w-full mt-2 rounded-lg bg-blue-600 px-4 py-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-sm"
-                    >
-                      {busy ? 'Menyimpan…' : 'Simpan Proyek & Hubungan Klien'}
-                    </button>
+                    {projectQaStep === 1 && (
+                      <div className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-3.5">
+                        <div>
+                          <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            Apa kode dan nama proyek yang akan didaftarkan?
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Kode proyek dipakai sebagai penanda unik dokumen dan nomor arsip.
+                          </p>
+                        </div>
+                        <div>
+                          <label className="block font-medium mb-1">Kode Proyek *</label>
+                          <input
+                            required
+                            maxLength={40}
+                            value={projectCode}
+                            onChange={e => {
+                              setError('');
+                              setProjectCode(e.target.value.toUpperCase());
+                            }}
+                            placeholder="Contoh: PRJ-01"
+                            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 uppercase dark:border-slate-700 dark:bg-slate-950 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-medium mb-1">Nama Proyek Operasional *</label>
+                          <input
+                            required
+                            minLength={2}
+                            maxLength={160}
+                            value={projectName}
+                            onChange={e => {
+                              setError('');
+                              setProjectName(e.target.value);
+                            }}
+                            placeholder="Contoh: Pembangunan Gedung Kantor Proyek"
+                            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-medium mb-1">Deskripsi Proyek (Opsional)</label>
+                          <textarea
+                            maxLength={2000}
+                            rows={2}
+                            value={description}
+                            onChange={e => setDescription(e.target.value)}
+                            placeholder="Ringkasan lingkup pekerjaan"
+                            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {projectQaStep === 2 && (
+                      <div className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-3.5">
+                        <div>
+                          <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            Siapa klien atau pemberi kerja utama proyek ini?
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Nama klien otomatis tampil pada kop laporan dan pemisahan jatah material klien.
+                          </p>
+                        </div>
+                        <div>
+                          <label className="block font-medium mb-1">Nama Klien / Pemberi Kerja *</label>
+                          <input
+                            required
+                            minLength={2}
+                            maxLength={200}
+                            value={clientName}
+                            onChange={e => {
+                              setError('');
+                              setClientName(e.target.value);
+                            }}
+                            placeholder="Contoh: PT Pemilik Proyek Utama"
+                            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-medium mb-1">Referensi Kontrak / SPK (Opsional)</label>
+                          <input
+                            maxLength={200}
+                            value={commercialReference}
+                            onChange={e => setCommercialReference(e.target.value)}
+                            placeholder="Nomor kontrak atau surat perintah kerja"
+                            className="w-full rounded-lg border border-slate-300 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {projectQaStep === 3 && (
+                      <div className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-3.5">
+                        <div>
+                          <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                            Periksa kembali sebelum mendaftarkan proyek baru
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Proyek akan langsung tersedia untuk penugasan tim dan impor Master BOQ.
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Kode Proyek</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white">{projectCode.trim().toUpperCase()}</span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Nama Proyek</span>
+                            <span className="font-bold text-slate-900 dark:text-white text-right">{projectName.trim()}</span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Klien Utama</span>
+                            <span className="font-semibold text-blue-700 dark:text-blue-300 text-right">{clientName.trim()}</span>
+                          </div>
+                          {commercialReference.trim() && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-slate-500">No. Kontrak / SPK</span>
+                              <span className="text-slate-800 dark:text-slate-200 text-right">{commercialReference.trim()}</span>
+                            </div>
+                          )}
+                          {description.trim() && (
+                            <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300">
+                              {description.trim()}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      {projectQaStep > 1 ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setError('');
+                            setProjectQaStep((s) => (s - 1) as 1 | 2 | 3);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Kembali</span>
+                        </button>
+                      ) : (
+                        <div />
+                      )}
+
+                      {projectQaStep < 3 ? (
+                        <button
+                          type="button"
+                          disabled={busy || !canAdmin}
+                          onClick={handleNextProjectQaStep}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-sm cursor-pointer"
+                        >
+                          <span>Lanjut</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={busy || !canAdmin}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-sm cursor-pointer"
+                        >
+                          {busy ? 'Menyimpan…' : 'Simpan Proyek & Hubungan Klien'}
+                        </button>
+                      )}
+                    </div>
                   </form>
                 </section>
 

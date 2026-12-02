@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { AvatarCropperModal } from './AvatarCropperModal';
 import {
   getGeminiApiKey,
@@ -296,7 +297,7 @@ export const SettingsView: React.FC = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(activeProject.project_code || activeProject.name || 'project').replace(/[^a-z0-9_-]+/gi, '-')}-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `${(activeProject.project_code || activeProject.name || 'project').replace(/[^a-z0-9_-]+/gi, '-')}-backup-${getLocalDateIso()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

@@ -13,6 +13,8 @@ import {
   Loader2,
   Receipt,
   Paperclip,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 import { MetodePembayaran, MutasiKas } from '../types';
 import { UnreconciledStockReceiptItem } from '../lib/cashflowEngine';
@@ -47,6 +49,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
   onSuccessNotice,
   onComplete,
 }) => {
+  const [qaStep, setQaStep] = useState<1 | 2 | 3>(1);
   const [tanggal, setTanggal] = useState<string>(() => getLocalDateIso());
   const [pic, setPic] = useState<string>(defaultPicName || '');
   const [paymentMethod, setPaymentMethod] = useState<MetodePembayaran>('TRANSFER');
@@ -57,6 +60,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
 
   useEffect(() => {
     if (!isOpen) return;
+    setQaStep(1);
     setTanggal(getLocalDateIso());
     setPic(defaultPicName || '');
     setPaymentMethod('TRANSFER');
@@ -73,6 +77,29 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
 
   if (!isOpen) return null;
 
+  const handleNextQaStep = () => {
+    setErrorMessage('');
+    if (qaStep === 1) {
+      if (evalPay.payableReceipts.length === 0) {
+        setErrorMessage('Belum ada nota bernominal > Rp 0 yang dapat dibayar.');
+        return;
+      }
+      setQaStep(2);
+      return;
+    }
+    if (qaStep === 2) {
+      if (!tanggal) {
+        setErrorMessage('Tanggal pembayaran wajib diisi.');
+        return;
+      }
+      if (!pic.trim()) {
+        setErrorMessage('Nama kasir / pembayar wajib diisi.');
+        return;
+      }
+      setQaStep(3);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -80,6 +107,11 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
     if (evalPay.primaryAction === 'ISI_KAS_DULU') {
       onClose();
       onOpenTopUpCash(evalPay.shortfallRp);
+      return;
+    }
+
+    if (qaStep < 3) {
+      handleNextQaStep();
       return;
     }
 
@@ -182,188 +214,299 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-            {/* Ringkasan Saldo vs Total Tagihan */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Saldo Kas Saat Ini
-                </div>
-                <div className="text-sm font-mono font-extrabold text-slate-900 dark:text-white mt-0.5">
-                  {formatRupiah(evalPay.currentBalanceRp)}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">
-                  Total {evalPay.selectedCount} Nota
-                </div>
-                <div className="text-sm font-mono font-extrabold text-rose-700 dark:text-rose-300 mt-0.5">
-                  {formatRupiah(evalPay.totalAmountRp)}
-                </div>
-              </div>
-
-              <div
-                className={`p-3 rounded-xl border ${
-                  evalPay.isBalanceSufficient
-                    ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70'
-                    : 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800/70'
-                }`}
-              >
-                <div
-                  className={`text-[10px] font-bold uppercase tracking-wider ${
-                    evalPay.isBalanceSufficient
-                      ? 'text-emerald-700 dark:text-emerald-300'
-                      : 'text-amber-800 dark:text-amber-300'
-                  }`}
-                >
-                  {evalPay.isBalanceSufficient ? 'Proyeksi Sisa Saldo' : 'Kekurangan Kas'}
-                </div>
-                <div
-                  className={`text-sm font-mono font-extrabold mt-0.5 ${
-                    evalPay.isBalanceSufficient
-                      ? 'text-emerald-700 dark:text-emerald-300'
-                      : 'text-amber-800 dark:text-amber-200'
-                  }`}
-                >
-                  {evalPay.isBalanceSufficient
-                    ? formatRupiah(evalPay.projectedBalanceAfterRp)
-                    : `-${formatRupiah(evalPay.shortfallRp)}`}
-                </div>
-              </div>
-            </div>
-
-            {/* Info nota Rp 0 (harga menyusul) yang otomatis dilewati */}
-            {evalPay.skippedZeroAmountCount > 0 && (
-              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
-                <span>
-                  <strong>{evalPay.skippedZeroAmountCount} nota</strong> bernominal <strong>Rp 0 (harga menyusul)</strong> otomatis dilewati — lengkapi harga nota terlebih dahulu di modul Gudang sebelum dibayar.
-                </span>
-              </div>
-            )}
-
-            {/* Peringatan Saldo Tidak Cukup */}
-            {!evalPay.isBalanceSufficient && evalPay.selectedCount > 0 && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                <div>
-                  Saldo kas proyek belum mencukupi untuk melunasi seluruh nota terpilih (kurang{' '}
-                  <strong className="font-mono">{formatRupiah(evalPay.shortfallRp)}</strong>). Klik{' '}
-                  <strong>Isi Kas Dulu</strong> di bawah agar nominal top-up langsung terisi otomatis.
-                </div>
-              </div>
-            )}
-
-            {/* Form Pembayaran Bersama */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
-              <div>
-                <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                  Tanggal Bayar
-                </label>
-                <input
-                  type="date"
-                  value={tanggal}
-                  onChange={(e) => setTanggal(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  <CreditCard className="w-3.5 h-3.5 text-slate-400" />
-                  Metode Bayar
-                </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value as MetodePembayaran)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="TRANSFER">Transfer Bank / Rekening</option>
-                  <option value="TUNAI">Tunai Kas Lapangan</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  <User className="w-3.5 h-3.5 text-slate-400" />
-                  Kasir / Pembayar (PIC)
-                </label>
-                <input
-                  type="text"
-                  value={pic}
-                  onChange={(e) => setPic(e.target.value)}
-                  placeholder="Nama kasir..."
-                  required
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Catatan Pembayaran (Opsional)
-                </label>
-                <input
-                  type="text"
-                  value={catatan}
-                  onChange={(e) => setCatatan(e.target.value)}
-                  placeholder="Contoh: Transfer gabungan pelunasan mingguan ke toko..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-
-            {/* Rincian Nota Terpilih */}
+            {/* Indikator Langkah QA Cards */}
             <div className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
-                <Receipt className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>Daftar Nota yang Akan Dilunasi</span>
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className="text-rose-700 dark:text-rose-300">
+                  Langkah {qaStep} dari 3 —{' '}
+                  {qaStep === 1
+                    ? 'Cek Daftar Nota & Saldo Kas'
+                    : qaStep === 2
+                    ? 'Tanggal, Metode & Kasir'
+                    : 'Konfirmasi Pelunasan'}
+                </span>
+                <span className="text-slate-400">{Math.round((qaStep / 3) * 100)}%</span>
               </div>
-
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
-                {evalPay.payableReceipts.map((rc) => (
+              <div className="grid grid-cols-3 gap-1.5">
+                {([1, 2, 3] as const).map((stepNum) => (
                   <div
-                    key={rc.key}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
-                        <span>{rc.storeName}</span>
-                        <span className="font-mono text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                          · No. {rc.receiptNo}
-                        </span>
-                        {rc.isTalangan && (
-                          <span className="px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
-                            Talangan Klien
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                        {rc.itemSummary}
-                      </div>
-                      <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5">
-                        <span>{formatDateTime(rc.receiptDate).split(',')[0]}</span>
-                        <span>·</span>
-                        <span>
-                          {rc.attachmentUrls.length > 0 ? (
-                            <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-semibold">
-                              <Paperclip className="w-2.5 h-2.5" />
-                              {rc.attachmentUrls.length} Lampiran
-                            </span>
-                          ) : (
-                            'Bukti Menyusul'
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="font-mono font-extrabold text-rose-700 dark:text-rose-300 whitespace-nowrap shrink-0">
-                      {formatRupiah(rc.totalAmountRp)}
-                    </div>
-                  </div>
+                    key={stepNum}
+                    className={`h-1.5 rounded-full transition-colors ${
+                      stepNum <= qaStep
+                        ? 'bg-rose-600 dark:bg-rose-400'
+                        : 'bg-slate-200 dark:bg-slate-800'
+                    }`}
+                  />
                 ))}
               </div>
             </div>
+
+            {/* KARTU 1: CEK DAFTAR NOTA & SALDO KAS */}
+            {qaStep === 1 && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Apakah daftar nota dan kecukupan saldo kas sudah sesuai?
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Periksa total tagihan terhadap saldo kas aktif sebelum menentukan detail pembayaran.
+                </p>
+              </div>
+
+              {/* Ringkasan Saldo vs Total Tagihan */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Saldo Kas Saat Ini
+                  </div>
+                  <div className="text-sm font-mono font-extrabold text-slate-900 dark:text-white mt-0.5">
+                    {formatRupiah(evalPay.currentBalanceRp)}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">
+                    Total {evalPay.selectedCount} Nota
+                  </div>
+                  <div className="text-sm font-mono font-extrabold text-rose-700 dark:text-rose-300 mt-0.5">
+                    {formatRupiah(evalPay.totalAmountRp)}
+                  </div>
+                </div>
+
+                <div
+                  className={`p-3 rounded-xl border ${
+                    evalPay.isBalanceSufficient
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70'
+                      : 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800/70'
+                  }`}
+                >
+                  <div
+                    className={`text-[10px] font-bold uppercase tracking-wider ${
+                      evalPay.isBalanceSufficient
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {evalPay.isBalanceSufficient ? 'Proyeksi Sisa Saldo' : 'Kekurangan Kas'}
+                  </div>
+                  <div
+                    className={`text-sm font-mono font-extrabold mt-0.5 ${
+                      evalPay.isBalanceSufficient
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-800 dark:text-amber-200'
+                    }`}
+                  >
+                    {evalPay.isBalanceSufficient
+                      ? formatRupiah(evalPay.projectedBalanceAfterRp)
+                      : `-${formatRupiah(evalPay.shortfallRp)}`}
+                  </div>
+                </div>
+              </div>
+
+              {/* Info nota Rp 0 (harga menyusul) yang otomatis dilewati */}
+              {evalPay.skippedZeroAmountCount > 0 && (
+                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                  <span>
+                    <strong>{evalPay.skippedZeroAmountCount} nota</strong> bernominal <strong>Rp 0 (harga menyusul)</strong> otomatis dilewati — lengkapi harga nota terlebih dahulu di modul Gudang sebelum dibayar.
+                  </span>
+                </div>
+              )}
+
+              {/* Peringatan Saldo Tidak Cukup */}
+              {!evalPay.isBalanceSufficient && evalPay.selectedCount > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <div>
+                    Saldo kas proyek belum mencukupi untuk melunasi seluruh nota terpilih (kurang{' '}
+                    <strong className="font-mono">{formatRupiah(evalPay.shortfallRp)}</strong>). Klik{' '}
+                    <strong>Isi Kas Dulu</strong> di bawah agar nominal pengisian kas langsung terisi otomatis.
+                  </div>
+                </div>
+              )}
+
+              {/* Rincian Nota Terpilih */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
+                  <Receipt className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>Daftar Nota yang Akan Dilunasi</span>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
+                  {evalPay.payableReceipts.map((rc) => (
+                    <div
+                      key={rc.key}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                          <span>{rc.storeName}</span>
+                          <span className="font-mono text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                            · No. {rc.receiptNo}
+                          </span>
+                          {rc.isTalangan && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
+                              Talangan Klien
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                          {rc.itemSummary}
+                        </div>
+                        <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5">
+                          <span>{formatDateTime(rc.receiptDate).split(',')[0]}</span>
+                          <span>·</span>
+                          <span>
+                            {rc.attachmentUrls.length > 0 ? (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+                                <Paperclip className="w-2.5 h-2.5" />
+                                {rc.attachmentUrls.length} Lampiran
+                              </span>
+                            ) : (
+                              'Bukti Menyusul'
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="font-mono font-extrabold text-rose-700 dark:text-rose-300 whitespace-nowrap shrink-0">
+                        {formatRupiah(rc.totalAmountRp)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            )}
+
+            {/* KARTU 2: TANGGAL, METODE & KASIR */}
+            {qaStep === 2 && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Kapan dan melalui metode apa nota-nota ini dibayarkan?
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Detail ini akan dicatat pada seluruh transaksi kas keluar untuk {evalPay.selectedCount} nota terpilih.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {([
+                  { value: 'TRANSFER' as MetodePembayaran, label: 'Transfer Bank / Rekening', desc: 'Pembayaran non-tunai lewat rekening proyek' },
+                  { value: 'TUNAI' as MetodePembayaran, label: 'Tunai Kas Lapangan', desc: 'Pembayaran langsung dari uang kas fisik' },
+                ]).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setPaymentMethod(opt.value)}
+                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                      paymentMethod === opt.value
+                        ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/40'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <CreditCard className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                      <span>{opt.label}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{opt.desc}</div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
+                <div>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                    Tanggal Bayar *
+                  </label>
+                  <input
+                    type="date"
+                    value={tanggal}
+                    onChange={(e) => setTanggal(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    <User className="w-3.5 h-3.5 text-slate-400" />
+                    Kasir / Pembayar *
+                  </label>
+                  <input
+                    type="text"
+                    value={pic}
+                    onChange={(e) => setPic(e.target.value)}
+                    placeholder="Nama kasir..."
+                    required
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Catatan Pembayaran (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={catatan}
+                    onChange={(e) => setCatatan(e.target.value)}
+                    placeholder="Contoh: Transfer gabungan pelunasan mingguan ke toko..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+            </div>
+            )}
+
+            {/* KARTU 3: RINGKASAN KONFIRMASI */}
+            {qaStep === 3 && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Periksa kembali sebelum melunasi {evalPay.selectedCount} nota
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Saldo kas akan langsung berkurang dan status seluruh nota otomatis berubah menjadi Terbayar Kas.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">Tanggal Bayar</div>
+                  <div className="font-bold text-slate-900 dark:text-white">{tanggal}</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">Metode Bayar</div>
+                  <div className="font-bold text-slate-900 dark:text-white">
+                    {paymentMethod === 'TRANSFER' ? 'Transfer Bank' : 'Tunai Kas Lapangan'}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">Kasir / Pembayar</div>
+                  <div className="font-bold text-slate-900 dark:text-white truncate">{pic}</div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] text-rose-700 dark:text-rose-300 font-semibold">
+                    Total Pembayaran ({evalPay.selectedCount} Nota · {evalPay.uniqueStores.length} Toko)
+                  </div>
+                  <div className="text-lg font-mono font-black text-rose-700 dark:text-rose-200">
+                    {formatRupiah(evalPay.totalAmountRp)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">Proyeksi Sisa Saldo Kas</div>
+                  <div className="text-sm font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
+                    {formatRupiah(evalPay.projectedBalanceAfterRp)}
+                  </div>
+                </div>
+              </div>
+            </div>
+            )}
 
             {errorMessage && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-800 dark:text-rose-200 flex items-start gap-2">
@@ -391,22 +534,51 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
             </div>
 
             <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
-              >
-                Batal
-              </button>
+              {qaStep > 1 ? (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setErrorMessage('');
+                    setQaStep((s) => (s - 1) as 1 | 2 | 3);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 flex items-center gap-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Kembali</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  Batal
+                </button>
+              )}
 
               {evalPay.primaryAction === 'ISI_KAS_DULU' ? (
                 <button
-                  type="submit"
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenTopUpCash(evalPay.shortfallRp);
+                  }}
                   className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <PlusCircle className="w-4 h-4" />
                   <span>Isi Kas Dulu (+{formatRupiah(evalPay.shortfallRp)})</span>
+                </button>
+              ) : qaStep < 3 ? (
+                <button
+                  type="button"
+                  disabled={isSubmitting || evalPay.payableReceipts.length === 0}
+                  onClick={handleNextQaStep}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40"
+                >
+                  <span>Lanjut</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               ) : (
                 <button

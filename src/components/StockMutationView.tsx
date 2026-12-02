@@ -24,6 +24,7 @@ import {
   isStockMutationPaidViaCash,
 } from '../lib/cashflowEngine';
 import { filterDocumentsForPov } from '../lib/projectReportEngine';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -1796,7 +1797,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     if (exportModalState.targetType === 'WAREHOUSE') {
       try {
         setIsExportingWarehouse(true);
-        const docId = `GDG-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const docId = `GDG-${getLocalDateIso().replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
 
         let materialsToExport = [...filteredWarehouseMaterials];
         if (config.filterScope.providerScope === 'KONTRAKTOR') {
@@ -1904,7 +1905,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     } else if (exportModalState.targetType === 'BOQ') {
       try {
         setIsExportingBoq(true);
-        const docId = `BOQ-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const docId = `BOQ-${getLocalDateIso().replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
 
         // Gunakan seluruh basis pos BOQ proyek (280 pos), lalu filter sesuai konfigurasi modal ekspor
         let itemsToExport = [...items];
@@ -1968,7 +1969,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     } else if (exportModalState.targetType === 'STOCK_JOURNAL') {
       try {
         setIsExportingJournal(true);
-        const docId = `JRN-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const docId = `JRN-${getLocalDateIso().replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
 
         let mutationsToExport = [...filteredMutations];
         if (config.filterScope.providerScope === 'KONTRAKTOR') {
@@ -2007,9 +2008,9 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         const dates = mutationsToExport
           .map((m) => (m.tanggal ? new Date(m.tanggal).getTime() : NaN))
           .filter((t) => !Number.isNaN(t));
-        const today = new Date().toISOString().slice(0, 10);
-        const startDate = dates.length > 0 ? new Date(Math.min(...dates)).toISOString().slice(0, 10) : today;
-        const endDate = dates.length > 0 ? new Date(Math.max(...dates)).toISOString().slice(0, 10) : today;
+        const today = getLocalDateIso();
+        const startDate = dates.length > 0 ? getLocalDateIso(new Date(Math.min(...dates))) : today;
+        const endDate = dates.length > 0 ? getLocalDateIso(new Date(Math.max(...dates))) : today;
 
         await generateStockMutationPDF({
           docId,
@@ -2040,7 +2041,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     try {
       setDownloadingDocId(docCode);
       const validMutations = stockMutations.filter((m) => !m.is_batal && !m.is_ganti);
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getLocalDateIso();
       await generateStockMutationPDF({
         docId: docCode,
         startDate: '2026-01-01',

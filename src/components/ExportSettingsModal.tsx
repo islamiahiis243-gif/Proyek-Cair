@@ -20,7 +20,9 @@ import {
   AlertTriangle,
   FileSpreadsheet,
   HelpCircle,
-  Sparkles
+  Sparkles,
+  ArrowLeft,
+  ArrowRight
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
@@ -114,7 +116,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
         return [
           { key: 'no', label: 'Nomor Urut (No)', defaultSelected: true },
           { key: 'nama_barang', label: 'Nama Material & Cakupan Pos BOQ', defaultSelected: true },
-          { key: 'satuan', label: 'Satuan (UoM)', defaultSelected: true },
+          { key: 'satuan', label: 'Satuan', defaultSelected: true },
           { key: 'target_kebutuhan', label: 'Target Kebutuhan (BOQ)', defaultSelected: true },
           { key: 'sudah_masuk', label: 'Total Pernah Diterima (Masuk)', defaultSelected: true },
           { key: 'sisa_belum_tiba', label: 'Sisa Belum Tiba (Kekurangan)', defaultSelected: true },
@@ -132,7 +134,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           { key: 'nama_barang', label: 'Nama Material & Spesifikasi', defaultSelected: true },
           { key: 'nama_item_aktual', label: 'Item Aktual / Pengganti', defaultSelected: true },
           { key: 'jenis', label: 'Jenis Mutasi (Masuk / Keluar)', defaultSelected: true },
-          { key: 'jumlah', label: 'Volume Kuantitas (QTY)', defaultSelected: true },
+          { key: 'jumlah', label: 'Volume (Jumlah)', defaultSelected: true },
           { key: 'satuan', label: 'Satuan', defaultSelected: false },
           { key: 'harga_satuan_beli', label: 'Harga Nota / Satuan (Rp)', isFinancial: true, defaultSelected: canViewFinancials },
           { key: 'total_harga_nota', label: 'Total Belanja Riil (Rp)', isFinancial: true, defaultSelected: canViewFinancials },
@@ -203,7 +205,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           { key: 'default', label: 'Sesuai Sortir Layar Saat Ini' },
           { key: 'tanggal', label: 'Waktu Transaksi' },
           { key: 'nama_barang', label: 'Nama Material' },
-          { key: 'jumlah', label: 'Volume (QTY)' },
+          { key: 'jumlah', label: 'Volume (Jumlah)' },
           { key: 'nomor_surat_jalan', label: 'Nomor Surat Jalan' }
         ];
       case 'CASH':
@@ -254,12 +256,15 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
   const [customTitle, setCustomTitle] = useState<string>('');
   const [customNotes, setCustomNotes] = useState<string>('');
   const [activeProfile, setActiveProfile] = useState<string>(initialCashPreset || 'MANAJEMEN_FULL');
-  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
+  const [qaStep, setQaStep] = useState<1 | 2 | 3>(1);
+  const [qaError, setQaError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Sinkronisasi ulang kolom default & toggle finansial saat modal dibuka, targetType, initialIncludeFinancials, atau initialCashPreset berubah
   React.useEffect(() => {
     if (!isOpen) return;
+    setQaStep(1);
+    setQaError('');
     const effectiveInitFinancial = isViewer ? false : initialIncludeFinancials;
     setIncludeFinancials(effectiveInitFinancial);
     setSelectedColumns(
@@ -426,9 +431,24 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
     setSelectedColumns(def);
   };
 
+  const handleNextQaStep = () => {
+    setQaError('');
+    if (qaStep === 2 && selectedColumns.length === 0) {
+      setQaError('Pilih minimal 1 kolom untuk dicetak pada dokumen PDF.');
+      return;
+    }
+    if (qaStep < 3) {
+      setQaStep((s) => (s + 1) as 1 | 2 | 3);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+    if (qaStep < 3) {
+      handleNextQaStep();
+      return;
+    }
 
     setIsSubmitting(true);
     // Berikan jeda sejenak agar browser sempat merender status tombol "Memproses PDF..."
@@ -530,8 +550,57 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           </button>
         </div>
 
-        {/* Konten Form Studio */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[70vh]">
+        {/* Konten Form Studio QA Cards */}
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[72vh]">
+          {/* Indikator Langkah QA Cards */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-bold">
+              <span className="text-blue-700 dark:text-blue-300">
+                Langkah {qaStep} dari 3 —{' '}
+                {qaStep === 1
+                  ? 'Profil Cepat & Saringan Data'
+                  : qaStep === 2
+                  ? 'Pilihan Kolom, Privasi Rp & Kertas'
+                  : 'Judul, Urutan & Unduh PDF'}
+              </span>
+              <span className="text-slate-400">{Math.round((qaStep / 3) * 100)}%</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {([1, 2, 3] as const).map((s) => (
+                <div
+                  key={s}
+                  className={`h-1.5 rounded-full transition-colors ${
+                    s <= qaStep
+                      ? 'bg-blue-600 dark:bg-blue-400'
+                      : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {qaError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-200">
+              {qaError}
+            </div>
+          )}
+
+          {/* KARTU 1: PROFIL CEPAT & SARINGAN DATA */}
+          {qaStep === 1 && (
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Untuk keperluan apa dokumen PDF ini dicetak dan data mana yang disertakan?
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Pilih paket cepat di bawah atau sesuaikan saringan pihak dan kondisi data.
+              </p>
+            </div>
+            {targetType === 'PROJECT_INTEGRATED' && (
+              <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30 text-xs text-blue-900 dark:text-blue-200">
+                Laporan Terpadu menggabungkan capaian BOQ, stok gudang, kas proyek, dan indeks nota ke dalam satu dokumen resmi 6 bab. Klik <strong>Lanjut</strong> untuk memilih bab yang ingin dicetak.
+              </div>
+            )}
           {/* BAGIAN 1: PROFIL CEPAT DOKUMEN (1-KLIK SHORTCUT) */}
           {(targetType === 'BOQ' || targetType === 'WAREHOUSE') && (
             <div className="space-y-1.5">
@@ -853,8 +922,20 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
             </div>
           </div>
           )}
+          </div>
+          )}
 
-          {/* BAGIAN 3: PILIHAN KOLOM YANG DICETAK (SELECT) */}
+          {/* KARTU 2: PILIHAN KOLOM YANG DICETAK */}
+          {qaStep === 2 && (
+          <div className="space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Kolom apa saja yang ingin ditampilkan dan bagaimana orientasi halamannya?
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Atur privasi nominal rupiah, centang kolom yang relevan, lalu pilih orientasi kertas.
+              </p>
+            </div>
           <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1023,173 +1104,198 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
               </div>
             </div>
           </div>
+          </div>
+          )}
 
-          {/* BAGIAN 4: KOP JUDUL DOKUMEN & PENGATURAN TAMBAHAN (ACCORDION) */}
-          <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced(v => !v)}
-              className="w-full flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/30 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-2">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-                <span>Pengaturan Kop Judul, Sortir & Catatan Kaki</span>
-              </span>
-              <span className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold">
-                {showAdvanced ? 'Tutup ▲' : 'Buka Pengaturan ▼'}
-              </span>
-            </button>
+          {/* KARTU 3: KOP JUDUL, SORTIR, CATATAN & RINGKASAN */}
+          {qaStep === 3 && (
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Atur judul dokumen, urutan baris, lalu unduh PDF
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Semua kolom di bawah opsional — kosongkan bila ingin menggunakan judul resmi bawaan sistem.
+              </p>
+            </div>
 
-            {showAdvanced && (
-              <div className="p-3.5 space-y-3 bg-white dark:bg-slate-900 animate-in fade-in duration-100">
-                {/* Judul Dokumen Kustom */}
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3 bg-white dark:bg-slate-900">
+              {/* Judul Dokumen Kustom */}
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Judul Utama Dokumen PDF:
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="Contoh: SURAT PESANAN MATERIAL"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <p className="text-[10px] text-slate-600 dark:text-slate-300">
+                  Kosongkan jika ingin menggunakan judul resmi bawaan sistem.
+                </p>
+              </div>
+
+              {/* Urutan Baris (Sortir) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Judul Utama Dokumen PDF:
+                    Urutkan Berdasarkan:
                   </label>
-                  <input
-                    type="text"
-                    value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    placeholder="Contoh: SURAT PESANAN MATERIAL (PURCHASE ORDER)"
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <p className="text-[10px] text-slate-600 dark:text-slate-300">
-                    Kosongkan jika ingin menggunakan judul resmi bawaan sistem.
-                  </p>
+                  <select
+                    value={sortKey}
+                    onChange={(e) => setSortKey(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                  >
+                    {sortOptions.map(opt => (
+                      <option key={opt.key} value={opt.key}>{opt.label}</option>
+                    ))}
+                  </select>
                 </div>
 
-                {/* Urutan Baris (Sortir) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Urutkan Berdasarkan:
-                    </label>
-                    <select
-                      value={sortKey}
-                      onChange={(e) => setSortKey(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Arah Urutan:
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSortDir('asc')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold text-center transition-all cursor-pointer ${
+                        sortDir === 'asc'
+                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                      }`}
                     >
-                      {sortOptions.map(opt => (
-                        <option key={opt.key} value={opt.key}>{opt.label}</option>
-                      ))}
-                    </select>
+                      Naik (A-Z / Kecil)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSortDir('desc')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold text-center transition-all cursor-pointer ${
+                        sortDir === 'desc'
+                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Turun (Z-A / Besar)
+                    </button>
                   </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Arah Urutan:
-                    </label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setSortDir('asc')}
-                        className={`px-3 py-2 rounded-xl border text-xs font-semibold text-center transition-all cursor-pointer ${
-                          sortDir === 'asc'
-                            ? 'border-blue-500 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        Naik (A-Z / Kecil)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSortDir('desc')}
-                        className={`px-3 py-2 rounded-xl border text-xs font-semibold text-center transition-all cursor-pointer ${
-                          sortDir === 'desc'
-                            ? 'border-blue-500 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        Turun (Z-A / Besar)
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Catatan Kaki Dokumen */}
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Catatan Kaki Dokumen (Instruksi Khusus untuk Penerima):
-                  </label>
-                  <input
-                    type="text"
-                    value={customNotes}
-                    onChange={(e) => setCustomNotes(e.target.value)}
-                    placeholder="Contoh: Mohon barang dikirim ke alamat Jl. Melati No. 12 paling lambat Senin pagi."
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* BAGIAN 5: LIVE STATUS BAR & SUMMARY STRIP */}
-          <div className="rounded-xl p-3 border border-blue-200/80 dark:border-blue-800/60 bg-blue-50/60 dark:bg-blue-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 text-xs text-blue-900 dark:text-blue-200">
-              <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              <div className="font-medium">
-                <span className="font-bold">Format Siap: </span>
-                {targetType === 'PROJECT_INTEGRATED' ? (
-                  <span>Laporan Terpadu · {selectedColumns.length} Bagian</span>
-                ) : targetType === 'CASH' ? (
+              {/* Catatan Kaki Dokumen */}
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Catatan Kaki Dokumen (Instruksi Khusus untuk Penerima):
+                </label>
+                <input
+                  type="text"
+                  value={customNotes}
+                  onChange={(e) => setCustomNotes(e.target.value)}
+                  placeholder="Contoh: Mohon barang dikirim ke alamat Jl. Melati No. 12 paling lambat Senin pagi."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* LIVE STATUS BAR & SUMMARY STRIP */}
+            <div className="rounded-xl p-3 border border-blue-200/80 dark:border-blue-800/60 bg-blue-50/60 dark:bg-blue-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 text-xs text-blue-900 dark:text-blue-200">
+                <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <div className="font-medium">
+                  <span className="font-bold">Format Siap: </span>
+                  {targetType === 'PROJECT_INTEGRATED' ? (
+                    <span>Laporan Terpadu · {selectedColumns.length} Bagian</span>
+                  ) : targetType === 'CASH' ? (
+                    <>
+                      <span>
+                        {transactionType === 'ALL' ? 'Masuk & Keluar' : transactionType === 'MASUK' ? 'Masuk Saja' : 'Keluar Saja'}
+                      </span>
+                      <span> · </span>
+                      <span className="font-bold">{selectedColumns.length} Kolom</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {providerScope === 'KONTRAKTOR' ? 'Tanggungan Kontraktor' : providerScope === 'IMK' ? 'Jatah Klien' : 'Semua Pihak'}
+                      </span>
+                      <span> · </span>
+                      <span>{onlyRemaining ? 'Hanya Sisa Kurang (>0)' : statusScope === 'HAS_ARRIVED' ? 'Hanya yang Masuk' : 'Semua Status'}</span>
+                      <span> · </span>
+                      <span className="font-bold">{selectedColumns.length} Kolom</span>
+                    </>
+                  )}
+                  <span> · </span>
+                  <span className={includeFinancials && !isViewer ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-blue-700 dark:text-blue-300'}>
+                    {includeFinancials && !isViewer ? 'Dengan Nominal Rp' : 'Format Murni Fisik (Tanpa Rp)'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 shrink-0">
+                Dokumen Resmi Ber-QR
+              </div>
+            </div>
+          </div>
+          )}
+
+          {/* Tombol Aksi QA Cards */}
+          <div className="flex items-center justify-between gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            {qaStep > 1 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setQaError('');
+                  setQaStep((s) => (s - 1) as 1 | 2 | 3);
+                }}
+                disabled={isSubmitting}
+                className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+            )}
+
+            {qaStep < 3 ? (
+              <button
+                type="button"
+                onClick={handleNextQaStep}
+                disabled={isSubmitting}
+                className="px-5 py-2.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <span>Lanjut</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={isSubmitting || selectedColumns.length === 0}
+                className="px-5 py-2.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
+              >
+                {isSubmitting ? (
                   <>
-                    <span>
-                      {transactionType === 'ALL' ? 'Masuk & Keluar' : transactionType === 'MASUK' ? 'Masuk Saja' : 'Keluar Saja'}
-                    </span>
-                    <span> · </span>
-                    <span className="font-bold">{selectedColumns.length} Kolom</span>
+                    <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    <span>Memproses PDF...</span>
                   </>
                 ) : (
                   <>
-                    <span>
-                      {providerScope === 'KONTRAKTOR' ? 'Tanggungan Kontraktor' : providerScope === 'IMK' ? 'Jatah Klien' : 'Semua Pihak'}
-                    </span>
-                    <span> · </span>
-                    <span>{onlyRemaining ? 'Hanya Sisa Kurang (>0)' : statusScope === 'HAS_ARRIVED' ? 'Hanya yang Masuk' : 'Semua Status'}</span>
-                    <span> · </span>
-                    <span className="font-bold">{selectedColumns.length} Kolom</span>
+                    <FileText className="w-4 h-4" />
+                    <span>Unduh Dokumen PDF</span>
                   </>
                 )}
-                <span> · </span>
-                <span className={includeFinancials && !isViewer ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-blue-700 dark:text-blue-300'}>
-                  {includeFinancials && !isViewer ? 'Dengan Nominal Rp' : 'Format Murni Fisik (Tanpa Rp)'}
-                </span>
-              </div>
-            </div>
-
-            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 shrink-0">
-              Dokumen Resmi Ber-QR
-            </div>
-          </div>
-
-          {/* Tombol Aksi */}
-          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || selectedColumns.length === 0}
-              className="px-5 py-2.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
-            >
-              {isSubmitting ? (
-                <>
-                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Memproses PDF...</span>
-                </>
-              ) : (
-                <>
-                  <FileText className="w-4 h-4" />
-                  <span>Unduh Dokumen PDF</span>
-                </>
-              )}
-            </button>
+              </button>
+            )}
           </div>
         </form>
       </div>

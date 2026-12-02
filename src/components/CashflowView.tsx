@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp, CashflowTabKey } from '../context/AppContext';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import {
   CashOutCategory,
   DokumenLaporan,
@@ -914,7 +915,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     await new Promise((resolve) => setTimeout(resolve, 40));
     try {
       setIsExportingCash(true);
-      const docId = `KAS-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const docId = `KAS-${getLocalDateIso().replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
 
       let cashToExport = [...cashMutations];
       if (config.filterScope.onlyActive) {
@@ -957,9 +958,9 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       const dates = cashToExport
         .map((c) => (c.tanggal ? new Date(c.tanggal).getTime() : NaN))
         .filter((t) => !Number.isNaN(t));
-      const today = getTodayLocalDate();
-      const startDate = dates.length > 0 ? new Date(Math.min(...dates)).toISOString().slice(0, 10) : today;
-      const endDate = dates.length > 0 ? new Date(Math.max(...dates)).toISOString().slice(0, 10) : today;
+      const today = getLocalDateIso();
+      const startDate = dates.length > 0 ? getLocalDateIso(new Date(Math.min(...dates))) : today;
+      const endDate = dates.length > 0 ? getLocalDateIso(new Date(Math.max(...dates))) : today;
 
       await generateCashflowPDF({
         docId,

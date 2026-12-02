@@ -29,6 +29,8 @@ import {
   Phone,
   MapPin,
   Package,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 import {
   ImpersonateRole,
@@ -332,6 +334,8 @@ export const ProcurementView: React.FC = () => {
   };
 
   const [receiveTargetPo, setReceiveTargetPo] = useState<PurchaseOrder | null>(null);
+  const [receiveQaStep, setReceiveQaStep] = useState<1 | 2 | 3>(1);
+  const [receiveQaError, setReceiveQaError] = useState<string>('');
   const [receiveQtyMap, setReceiveQtyMap] = useState<Record<string, number>>({});
   const [receiveDate, setReceiveDate] = useState<string>(todayYmd);
   const [receiveSjNo, setReceiveSjNo] = useState<string>('');
@@ -342,6 +346,8 @@ export const ProcurementView: React.FC = () => {
   const [receiveSubmitting, setReceiveSubmitting] = useState<boolean>(false);
 
   const [payTargetPo, setPayTargetPo] = useState<PurchaseOrder | null>(null);
+  const [payQaStep, setPayQaStep] = useState<1 | 2 | 3>(1);
+  const [payQaError, setPayQaError] = useState<string>('');
   const [payAmountRp, setPayAmountRp] = useState<number>(0);
   const [payJenis, setPayJenis] = useState<'DP' | 'PELUNASAN' | 'SEBAGIAN'>('PELUNASAN');
   const [payMethod, setPayMethod] = useState<MetodePembayaran>('TRANSFER');
@@ -360,6 +366,8 @@ export const ProcurementView: React.FC = () => {
 
   // Store Directory Modal
   const [storeModalOpen, setStoreModalOpen] = useState(false);
+  const [storeQaStep, setStoreQaStep] = useState<1 | 2 | 3>(1);
+  const [storeQaError, setStoreQaError] = useState('');
   const [editingStore, setEditingStore] = useState<SupplierStore | null>(null);
   const [storeFormName, setStoreFormName] = useState('');
   const [storeFormPhone, setStoreFormPhone] = useState('');
@@ -392,6 +400,8 @@ export const ProcurementView: React.FC = () => {
     setStoreFormAddress(store?.alamat || '');
     setStoreFormTerms(store?.syarat_bayar_default || 'TUNAI_SAAT_TIBA');
     setStoreFormNotes(store?.catatan || '');
+    setStoreQaStep(1);
+    setStoreQaError('');
     setStoreModalOpen(true);
   };
 
@@ -430,6 +440,8 @@ export const ProcurementView: React.FC = () => {
     setReceivePic(user?.name || '');
     setReceiveNotes('');
     setReceiveFiles([]);
+    setReceiveQaStep(1);
+    setReceiveQaError('');
     setReceiveTargetPo(po);
   };
 
@@ -487,6 +499,8 @@ export const ProcurementView: React.FC = () => {
     setPayPic(user?.name || '');
     setPayNotes('');
     setPayFiles([]);
+    setPayQaStep(1);
+    setPayQaError('');
     setPayTargetPo(po);
   };
 
@@ -1923,160 +1937,315 @@ export const ProcurementView: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Daftar Material Sisa Pengiriman
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const entry = evaluatedById.get(receiveTargetPo.id);
-                    const fullMap: Record<string, number> = {};
-                    for (const r of entry?.ev.itemProgress || []) {
-                      fullMap[r.item.id] = r.qtySisaTerima;
-                    }
-                    setReceiveQtyMap(fullMap);
-                  }}
-                  className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                >
-                  Isi Terima Semua Sisa
-                </button>
-              </div>
-
-              <div className="space-y-2.5">
-                {(evaluatedById.get(receiveTargetPo.id)?.ev.itemProgress || [])
-                  .filter((r) => r.qtySisaTerima > 0)
-                  .map((r) => (
+              {/* Indikator Langkah QA Cards */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <span className="text-emerald-700 dark:text-emerald-300">
+                    Langkah {receiveQaStep} dari 3 —{' '}
+                    {receiveQaStep === 1
+                      ? 'Volume Barang Tiba'
+                      : receiveQaStep === 2
+                      ? 'Surat Jalan & Penerima'
+                      : 'Ringkasan & Konfirmasi'}
+                  </span>
+                  <span className="text-slate-400">{Math.round((receiveQaStep / 3) * 100)}%</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([1, 2, 3] as const).map((s) => (
                     <div
-                      key={r.item.id}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                    >
-                      <div>
-                        <div className="text-xs font-bold text-slate-900 dark:text-white">
-                          {r.item.nama_barang}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Sisa belum tiba: <strong>{r.qtySisaTerima} {r.item.satuan}</strong> · Harga terkunci{' '}
-                          {formatRupiah(r.item.harga_satuan_po)}/{r.item.satuan}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <label className="text-[11px] text-slate-500">Qty Tiba:</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min={0}
-                          max={r.qtySisaTerima}
-                          value={receiveQtyMap[r.item.id] ?? 0}
-                          onChange={(e) =>
-                            setReceiveQtyMap((prev) => ({
-                              ...prev,
-                              [r.item.id]: Math.min(
-                                r.qtySisaTerima,
-                                Math.max(0, Number(e.target.value) || 0)
-                              ),
-                            }))
-                          }
-                          className="w-24 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-right"
-                        />
-                        <span className="text-xs text-slate-500">{r.item.satuan}</span>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Tanggal Tiba
-                  </label>
-                  <input
-                    type="date"
-                    value={receiveDate}
-                    onChange={(e) => setReceiveDate(e.target.value)}
-                    className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    No. Surat Jalan / Nota Toko
-                  </label>
-                  <input
-                    type="text"
-                    value={receiveSjNo}
-                    onChange={(e) => setReceiveSjNo(e.target.value)}
-                    placeholder="Contoh: SJ-2026-088"
-                    className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    PIC Penerima Gudang
-                  </label>
-                  <input
-                    type="text"
-                    value={receivePic}
-                    onChange={(e) => setReceivePic(e.target.value)}
-                    className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Foto Surat Jalan / Nota Toko (Opsional)
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    {receiveUploading ? 'Mengunggah...' : 'Unggah Foto / PDF'}
-                    <input
-                      type="file"
-                      accept="image/*,application/pdf"
-                      multiple
-                      onChange={handleUploadReceivePhoto}
-                      className="hidden"
+                      key={s}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        s <= receiveQaStep
+                          ? 'bg-emerald-600 dark:bg-emerald-400'
+                          : 'bg-slate-200 dark:bg-slate-800'
+                      }`}
                     />
-                  </label>
-                  {receiveFiles.length > 0 && (
-                    <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                      ✓ {receiveFiles.length} berkas terlampir
-                    </span>
-                  )}
+                  ))}
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Catatan Penerimaan
-                </label>
-                <input
-                  type="text"
-                  value={receiveNotes}
-                  onChange={(e) => setReceiveNotes(e.target.value)}
-                  placeholder="Contoh: Kondisi fisik baik, bongkar di gudang utama"
-                  className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                />
-              </div>
+              {receiveQaError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-200">
+                  {receiveQaError}
+                </div>
+              )}
+
+              {/* KARTU 1: VOLUME BARANG TIBA */}
+              {receiveQaStep === 1 && (
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Barang apa saja yang tiba dan berapa jumlahnya?
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Isi jumlah tiba sesuai fisik pengiriman (bisa sebagian atau seluruh sisa pesanan).
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Daftar Material Sisa Pengiriman
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const entry = evaluatedById.get(receiveTargetPo.id);
+                        const fullMap: Record<string, number> = {};
+                        for (const r of entry?.ev.itemProgress || []) {
+                          fullMap[r.item.id] = r.qtySisaTerima;
+                        }
+                        setReceiveQtyMap(fullMap);
+                        setReceiveQaError('');
+                      }}
+                      className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      Isi Terima Semua Sisa
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {(evaluatedById.get(receiveTargetPo.id)?.ev.itemProgress || [])
+                      .filter((r) => r.qtySisaTerima > 0)
+                      .map((r) => (
+                        <div
+                          key={r.item.id}
+                          className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-slate-900 dark:text-white">
+                              {r.item.nama_barang}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Sisa belum tiba: <strong>{r.qtySisaTerima} {r.item.satuan}</strong> · Harga terkunci{' '}
+                              {formatRupiah(r.item.harga_satuan_po)}/{r.item.satuan}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <label className="text-[11px] text-slate-500">Jumlah Tiba:</label>
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              max={r.qtySisaTerima}
+                              value={receiveQtyMap[r.item.id] ?? 0}
+                              onChange={(e) => {
+                                setReceiveQaError('');
+                                setReceiveQtyMap((prev) => ({
+                                  ...prev,
+                                  [r.item.id]: Math.min(
+                                    r.qtySisaTerima,
+                                    Math.max(0, Number(e.target.value) || 0)
+                                  ),
+                                }));
+                              }}
+                              className="w-24 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-right"
+                            />
+                            <span className="text-xs text-slate-500">{r.item.satuan}</span>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {/* KARTU 2: SURAT JALAN & PENERIMA */}
+              {receiveQaStep === 2 && (
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Kapan barang tiba, apa nomor surat jalannya, dan siapa penerimanya?
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Lampirkan foto surat jalan atau nota toko bila sudah tersedia.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Tanggal Tiba *
+                      </label>
+                      <input
+                        type="date"
+                        value={receiveDate}
+                        onChange={(e) => setReceiveDate(e.target.value)}
+                        className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        No. Surat Jalan / Nota Toko
+                      </label>
+                      <input
+                        type="text"
+                        value={receiveSjNo}
+                        onChange={(e) => setReceiveSjNo(e.target.value)}
+                        placeholder="Contoh: SJ-2026-088"
+                        className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Petugas Penerima Gudang *
+                      </label>
+                      <input
+                        type="text"
+                        value={receivePic}
+                        onChange={(e) => setReceivePic(e.target.value)}
+                        className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Foto Surat Jalan / Nota Toko (Opsional)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        {receiveUploading ? 'Mengunggah...' : 'Unggah Foto / PDF'}
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          multiple
+                          onChange={handleUploadReceivePhoto}
+                          className="hidden"
+                        />
+                      </label>
+                      {receiveFiles.length > 0 && (
+                        <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                          ✓ {receiveFiles.length} berkas terlampir
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Catatan Penerimaan (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={receiveNotes}
+                      onChange={(e) => setReceiveNotes(e.target.value)}
+                      placeholder="Contoh: Kondisi fisik baik, bongkar di gudang utama"
+                      className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* KARTU 3: RINGKASAN KONFIRMASI */}
+              {receiveQaStep === 3 && (
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Periksa kembali sebelum menyimpan penerimaan ke gudang
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Stok gudang akan langsung bertambah dengan harga satuan terkunci dari {receiveTargetPo.po_no}.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-400 font-semibold">Tanggal Tiba</div>
+                      <div className="font-bold text-slate-900 dark:text-white">{receiveDate}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-400 font-semibold">No. Surat Jalan</div>
+                      <div className="font-mono font-bold text-slate-900 dark:text-white truncate">{receiveSjNo.trim() || 'Otomatis'}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-400 font-semibold">Penerima</div>
+                      <div className="font-bold text-slate-900 dark:text-white truncate">{receivePic}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-400 font-semibold">Lampiran</div>
+                      <div className="font-bold text-slate-900 dark:text-white">{receiveFiles.length} berkas</div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 max-h-48 overflow-y-auto">
+                    {(evaluatedById.get(receiveTargetPo.id)?.ev.itemProgress || [])
+                      .filter((r) => (receiveQtyMap[r.item.id] ?? 0) > 0)
+                      .map((r) => (
+                        <div key={r.item.id} className="px-3 py-2 flex items-center justify-between text-xs">
+                          <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">{r.item.nama_barang}</span>
+                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                            +{receiveQtyMap[r.item.id]} {r.item.satuan}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/70 dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setReceiveTargetPo(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={receiveSubmitting || receiveUploading}
-                onClick={handleSubmitReceive}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
-              >
-                <ArrowDownToLine className="w-3.5 h-3.5" />
-                {receiveSubmitting ? 'Menyimpan...' : 'Simpan Penerimaan ke Gudang'}
-              </button>
+              {receiveQaStep > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiveQaError('');
+                    setReceiveQaStep((s) => (s - 1) as 1 | 2 | 3);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Kembali
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setReceiveTargetPo(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
+
+              {receiveQaStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiveQaError('');
+                    if (receiveQaStep === 1) {
+                      const hasQty = Object.values(receiveQtyMap).some((q) => Number(q) > 0);
+                      if (!hasQty) {
+                        setReceiveQaError('Masukkan jumlah barang tiba pada minimal 1 material.');
+                        return;
+                      }
+                      setReceiveQaStep(2);
+                    } else if (receiveQaStep === 2) {
+                      if (!receiveDate) {
+                        setReceiveQaError('Tanggal tiba barang wajib diisi.');
+                        return;
+                      }
+                      if (!receivePic.trim()) {
+                        setReceiveQaError('Nama petugas penerima gudang wajib diisi.');
+                        return;
+                      }
+                      setReceiveQaStep(3);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                >
+                  <span>Lanjut</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={receiveSubmitting || receiveUploading}
+                  onClick={handleSubmitReceive}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5" />
+                  {receiveSubmitting ? 'Menyimpan...' : 'Simpan Penerimaan ke Gudang'}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -2114,198 +2283,362 @@ export const ProcurementView: React.FC = () => {
               return (
                 <>
                   <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                    <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                      <div>
-                        <div className="text-slate-500 dark:text-slate-400">Sisa Tagihan PO</div>
-                        <div className="text-base font-bold text-slate-900 dark:text-white">
-                          {formatRupiah(sisaTagihan)}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-slate-500 dark:text-slate-400">Saldo Kas Proyek</div>
-                        <div
-                          className={`text-base font-bold ${
-                            overCash
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        >
-                          {formatRupiah(currentCashBalance)}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Setelah bayar: <strong>{formatRupiah(projectedCash)}</strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Pilihan Cepat Jenis Bayar */}
-                    <div className="flex flex-wrap gap-2">
-                      {ev?.isDpPending && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPayJenis('DP');
-                            setPayAmountRp(ev.recommendedPayAmountRp);
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
-                            payJenis === 'DP'
-                              ? 'bg-amber-600 text-white border-amber-600'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                          }`}
-                        >
-                          Bayar DP ({formatRupiah(ev.recommendedPayAmountRp)})
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPayJenis('PELUNASAN');
-                          setPayAmountRp(sisaTagihan);
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
-                          payJenis === 'PELUNASAN'
-                            ? 'bg-rose-600 text-white border-rose-600'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        Lunasi Penuh ({formatRupiah(sisaTagihan)})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPayJenis('SEBAGIAN')}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
-                          payJenis === 'SEBAGIAN'
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        Bayar Sebagian
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Nominal Pembayaran (Rp)
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={sisaTagihan}
-                          value={payAmountRp || ''}
-                          onChange={(e) => setPayAmountRp(Math.max(0, Number(e.target.value) || 0))}
-                          className="w-full mt-1 px-3 py-2 rounded-xl text-sm font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Metode Pembayaran
-                        </label>
-                        <select
-                          value={payMethod}
-                          onChange={(e) => setPayMethod(e.target.value as MetodePembayaran)}
-                          className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                        >
-                          {(Object.keys(PAYMENT_METHOD_LABELS) as MetodePembayaran[]).map((m) => (
-                            <option key={m} value={m}>
-                              {PAYMENT_METHOD_LABELS[m]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Tanggal Bayar
-                        </label>
-                        <input
-                          type="date"
-                          value={payDate}
-                          onChange={(e) => setPayDate(e.target.value)}
-                          className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          No. Bukti Transfer / Kuitansi
-                        </label>
-                        <input
-                          type="text"
-                          value={payRefNo}
-                          onChange={(e) => setPayRefNo(e.target.value)}
-                          placeholder="Opsional"
-                          className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          PIC Pembayar
-                        </label>
-                        <input
-                          type="text"
-                          value={payPic}
-                          onChange={(e) => setPayPic(e.target.value)}
-                          className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        {payUploading ? 'Mengunggah...' : 'Unggah Bukti Transfer / Kuitansi'}
-                        <input
-                          type="file"
-                          accept="image/*,application/pdf"
-                          multiple
-                          onChange={handleUploadPayProof}
-                          className="hidden"
-                        />
-                      </label>
-                      {payFiles.length > 0 && (
-                        <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                          ✓ {payFiles.length} berkas terlampir
+                    {/* Indikator Langkah QA Cards */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-rose-700 dark:text-rose-300">
+                          Langkah {payQaStep} dari 3 —{' '}
+                          {payQaStep === 1
+                            ? 'Jenis & Nominal Bayar'
+                            : payQaStep === 2
+                            ? 'Metode, Tanggal & Bukti'
+                            : 'Konfirmasi Pembayaran'}
                         </span>
-                      )}
+                        <span className="text-slate-400">{Math.round((payQaStep / 3) * 100)}%</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {([1, 2, 3] as const).map((s) => (
+                          <div
+                            key={s}
+                            className={`h-1.5 rounded-full transition-colors ${
+                              s <= payQaStep
+                                ? 'bg-rose-600 dark:bg-rose-400'
+                                : 'bg-slate-200 dark:bg-slate-800'
+                            }`}
+                          />
+                        ))}
+                      </div>
                     </div>
 
-                    {overCash && (
-                      <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
-                        <span>Saldo kas proyek tidak mencukupi untuk nominal ini.</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPayTargetPo(null);
-                            setCashTargetTab('SUMMARY');
-                            setCurrentView('cashflow');
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold whitespace-nowrap"
-                        >
-                          Isi Kas →
-                        </button>
+                    {payQaError && (
+                      <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-200">
+                        {payQaError}
+                      </div>
+                    )}
+
+                    {/* KARTU 1: JENIS & NOMINAL BAYAR */}
+                    {payQaStep === 1 && (
+                      <div className="space-y-4">
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                            Berapa nominal dan jenis pembayaran untuk PO ini?
+                          </h4>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Pilih cepat DP, pelunasan penuh, atau pembayaran sebagian sesuai saldo kas proyek.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
+                          <div>
+                            <div className="text-slate-500 dark:text-slate-400">Sisa Tagihan PO</div>
+                            <div className="text-base font-bold text-slate-900 dark:text-white">
+                              {formatRupiah(sisaTagihan)}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-slate-500 dark:text-slate-400">Saldo Kas Proyek</div>
+                            <div
+                              className={`text-base font-bold ${
+                                overCash
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            >
+                              {formatRupiah(currentCashBalance)}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Setelah bayar: <strong>{formatRupiah(projectedCash)}</strong>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {ev?.isDpPending && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPayJenis('DP');
+                                setPayAmountRp(ev.recommendedPayAmountRp);
+                                setPayQaError('');
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                                payJenis === 'DP'
+                                  ? 'bg-amber-600 text-white border-amber-600'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              Bayar DP ({formatRupiah(ev.recommendedPayAmountRp)})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPayJenis('PELUNASAN');
+                              setPayAmountRp(sisaTagihan);
+                              setPayQaError('');
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                              payJenis === 'PELUNASAN'
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            Lunasi Penuh ({formatRupiah(sisaTagihan)})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPayJenis('SEBAGIAN')}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                              payJenis === 'SEBAGIAN'
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            Bayar Sebagian
+                          </button>
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Nominal Pembayaran (Rp) *
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={sisaTagihan}
+                            value={payAmountRp || ''}
+                            onChange={(e) => {
+                              setPayQaError('');
+                              setPayAmountRp(Math.max(0, Number(e.target.value) || 0));
+                            }}
+                            className="w-full mt-1 px-3 py-2 rounded-xl text-sm font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        {overCash && (
+                          <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+                            <span>Saldo kas proyek tidak mencukupi untuk nominal ini.</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPayTargetPo(null);
+                                setCashTargetTab('SUMMARY');
+                                setCurrentView('cashflow');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold whitespace-nowrap cursor-pointer"
+                            >
+                              Isi Kas →
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* KARTU 2: METODE, TANGGAL & BUKTI */}
+                    {payQaStep === 2 && (
+                      <div className="space-y-4">
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                            Bagaimana metode bayar, tanggal, dan bukti pembayarannya?
+                          </h4>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Lengkapi detail pembayaran dan unggah bukti transfer atau kuitansi bila ada.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Metode Pembayaran
+                            </label>
+                            <select
+                              value={payMethod}
+                              onChange={(e) => setPayMethod(e.target.value as MetodePembayaran)}
+                              className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                            >
+                              {(Object.keys(PAYMENT_METHOD_LABELS) as MetodePembayaran[]).map((m) => (
+                                <option key={m} value={m}>
+                                  {PAYMENT_METHOD_LABELS[m]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Tanggal Bayar *
+                            </label>
+                            <input
+                              type="date"
+                              value={payDate}
+                              onChange={(e) => setPayDate(e.target.value)}
+                              className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              No. Bukti Transfer / Kuitansi
+                            </label>
+                            <input
+                              type="text"
+                              value={payRefNo}
+                              onChange={(e) => setPayRefNo(e.target.value)}
+                              placeholder="Opsional"
+                              className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Petugas Pembayar *
+                            </label>
+                            <input
+                              type="text"
+                              value={payPic}
+                              onChange={(e) => setPayPic(e.target.value)}
+                              className="w-full mt-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            {payUploading ? 'Mengunggah...' : 'Unggah Bukti Transfer / Kuitansi'}
+                            <input
+                              type="file"
+                              accept="image/*,application/pdf"
+                              multiple
+                              onChange={handleUploadPayProof}
+                              className="hidden"
+                            />
+                          </label>
+                          {payFiles.length > 0 && (
+                            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                              ✓ {payFiles.length} berkas terlampir
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* KARTU 3: KONFIRMASI PEMBAYARAN */}
+                    {payQaStep === 3 && (
+                      <div className="space-y-4">
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                            Periksa kembali sebelum mencatat pembayaran PO
+                          </h4>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Pembayaran otomatis memotong saldo kas dan terhubung ke {payTargetPo.po_no}.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                            <div className="text-[10px] text-slate-400 font-semibold">Jenis Bayar</div>
+                            <div className="font-bold text-slate-900 dark:text-white">{payJenis}</div>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                            <div className="text-[10px] text-slate-400 font-semibold">Metode</div>
+                            <div className="font-bold text-slate-900 dark:text-white">{PAYMENT_METHOD_LABELS[payMethod]}</div>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                            <div className="text-[10px] text-slate-400 font-semibold">Tanggal & Petugas</div>
+                            <div className="font-bold text-slate-900 dark:text-white truncate">{payDate} · {payPic}</div>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">Nominal Dibayarkan</div>
+                            <div className="text-lg font-mono font-black text-rose-700 dark:text-rose-200">
+                              {formatRupiah(payAmountRp)}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">Proyeksi Sisa Kas</div>
+                            <div className="text-sm font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
+                              {formatRupiah(projectedCash)}
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
 
                   <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/70 dark:bg-slate-900">
-                    <button
-                      type="button"
-                      onClick={() => setPayTargetPo(null)}
-                      className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={paySubmitting || payUploading || overCash || payAmountRp <= 0}
-                      onClick={handleSubmitPay}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
-                    >
-                      <ArrowUpFromLine className="w-3.5 h-3.5" />
-                      {paySubmitting ? 'Memproses...' : `Bayar ${formatRupiah(payAmountRp)}`}
-                    </button>
+                    {payQaStep > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayQaError('');
+                          setPayQaStep((s) => (s - 1) as 1 | 2 | 3);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        Kembali
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPayTargetPo(null)}
+                        className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    )}
+
+                    {payQaStep < 3 ? (
+                      <button
+                        type="button"
+                        disabled={payQaStep === 1 && (overCash || payAmountRp <= 0)}
+                        onClick={() => {
+                          setPayQaError('');
+                          if (payQaStep === 1) {
+                            if (payAmountRp <= 0) {
+                              setPayQaError('Nominal pembayaran harus lebih dari Rp 0.');
+                              return;
+                            }
+                            if (payAmountRp > sisaTagihan) {
+                              setPayQaError(`Nominal pembayaran tidak boleh melebihi sisa tagihan (${formatRupiah(sisaTagihan)}).`);
+                              return;
+                            }
+                            if (overCash) {
+                              setPayQaError('Saldo kas proyek belum mencukupi untuk nominal ini.');
+                              return;
+                            }
+                            setPayQaStep(2);
+                          } else if (payQaStep === 2) {
+                            if (!payDate) {
+                              setPayQaError('Tanggal pembayaran wajib diisi.');
+                              return;
+                            }
+                            if (!payPic.trim()) {
+                              setPayQaError('Nama petugas pembayar wajib diisi.');
+                              return;
+                            }
+                            setPayQaStep(3);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                      >
+                        <span>Lanjut</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={paySubmitting || payUploading || overCash || payAmountRp <= 0}
+                        onClick={handleSubmitPay}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm cursor-pointer"
+                      >
+                        <ArrowUpFromLine className="w-3.5 h-3.5" />
+                        {paySubmitting ? 'Memproses...' : `Bayar ${formatRupiah(payAmountRp)}`}
+                      </button>
+                    )}
                   </div>
                 </>
               );
@@ -2553,98 +2886,233 @@ export const ProcurementView: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-3 text-xs">
-              <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-300">
-                  Nama Toko <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={storeFormName}
-                  onChange={(e) => setStoreFormName(e.target.value)}
-                  placeholder="Contoh: TB Sinar Bangunan"
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 dark:text-slate-300">
-                    Telepon / WA
-                  </label>
-                  <input
-                    type="text"
-                    value={storeFormPhone}
-                    onChange={(e) => setStoreFormPhone(e.target.value)}
-                    placeholder="0812-..."
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                  />
+            <div className="p-5 space-y-4 text-xs">
+              {/* Indikator Langkah QA Cards */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <span className="text-blue-700 dark:text-blue-300">
+                    Langkah {storeQaStep} dari 3 —{' '}
+                    {storeQaStep === 1
+                      ? 'Identitas & Syarat Bayar'
+                      : storeQaStep === 2
+                      ? 'Kontak & Alamat Toko'
+                      : 'Ringkasan & Konfirmasi'}
+                  </span>
+                  <span className="text-slate-400">{Math.round((storeQaStep / 3) * 100)}%</span>
                 </div>
-                <div>
-                  <label className="font-semibold text-slate-700 dark:text-slate-300">
-                    PIC / Pemilik Toko
-                  </label>
-                  <input
-                    type="text"
-                    value={storeFormPic}
-                    onChange={(e) => setStoreFormPic(e.target.value)}
-                    placeholder="Nama kontak"
-                    className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-300">
-                  Syarat Bayar Bawaan
-                </label>
-                <select
-                  value={storeFormTerms}
-                  onChange={(e) => setStoreFormTerms(e.target.value as PoPaymentTerms)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                >
-                  {(Object.keys(PO_PAYMENT_TERMS_LABELS) as PoPaymentTerms[]).map((k) => (
-                    <option key={k} value={k}>
-                      {PO_PAYMENT_TERMS_LABELS[k]}
-                    </option>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([1, 2, 3] as const).map((s) => (
+                    <div
+                      key={s}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        s <= storeQaStep
+                          ? 'bg-blue-600 dark:bg-blue-400'
+                          : 'bg-slate-200 dark:bg-slate-800'
+                      }`}
+                    />
                   ))}
-                </select>
+                </div>
               </div>
-              <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-300">Alamat</label>
-                <input
-                  type="text"
-                  value={storeFormAddress}
-                  onChange={(e) => setStoreFormAddress(e.target.value)}
-                  placeholder="Alamat toko rekanan..."
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-300">Catatan</label>
-                <input
-                  type="text"
-                  value={storeFormNotes}
-                  onChange={(e) => setStoreFormNotes(e.target.value)}
-                  placeholder="Contoh: Spesialis besi beton & semen"
-                  className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                />
-              </div>
+
+              {storeQaError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-200">
+                  {storeQaError}
+                </div>
+              )}
+
+              {storeQaStep === 1 && (
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Siapa nama toko rekanan dan syarat bayar bawaannya?
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Syarat bayar ini otomatis dipakai sebagai saran saat Anda membuat Surat Pesanan (PO).
+                    </p>
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 dark:text-slate-300">
+                      Nama Toko <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={storeFormName}
+                      onChange={(e) => {
+                        setStoreQaError('');
+                        setStoreFormName(e.target.value);
+                      }}
+                      placeholder="Contoh: TB Sinar Bangunan"
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 dark:text-slate-300">
+                      Syarat Bayar Bawaan
+                    </label>
+                    <select
+                      value={storeFormTerms}
+                      onChange={(e) => setStoreFormTerms(e.target.value as PoPaymentTerms)}
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                    >
+                      {(Object.keys(PO_PAYMENT_TERMS_LABELS) as PoPaymentTerms[]).map((k) => (
+                        <option key={k} value={k}>
+                          {PO_PAYMENT_TERMS_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {storeQaStep === 2 && (
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Siapa kontak toko dan di mana lokasinya?
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Opsional — memudahkan pengiriman PO via WhatsApp dan pencatatan alamat kirim.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-slate-700 dark:text-slate-300">
+                        Telepon / WA
+                      </label>
+                      <input
+                        type="text"
+                        value={storeFormPhone}
+                        onChange={(e) => setStoreFormPhone(e.target.value)}
+                        placeholder="0812-..."
+                        className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 dark:text-slate-300">
+                        Kontak / Pemilik Toko
+                      </label>
+                      <input
+                        type="text"
+                        value={storeFormPic}
+                        onChange={(e) => setStoreFormPic(e.target.value)}
+                        placeholder="Nama kontak"
+                        className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 dark:text-slate-300">Alamat</label>
+                    <input
+                      type="text"
+                      value={storeFormAddress}
+                      onChange={(e) => setStoreFormAddress(e.target.value)}
+                      placeholder="Alamat toko rekanan..."
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 dark:text-slate-300">Catatan</label>
+                    <input
+                      type="text"
+                      value={storeFormNotes}
+                      onChange={(e) => setStoreFormNotes(e.target.value)}
+                      placeholder="Contoh: Spesialis besi beton & semen"
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {storeQaStep === 3 && (
+                <div className="space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Periksa kembali data toko rekanan
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Pastikan nama toko dan syarat bayar sudah benar sebelum disimpan ke direktori proyek.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-slate-400">Nama Toko</span>
+                      <span className="font-bold text-slate-900 dark:text-white text-right">{storeFormName}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-slate-400">Syarat Bayar</span>
+                      <span className="font-semibold text-blue-700 dark:text-blue-300 text-right">{PO_PAYMENT_TERMS_LABELS[storeFormTerms]}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-slate-400">Kontak / WA</span>
+                      <span className="text-slate-800 dark:text-slate-200 text-right">{storeFormPic || '—'} {storeFormPhone ? `(${storeFormPhone})` : ''}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-slate-400">Alamat</span>
+                      <span className="text-slate-800 dark:text-slate-200 text-right">{storeFormAddress || '—'}</span>
+                    </div>
+                    {storeFormNotes && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">Catatan</span>
+                        <span className="text-slate-800 dark:text-slate-200 text-right">{storeFormNotes}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
             <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/70 dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setStoreModalOpen(false)}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={storeSaving}
-                onClick={handleSaveStoreModal}
-                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold"
-              >
-                {storeSaving ? 'Menyimpan...' : 'Simpan Toko'}
-              </button>
+              {storeQaStep > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStoreQaError('');
+                    setStoreQaStep((s) => (s - 1) as 1 | 2 | 3);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Kembali
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStoreModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
+
+              {storeQaStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStoreQaError('');
+                    if (storeQaStep === 1) {
+                      if (!storeFormName.trim()) {
+                        setStoreQaError('Nama toko rekanan wajib diisi.');
+                        return;
+                      }
+                      setStoreQaStep(2);
+                    } else if (storeQaStep === 2) {
+                      setStoreQaStep(3);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <span>Lanjut</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={storeSaving}
+                  onClick={handleSaveStoreModal}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {storeSaving ? 'Menyimpan...' : 'Simpan Toko'}
+                </button>
+              )}
             </div>
           </div>
         </div>

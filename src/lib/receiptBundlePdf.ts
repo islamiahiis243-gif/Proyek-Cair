@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { ProjectReceiptAlbumItem } from '../types';
 import { formatDateTime, formatRupiah } from './pdfGenerator';
+import { getLocalDateIso } from './dailyProgressEngine';
 
 export interface ReceiptBundlePdfOptions {
   projectName?: string;
@@ -154,5 +155,5 @@ export async function generateReceiptBundlePDF(
   }
 
   const safeSlug = projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 30) || 'proyek';
-  doc.save(`bundel-nota-${safeSlug}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`bundel-nota-${safeSlug}-${getLocalDateIso()}.pdf`);
 }

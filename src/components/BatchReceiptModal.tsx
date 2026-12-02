@@ -67,6 +67,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 }) => {
   // State Langkah Alur (Pertanyaan -> Pilih Album / Form Baru)
   const [flowStep, setFlowStep] = useState<ReceiptFlowStep>('QUESTION');
+  const [formQaStep, setFormQaStep] = useState<1 | 2 | 3>(1);
   const [selectedAlbumReceipt, setSelectedAlbumReceipt] = useState<ProjectReceiptAlbumItem | null>(null);
   const [albumSearchQuery, setAlbumSearchQuery] = useState<string>('');
 
@@ -133,6 +134,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
       }
       setSelectedAlbumReceipt(null);
       setAlbumSearchQuery('');
+      setFormQaStep(1);
 
       // Ambil data default dari mutasi pertama
       const first = targetMutations[0];
@@ -195,6 +197,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
     setErrorMessage('');
     setIsConfirmingLink(false);
     setInspectingReceipt(null);
+    setFormQaStep(1);
     setFlowStep('FORM_LINKED');
   };
 
@@ -283,6 +286,10 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+    if (formQaStep < 3) {
+      handleNextFormQaStep();
+      return;
+    }
 
     const cleanStoreName = storeName.trim();
     const cleanReceiptNo = receiptNo.trim();
@@ -297,6 +304,11 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
     }
     if (itemRows.length === 0) {
       setErrorMessage('Minimal 1 item barang harus disertakan dalam nota.');
+      return;
+    }
+    const invalidQtyRow = itemRows.find((r) => !(Number(r.qty) > 0));
+    if (invalidQtyRow) {
+      setErrorMessage(`Volume untuk "${invalidQtyRow.originalName}" harus lebih dari 0.`);
       return;
     }
 
@@ -354,7 +366,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
           reference_no: cleanReceiptNo,
           nama_toko: cleanStoreName,
           toko_kontak: storeContact.trim() || undefined,
-          tanggal_nota: receiptDate ? receiptDate : nowIso.slice(0, 10),
+          tanggal_nota: receiptDate ? receiptDate : getLocalDateIso(),
           total_nota_fisik: parsedPhysicalTotal > 0 ? parsedPhysicalTotal : calculatedAccumulatedTotal,
           lampiran_nota_urls: finalAttachmentUrls,
           status_verifikasi: 'TERCATAT',
@@ -458,6 +470,34 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
     }
   };
 
+  const handleNextFormQaStep = () => {
+    setErrorMessage('');
+    if (formQaStep === 1) {
+      if (!storeName.trim()) {
+        setErrorMessage('Nama toko / suplier wajib diisi sebelum lanjut.');
+        return;
+      }
+      if (!receiptNo.trim()) {
+        setErrorMessage('Nomor seri nota / faktur toko wajib diisi sebelum lanjut.');
+        return;
+      }
+      setFormQaStep(2);
+      return;
+    }
+    if (formQaStep === 2) {
+      if (itemRows.length === 0) {
+        setErrorMessage('Minimal 1 item barang harus disertakan dalam nota.');
+        return;
+      }
+      const invalidQtyRow = itemRows.find((r) => !(Number(r.qty) > 0));
+      if (invalidQtyRow) {
+        setErrorMessage(`Volume untuk "${invalidQtyRow.originalName}" harus lebih dari 0.`);
+        return;
+      }
+      setFormQaStep(3);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -494,7 +534,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Menerapkan nomor nota, harga riil, dan foto fisik nota toko melalui metode penggantian (*DIGANTI*) tanpa hapus data.
+                Menerapkan nomor nota, harga riil, dan foto fisik nota toko melalui metode penggantian (DIGANTI) tanpa hapus data.
               </p>
             </div>
           </div>
@@ -523,7 +563,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 Apakah berkas nota fisik ini sudah pernah diunggah sebelumnya?
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Pilih salah satu agar berkas tidak terunggah ganda, kuota database tetap hemat, dan seluruh item dapat saling terhubung ke nota yang sama.
+                Pilih salah satu agar berkas tidak terunggah ganda, kapasitas penyimpanan tetap hemat, dan seluruh item dapat saling terhubung ke nota yang sama.
               </p>
             </div>
 
@@ -543,7 +583,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                       <span>Ya, Sudah Pernah Diunggah</span>
                     </h4>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-snug">
-                      Pilih dari <b>Album Nota</b> yang sudah ada. Nomor nota, nama toko, dan foto langsung tertaut tanpa upload ulang.
+                      Pilih dari <b>Album Nota</b> yang sudah ada. Nomor nota, nama toko, dan foto langsung tertaut tanpa unggah ulang.
                     </p>
                   </div>
                 </div>
@@ -557,7 +597,10 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
               {/* Opsi 2: Belum, Unggah Berkas Nota Baru */}
               <button
                 type="button"
-                onClick={() => setFlowStep('FORM_NEW')}
+                onClick={() => {
+                  setFormQaStep(1);
+                  setFlowStep('FORM_NEW');
+                }}
                 className="p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600 dark:hover:border-blue-400 hover:shadow-lg transition-all cursor-pointer flex flex-col justify-between group"
               >
                 <div className="space-y-2.5">
@@ -569,7 +612,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                       <span>Belum, Unggah Nota Baru</span>
                     </h4>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-snug">
-                      Unggah foto kamera atau scan PDF bon baru dari toko. Nota ini otomatis masuk ke Album Proyek untuk item berikutnya.
+                      Unggah foto kamera atau pindai PDF bon baru dari toko. Nota ini otomatis masuk ke Album Proyek untuk item berikutnya.
                     </p>
                   </div>
                 </div>
@@ -595,7 +638,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                   <span>Album Berkas Nota Fisik Proyek</span>
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Klik salah satu kartu nota di bawah untuk menghubungkan {itemRows.length} item mutasi ini tanpa upload ulang.
+                  Klik salah satu kartu nota di bawah untuk menghubungkan {itemRows.length} item mutasi ini tanpa unggah ulang.
                 </p>
               </div>
 
@@ -612,6 +655,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                   type="button"
                   onClick={() => {
                     setSelectedAlbumReceipt(null);
+                    setFormQaStep(1);
                     setFlowStep('FORM_NEW');
                   }}
                   className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
@@ -746,10 +790,41 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
         )}
 
         {/* =========================================================================
-            TAHAP 3: FORMULIR RINCIAN ITEM & VERIFIKASI HARGA (FORM_NEW / FORM_LINKED)
+            TAHAP 3: QA CARDS BERTAHAP (FORM_NEW / FORM_LINKED)
         ========================================================================= */}
         {(flowStep === 'FORM_NEW' || flowStep === 'FORM_LINKED') && (
           <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+            {/* Indikator Langkah QA Cards */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className="text-blue-700 dark:text-blue-300">
+                  Langkah {formQaStep} dari 3 —{' '}
+                  {formQaStep === 1
+                    ? 'Identitas Nota & Berkas Fisik'
+                    : formQaStep === 2
+                    ? 'Rincian Item & Harga Satuan'
+                    : 'Konfirmasi & Rekonsiliasi Nota'}
+                </span>
+                <span className="text-slate-400">
+                  {Math.round((formQaStep / 3) * 100)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([1, 2, 3] as const).map((stepNum) => (
+                  <div
+                    key={stepNum}
+                    className={`h-1.5 rounded-full transition-colors ${
+                      stepNum <= formQaStep
+                        ? flowStep === 'FORM_LINKED'
+                          ? 'bg-indigo-600 dark:bg-indigo-400'
+                          : 'bg-blue-600 dark:bg-blue-400'
+                        : 'bg-slate-200 dark:bg-slate-800'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
             {errorMessage && (
               <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2.5">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
@@ -787,7 +862,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
               </div>
             )}
 
-            {flowStep === 'FORM_NEW' && albumItems.length > 0 && (
+            {flowStep === 'FORM_NEW' && formQaStep === 1 && albumItems.length > 0 && (
               <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 text-xs">
                 <span className="text-slate-600 dark:text-slate-300">
                   Ingin menghubungkan ke nota yang sudah ada?
@@ -803,14 +878,17 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
               </div>
             )}
 
-            {/* BAGIAN 1: IDENTITAS TOKO & LEMBAR NOTA FISIK */}
+            {/* KARTU 1: IDENTITAS TOKO & LEMBAR NOTA FISIK */}
+            {formQaStep === 1 && (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 p-4 space-y-3.5">
-              <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <span className="w-5 h-5 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 inline-flex items-center justify-center text-[10px] font-black">
-                  1
-                </span>
-                <span>Data Toko / Suplier & Lembar Nota:</span>
-              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Dari toko mana dan berapa nomor nota resminya?
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Lengkapi identitas toko, tanggal nota, nomor seri faktur, dan lampiran berkas fisik.
+                </p>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {/* Nama Toko */}
@@ -947,7 +1025,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 ) : (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                      <span>Foto Lembar Nota / Scan PDF (Hingga 5 Lembar):</span>
+                      <span>Foto Lembar Nota / Pindai PDF (Hingga 5 Lembar):</span>
                       <span className="text-[10px] text-slate-400">
                         Dikompresi otomatis agar hemat kuota lapangan
                       </span>
@@ -1007,16 +1085,18 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 )}
               </div>
             </div>
+            )}
 
-            {/* BAGIAN 2: RINCIAN ITEM MATERIAL */}
+            {/* KARTU 2: RINCIAN ITEM MATERIAL */}
+            {formQaStep === 2 && (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 inline-flex items-center justify-center text-[10px] font-black">
-                    2
-                  </span>
-                  <span>Rincian Item Material ({itemRows.length} Pos Terpilih):</span>
-                </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Berapa volume dan harga satuan tiap barang di nota ini?
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Sesuaikan nama aktual toko, volume, dan harga satuan ({itemRows.length} pos terpilih).
+                </p>
               </div>
 
               {/* Tabel Pengisian Item */}
@@ -1025,7 +1105,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-bold">
                       <th className="py-2.5 px-3 text-left">Nama Material & Item Aktual Toko</th>
-                      <th className="py-2.5 px-3 text-center w-28">Volume (QTY)</th>
+                      <th className="py-2.5 px-3 text-center w-28">Volume (Jumlah)</th>
                       <th className="py-2.5 px-3 text-right w-36">Harga Satuan (Rp) *</th>
                       <th className="py-2.5 px-3 text-right w-36">Subtotal</th>
                     </tr>
@@ -1108,40 +1188,90 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 </div>
               )}
             </div>
+            )}
 
-            {/* BAGIAN 3: KALKULATOR REKONSILIASI LIVE */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">Total Akumulasi {itemRows.length} Item:</div>
-                <div className="text-base sm:text-lg font-black text-blue-600 dark:text-blue-400 font-mono">
-                  Rp {calculatedAccumulatedTotal.toLocaleString('id-ID')}
+            {/* KARTU 3: RINGKASAN KONFIRMASI & KALKULATOR REKONSILIASI */}
+            {formQaStep === 3 && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Periksa kembali sebelum menerapkan nota resmi
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Pastikan identitas toko, nomor seri nota, dan akumulasi rupiah sudah sesuai dengan lembar fisik.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <div className="text-[10px] text-slate-400 font-semibold">Toko / Suplier</div>
+                    <div className="font-bold text-slate-900 dark:text-white truncate">{storeName}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <div className="text-[10px] text-slate-400 font-semibold">Nomor Seri Nota</div>
+                    <div className="font-mono font-bold text-slate-900 dark:text-white truncate">{receiptNo}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <div className="text-[10px] text-slate-400 font-semibold">Tanggal Nota</div>
+                    <div className="font-bold text-slate-900 dark:text-white">{receiptDate}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <div className="text-[10px] text-slate-400 font-semibold">Lampiran Berkas</div>
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {selectedFiles.length > 0
+                        ? `${selectedFiles.length} berkas baru`
+                        : flowStep === 'FORM_LINKED' && selectedAlbumReceipt
+                        ? `${selectedAlbumReceipt.attachmentUrls.length} berkas album`
+                        : 'Tanpa lampiran baru'}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {parsedPhysicalTotal > 0 && (
-                <div
-                  className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${
-                    isMatch
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                  }`}
-                >
-                  {isMatch ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>✓ Klop 100% Sesuai Total Bon Toko</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                      <span>
-                        Selisih Rp {Math.abs(discrepancy).toLocaleString('id-ID')} ({discrepancy > 0 ? 'Item Melebihi Bon' : 'Item Kurang dari Bon'})
-                      </span>
-                    </>
-                  )}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Total Akumulasi {itemRows.length} Item:</div>
+                  <div className="text-base sm:text-lg font-black text-blue-600 dark:text-blue-400 font-mono">
+                    Rp {calculatedAccumulatedTotal.toLocaleString('id-ID')}
+                  </div>
                 </div>
-              )}
+
+                {parsedPhysicalTotal > 0 && (
+                  <div
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                      isMatch
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                    }`}
+                  >
+                    {isMatch ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span>✓ Klop 100% Sesuai Total Bon Toko</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>
+                          Selisih Rp {Math.abs(discrepancy).toLocaleString('id-ID')} ({discrepancy > 0 ? 'Item Melebihi Bon' : 'Item Kurang dari Bon'})
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
+            )}
+
+            {formQaStep === 2 && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 px-4 py-3 flex items-center justify-between gap-3">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Subtotal Sementara ({itemRows.length} Item):</span>
+                <span className="text-sm font-black text-blue-600 dark:text-blue-400 font-mono">
+                  Rp {calculatedAccumulatedTotal.toLocaleString('id-ID')}
+                </span>
+              </div>
+            )}
 
             {submitProgress && (
               <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200 font-semibold flex items-center gap-2">
@@ -1157,20 +1287,47 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
           <div className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
             {flowStep === 'FORM_LINKED'
               ? 'Tautan nota resmi album diterapkan ke transaksi tanpa menduplikasi berkas.'
-              : 'Baris lama otomatis dinonaktifkan (*DIGANTI*) dan baris baru tercatat sah.'}
+              : 'Baris lama otomatis dinonaktifkan (DIGANTI) dan baris baru tercatat sah.'}
           </div>
 
           <div className="flex items-center gap-2 ml-auto">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
-            >
-              Batal
-            </button>
+            {(flowStep === 'FORM_NEW' || flowStep === 'FORM_LINKED') && formQaStep > 1 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMessage('');
+                  setFormQaStep((s) => (s - 1) as 1 | 2 | 3);
+                }}
+                disabled={isSubmitting}
+                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+            )}
 
-            {(flowStep === 'FORM_NEW' || flowStep === 'FORM_LINKED') && (
+            {(flowStep === 'FORM_NEW' || flowStep === 'FORM_LINKED') && formQaStep < 3 && (
+              <button
+                type="button"
+                onClick={handleNextFormQaStep}
+                disabled={isSubmitting}
+                className="px-5 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>Lanjut</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {(flowStep === 'FORM_NEW' || flowStep === 'FORM_LINKED') && formQaStep === 3 && (
               <button
                 type="button"
                 onClick={handleSubmit}

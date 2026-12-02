@@ -13,6 +13,8 @@ import {
   FileText,
   Info,
   Loader2,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 import {
   AsalBarang,
@@ -76,7 +78,8 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
   const [tujuanKeperluan, setTujuanKeperluan] = useState<string>('');
   const [catatan, setCatatan] = useState<string>('');
 
-  // Status eksekusi
+  // Status eksekusi & QA step
+  const [qaStep, setQaStep] = useState<1 | 2 | 3>(1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [progressText, setProgressText] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -112,7 +115,8 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
     setErrorMessage('');
     setProgressText('');
     setIsSubmitting(false);
-  }, [isOpen, selectedMaterials, mode, defaultPicName]);
+    setQaStep(1);
+  }, [isOpen, selectedMaterials, mode, defaultPicName, clientName]);
 
   const totalEstimatedRp = useMemo(() => {
     if (!isIn || asalBarang === 'KLIEN') return 0;
@@ -159,9 +163,58 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
     );
   };
 
+  const handleNextQaStep = () => {
+    setErrorMessage('');
+    if (qaStep === 1) {
+      if (!tanggal) {
+        setErrorMessage(`Tanggal ${isIn ? 'tiba' : 'pemakaian'} wajib diisi.`);
+        return;
+      }
+      if (!pic.trim()) {
+        setErrorMessage(
+          isIn
+            ? 'Nama petugas penerima gudang wajib diisi.'
+            : 'Nama mandor / penerima lapangan wajib diisi.'
+        );
+        return;
+      }
+      if (!isIn && !tujuanKeperluan.trim()) {
+        setErrorMessage('Area pekerjaan / tujuan pemakaian wajib diisi.');
+        return;
+      }
+      setQaStep(2);
+      return;
+    }
+    if (qaStep === 2) {
+      if (drafts.length === 0) {
+        setErrorMessage('Minimal 1 material harus ada dalam daftar.');
+        return;
+      }
+      const zeroItem = drafts.find((d) => !(Number(d.qty) > 0));
+      if (zeroItem) {
+        setErrorMessage(`Jumlah untuk "${zeroItem.namaBarang}" harus lebih dari 0.`);
+        return;
+      }
+      if (!isIn) {
+        const overItem = drafts.find((d) => Number(d.qty) > Number(d.stokFisik) + 1e-6);
+        if (overItem) {
+          setErrorMessage(
+            `Jumlah keluar "${overItem.namaBarang}" (${overItem.qty}) melebihi stok tersedia (${overItem.stokFisik}).`
+          );
+          return;
+        }
+      }
+      setQaStep(3);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+    if (qaStep < 3) {
+      handleNextQaStep();
+      return;
+    }
 
     const occurredIso = tanggal
       ? new Date(`${tanggal}T${new Date().toTimeString().slice(0, 8)}`).toISOString()
@@ -282,50 +335,53 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-            {/* Info item stok 0 yang otomatis dilewati (Mode KELUAR) */}
-            {skippedOutCount > 0 && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-                <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                <span>
-                  <strong>{skippedOutCount} material</strong> berstok <strong>0</strong> (belum pernah masuk atau sudah habis terpakai) otomatis dilewati agar tidak terjadi stok minus.
+            {/* Indikator Langkah QA Cards */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className={isIn ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}>
+                  Langkah {qaStep} dari 3 —{' '}
+                  {qaStep === 1
+                    ? isIn
+                      ? 'Asal & Identitas Pengiriman'
+                      : 'Mandor & Area Pekerjaan'
+                    : qaStep === 2
+                    ? 'Rincian Jumlah Material'
+                    : 'Ringkasan & Konfirmasi'}
                 </span>
+                <span className="text-slate-400">{Math.round((qaStep / 3) * 100)}%</span>
               </div>
-            )}
-
-            {/* Info item penuh 100% BOQ yang otomatis dilewati (Mode MASUK campuran) */}
-            {isIn && skippedFullInCount > 0 && !includeFullBoqIn && (
-              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
-                  <span>
-                    <strong>{skippedFullInCount} material</strong> yang sudah terpenuhi <strong>100% BOQ</strong> otomatis dilewati agar tidak kelebihan terima.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIncludeFullBoqIn(true);
-                    setDrafts(buildInitialWarehouseMassDrafts(selectedMaterials, 'MASUK', true));
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
-                >
-                  Sertakan juga ({skippedFullInCount})
-                </button>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([1, 2, 3] as const).map((stepNum) => (
+                  <div
+                    key={stepNum}
+                    className={`h-1.5 rounded-full transition-colors ${
+                      stepNum <= qaStep
+                        ? isIn
+                          ? 'bg-emerald-600 dark:bg-emerald-400'
+                          : 'bg-rose-600 dark:bg-rose-400'
+                        : 'bg-slate-200 dark:bg-slate-800'
+                    }`}
+                  />
+                ))}
               </div>
-            )}
+            </div>
 
-            {/* Peringatan bila seluruh item memang sudah 100% BOQ */}
-            {isIn && allAlreadyFullIn && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-                <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                <span>
-                  Seluruh material terpilih sudah memenuhi <strong>100% target BOQ</strong>. Pencatatan ini akan dihitung sebagai <strong>pemasukan tambahan</strong> di atas target BOQ.
-                </span>
+            {/* KARTU 1: HEADER BERSAMA */}
+            {qaStep === 1 && (
+            <div className="space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isIn
+                    ? 'Kapan barang tiba, dari mana asalnya, dan siapa yang menerima?'
+                    : 'Kapan barang dipakai, oleh siapa, dan untuk area mana?'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isIn
+                    ? 'Informasi ini otomatis berlaku untuk seluruh material pada surat jalan / nota yang sama.'
+                    : 'Informasi ini otomatis berlaku untuk seluruh material pada bon pengambilan lapangan yang sama.'}
+                </p>
               </div>
-            )}
-
-            {/* Header Bersama */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
               <div>
                 <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -429,10 +485,66 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
+              </div>
             </div>
+            )}
 
-            {/* Daftar Material Terpilih */}
-            <div className="space-y-2">
+            {/* KARTU 2: DAFTAR MATERIAL TERPILIH */}
+            {qaStep === 2 && (
+            <div className="space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isIn
+                    ? 'Berapa jumlah masuk dan harga satuan tiap material?'
+                    : 'Berapa jumlah yang diambil untuk tiap material?'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Periksa angka tiap baris. Sistem otomatis mencegah stok minus saat pengeluaran.
+                </p>
+              </div>
+
+              {/* Info item stok 0 yang otomatis dilewati (Mode KELUAR) */}
+              {skippedOutCount > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    <strong>{skippedOutCount} material</strong> berstok <strong>0</strong> (belum pernah masuk atau sudah habis terpakai) otomatis dilewati agar tidak terjadi stok minus.
+                  </span>
+                </div>
+              )}
+
+              {/* Info item penuh 100% BOQ yang otomatis dilewati (Mode MASUK campuran) */}
+              {isIn && skippedFullInCount > 0 && !includeFullBoqIn && (
+                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                    <span>
+                      <strong>{skippedFullInCount} material</strong> yang sudah terpenuhi <strong>100% BOQ</strong> otomatis dilewati agar tidak kelebihan terima.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncludeFullBoqIn(true);
+                      setDrafts(buildInitialWarehouseMassDrafts(selectedMaterials, 'MASUK', true, clientName));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
+                  >
+                    Sertakan juga ({skippedFullInCount})
+                  </button>
+                </div>
+              )}
+
+              {/* Peringatan bila seluruh item memang sudah 100% BOQ */}
+              {isIn && allAlreadyFullIn && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    Seluruh material terpilih sudah memenuhi <strong>100% target BOQ</strong>. Pencatatan ini akan dihitung sebagai <strong>pemasukan tambahan</strong> di atas target BOQ.
+                  </span>
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
                   <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -543,7 +655,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                               disabled={drafts.length <= 1 || isSubmitting}
                               onClick={() => handleRemoveRow(row.materialId)}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-30 cursor-pointer"
-                              title="Keluarkan dari daftar batch"
+                              title="Keluarkan dari daftar massal"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -555,6 +667,70 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                 </table>
               </div>
             </div>
+            )}
+
+            {/* KARTU 3: RINGKASAN KONFIRMASI */}
+            {qaStep === 3 && (
+            <div className="space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isIn
+                    ? 'Periksa kembali sebelum mencatat barang masuk'
+                    : 'Periksa kembali sebelum mengeluarkan barang'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Seluruh {drafts.length} material berikut akan langsung tercatat pada buku mutasi gudang.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">Tanggal</div>
+                  <div className="font-bold text-slate-900 dark:text-white">{tanggal}</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">{isIn ? 'Petugas Gudang' : 'Mandor / Penerima'}</div>
+                  <div className="font-bold text-slate-900 dark:text-white truncate">{pic}</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">{isIn ? 'Sumber / Toko' : 'Area / Tujuan'}</div>
+                  <div className="font-bold text-slate-900 dark:text-white truncate">
+                    {isIn
+                      ? asalBarang === 'KLIEN'
+                        ? `Jatah ${clientName}`
+                        : namaToko.trim() || `Belanja ${contractorName}`
+                      : tujuanKeperluan}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">No. Dokumen</div>
+                  <div className="font-mono font-bold text-slate-900 dark:text-white truncate">{nomorDokumen.trim() || 'Otomatis'}</div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
+                {drafts.map((row) => (
+                  <div key={row.materialId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">{row.namaBarang}</span>
+                    <div className="flex items-center gap-3 shrink-0 font-mono">
+                      <span className={`font-bold ${isIn ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                        {isIn ? '+' : '-'}{row.qty.toLocaleString('id-ID', { maximumFractionDigits: 3 })} {row.satuan}
+                      </span>
+                      {isIn && canViewFinancials && asalBarang !== 'KLIEN' && (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {row.isJatahKlienDominant
+                            ? 'Rp 0'
+                            : row.hargaSatuanBeli > 0
+                            ? formatRupiah(Math.round(row.qty * row.hargaSatuanBeli))
+                            : 'Harga menyusul'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            )}
 
             {/* Pesan Error */}
             {errorMessage && (
@@ -588,32 +764,64 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
             </div>
 
             <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmitting || drafts.length === 0}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 ${
-                  isIn
-                    ? 'bg-emerald-600 hover:bg-emerald-700'
-                    : 'bg-rose-600 hover:bg-rose-700'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>
-                  {isSubmitting
-                    ? 'Menyimpan...'
-                    : isIn
-                    ? `Simpan ${drafts.length} Barang Masuk`
-                    : `Keluarkan ${drafts.length} Barang`}
-                </span>
-              </button>
+              {qaStep > 1 ? (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setErrorMessage('');
+                    setQaStep((s) => (s - 1) as 1 | 2 | 3);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 flex items-center gap-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Kembali</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  Batal
+                </button>
+              )}
+
+              {qaStep < 3 ? (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleNextQaStep}
+                  className={`px-4 py-2 rounded-xl text-xs font-extrabold text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 ${
+                    isIn
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  <span>Lanjut</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isSubmitting || drafts.length === 0}
+                  className={`px-4 py-2 rounded-xl text-xs font-extrabold text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 ${
+                    isIn
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {isSubmitting
+                      ? 'Menyimpan...'
+                      : isIn
+                      ? `Simpan ${drafts.length} Barang Masuk`
+                      : `Keluarkan ${drafts.length} Barang`}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </form>

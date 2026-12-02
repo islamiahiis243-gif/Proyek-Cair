@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
 import { useApp } from '../context/AppContext';
-import { Building2, CheckCircle2, Clock, FileText, Send, AlertTriangle, RefreshCw, ArrowLeft } from 'lucide-react';
+import { Building2, CheckCircle2, Clock, FileText, Send, AlertTriangle, RefreshCw, ArrowLeft, ArrowRight } from 'lucide-react';
 
 export const RfinARequestView: React.FC = () => {
   const { user, setCurrentView, goBack } = useApp();
@@ -12,6 +12,7 @@ export const RfinARequestView: React.FC = () => {
   const [businessEmail, setBusinessEmail] = useState(user.email || '');
   const [companyAddress, setCompanyAddress] = useState('');
   const [declarationAccepted, setDeclarationAccepted] = useState(false);
+  const [qaStep, setQaStep] = useState<1 | 2 | 3>(1);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [messageTone, setMessageTone] = useState<'info'|'success'|'error'>('info');
@@ -36,8 +37,37 @@ export const RfinARequestView: React.FC = () => {
     if (user.id) void loadRequests();
   }, [user.id]);
 
+  const handleNextQaStep = () => {
+    setMessage('');
+    if (qaStep === 1) {
+      if (companyName.trim().length < 2) {
+        setMessage('Nama legal perusahaan wajib diisi minimal 2 karakter.');
+        setMessageTone('error');
+        return;
+      }
+      if (companyNpwp.replace(/\D/g, '').length !== 16) {
+        setMessage('Format NPWP wajib tepat 16 digit angka.');
+        setMessageTone('error');
+        return;
+      }
+      setQaStep(2);
+    } else if (qaStep === 2) {
+      if (!superAdminEmail.trim() || !superAdminEmail.includes('@')) {
+        setMessage('Masukkan alamat email calon Admin Utama Perusahaan yang valid.');
+        setMessageTone('error');
+        return;
+      }
+      setQaStep(3);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+    if (qaStep < 3) {
+      handleNextQaStep();
+      return;
+    }
     if (!declarationAccepted) {
       setMessage('Pernyataan tanggung jawab pendaftaran wajib dicentang.');
       setMessageTone('error');
@@ -52,11 +82,11 @@ export const RfinARequestView: React.FC = () => {
     }
 
     setBusy(true);
-    setMessage('Memeriksa kelayakan dan mendaftarkan tenant baru...');
+    setMessage('Memeriksa kelayakan dan mendaftarkan perusahaan baru...');
     setMessageTone('info');
 
     try {
-      // 1. Pre-flight check duplikasi di sisi klien sebelum submit
+      // 1. Pemeriksaan duplikasi di sisi klien sebelum mengirim
       const cleanName = companyName.trim().toUpperCase();
       const cleanEmail = superAdminEmail.trim().toLowerCase();
 
@@ -71,15 +101,15 @@ export const RfinARequestView: React.FC = () => {
       if (chkComp.data && chkComp.data.length > 0) {
         const found = chkComp.data[0];
         const reason = found.npwp === cleanNpwp ? `NPWP ${cleanNpwp}` : `Nama ${found.legal_name}`;
-        throw new Error(`Perusahaan dengan ${reason} telah terdaftar dalam sistem. Pendaftaran tenant ganda tidak diperkenankan.`);
+        throw new Error(`Perusahaan dengan ${reason} telah terdaftar dalam sistem. Pendaftaran ganda tidak diperkenankan.`);
       }
 
       if (chkSeats.data && chkSeats.data.length > 0) {
-        throw new Error(`Email calon CSA (${cleanEmail}) telah terdaftar sebagai pengelola perusahaan lain.`);
+        throw new Error(`Email calon Admin Utama (${cleanEmail}) telah terdaftar sebagai pengelola perusahaan lain.`);
       }
 
       if (chkReqs.data && chkReqs.data.length > 0) {
-        throw new Error(`Permohonan pendaftaran untuk perusahaan / NPWP / email CSA ini sudah ada dan sedang menunggu review PSA.`);
+        throw new Error(`Permohonan pendaftaran untuk perusahaan / NPWP / email Admin Utama ini sudah ada dan sedang menunggu tinjauan Pengelola Platform.`);
       }
 
       const { data, error } = await db.rpc('submit_company_registration', {
@@ -87,18 +117,19 @@ export const RfinARequestView: React.FC = () => {
         p_npwp: cleanNpwp,
         p_super_admin_email: cleanEmail,
         p_business_email: businessEmail.trim().toLowerCase() || null,
-        p_notes: `Pendaftaran Tenant oleh ${user.name} (${user.email}). Alamat: ${companyAddress}`,
+        p_notes: `Pendaftaran Perusahaan oleh ${user.name} (${user.email}). Alamat: ${companyAddress}`,
         p_declaration_version: 'CV-COMPANY-IDENTITY-v1'
       });
 
       if (error) throw error;
 
-      setMessage(`Permohonan pendaftaran ${companyName} berhasil diajukan dengan status MENUNGGU PERSETUJUAN PSA. Calon CSA (${superAdminEmail}) akan menerima kode RFIN-A setelah disetujui.`);
+      setMessage(`Permohonan pendaftaran ${companyName} berhasil diajukan dengan status MENUNGGU PERSETUJUAN. Calon Admin Utama (${superAdminEmail}) akan menerima kode RFIN-A setelah disetujui.`);
       setMessageTone('success');
       setCompanyName('');
       setCompanyNpwp('');
       setCompanyAddress('');
       setDeclarationAccepted(false);
+      setQaStep(1);
       await loadRequests();
     } catch (err: any) {
       setMessage(err?.message || 'Gagal mengirim permohonan pendaftaran.');
@@ -129,12 +160,12 @@ export const RfinARequestView: React.FC = () => {
                 </button>
                 <span className="text-slate-300 dark:text-slate-700">/</span>
                 <span className="text-xs font-extrabold text-blue-600 dark:text-blue-400">
-                  Pendaftaran Tenant (RFIN-A)
+                  Pendaftaran Perusahaan (RFIN-A)
                 </span>
               </div>
               <h1 className="text-xl font-bold text-slate-900 dark:text-white">Pengajuan Pendaftaran Perusahaan (RFIN-A)</h1>
               <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-                Daftarkan perusahaan baru Anda sebagai Tenant di Proyek Cair. Pengajuan ini akan ditinjau oleh Platform Super Admin (PSA).
+                Daftarkan perusahaan baru Anda di Proyek Cair. Pengajuan ini akan ditinjau oleh Pengelola Platform.
               </p>
             </div>
           </div>
@@ -176,117 +207,239 @@ export const RfinARequestView: React.FC = () => {
         </div>
       )}
 
-      {/* Formulir Pendaftaran */}
+      {/* Formulir Pendaftaran QA Cards */}
       <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-5">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <FileText className="h-4 w-4 text-blue-600" /> Formulir Data Perusahaan & Calon CSA
-        </h2>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Nama Legal Perusahaan <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              required
-              disabled={busy}
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-              placeholder="Contoh: PT Karya Konstruksi Nusantara"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <FileText className="h-4 w-4 text-blue-600" /> Pendaftaran Perusahaan & Calon Admin Utama
+            </h2>
+            <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
+              Langkah {qaStep} dari 3
+            </span>
           </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              NPWP Perusahaan (Tepat 16 Digit) <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              required
-              disabled={busy}
-              inputMode="numeric"
-              maxLength={16}
-              value={companyNpwp}
-              onChange={(e) => setCompanyNpwp(e.target.value.replace(/\D/g, '').slice(0, 16))}
-              placeholder="16 digit angka (contoh: 0024376584714000)"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-mono tracking-wider dark:border-slate-700 dark:bg-slate-950"
-            />
-            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-              {companyNpwp.length}/16 digit {companyNpwp.length === 16 ? '✓ Lengkap' : '(Wajib 16 digit angka)'}
-            </p>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Alamat Kantor Perusahaan
-            </label>
-            <textarea
-              rows={2}
-              disabled={busy}
-              value={companyAddress}
-              onChange={(e) => setCompanyAddress(e.target.value)}
-              placeholder="Alamat domisili operasional kantor perusahaan"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Email Calon Company Super Admin (CSA) <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="email"
-              required
-              disabled={busy}
-              value={superAdminEmail}
-              onChange={(e) => setSuperAdminEmail(e.target.value)}
-              placeholder="contoh: admin@email.com"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-              Bisa email Anda sendiri atau staf/pimpinan yang ditunjuk sebagai administrator utama.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Email Korespondensi Perusahaan (Opsional)
-            </label>
-            <input
-              type="email"
-              disabled={busy}
-              value={businessEmail}
-              onChange={(e) => setBusinessEmail(e.target.value)}
-              placeholder="contoh: kontak@email.com"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
+          <div className="grid grid-cols-3 gap-1.5">
+            {([1, 2, 3] as const).map((s) => (
+              <div
+                key={s}
+                className={`h-1.5 rounded-full transition-colors ${
+                  s <= qaStep
+                    ? 'bg-blue-600 dark:bg-blue-400'
+                    : 'bg-slate-200 dark:bg-slate-800'
+                }`}
+              />
+            ))}
           </div>
         </div>
 
-        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 cursor-pointer">
-          <input
-            type="checkbox"
-            required
-            disabled={busy}
-            checked={declarationAccepted}
-            onChange={(e) => setDeclarationAccepted(e.target.checked)}
-            className="mt-0.5 rounded text-blue-600"
-          />
-          <span>
-            Saya menyatakan bahwa data perusahaan yang diajukan adalah benar, dan email yang tercantum berhak menerima kode aktivasi RFIN-A untuk mengelola Company Workspace.
-          </span>
-        </label>
+        {/* KARTU 1: IDENTITAS PERUSAHAAN */}
+        {qaStep === 1 && (
+          <div className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Apa identitas resmi perusahaan yang akan didaftarkan?
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Masukkan nama legal badan usaha, NPWP 16 digit, dan alamat domisili kantor.
+              </p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Nama Legal Perusahaan <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  disabled={busy}
+                  value={companyName}
+                  onChange={(e) => {
+                    setMessage('');
+                    setCompanyName(e.target.value);
+                  }}
+                  placeholder="Contoh: PT Karya Konstruksi Nusantara"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
 
-        <button
-          type="submit"
-          disabled={busy || !declarationAccepted}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
-        >
-          <Send className="h-4 w-4" />
-          <span>{busy ? 'Mengirim Permohonan...' : 'Kirim Permohonan Pendaftaran (RFIN-A)'}</span>
-        </button>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  NPWP Perusahaan (Tepat 16 Digit) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  disabled={busy}
+                  inputMode="numeric"
+                  maxLength={16}
+                  value={companyNpwp}
+                  onChange={(e) => {
+                    setMessage('');
+                    setCompanyNpwp(e.target.value.replace(/\D/g, '').slice(0, 16));
+                  }}
+                  placeholder="16 digit angka (contoh: 0024376584714000)"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-mono tracking-wider dark:border-slate-700 dark:bg-slate-950"
+                />
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                  {companyNpwp.length}/16 digit {companyNpwp.length === 16 ? '✓ Lengkap' : '(Wajib 16 digit angka)'}
+                </p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Alamat Kantor Perusahaan
+                </label>
+                <textarea
+                  rows={2}
+                  disabled={busy}
+                  value={companyAddress}
+                  onChange={(e) => setCompanyAddress(e.target.value)}
+                  placeholder="Alamat domisili operasional kantor perusahaan"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* KARTU 2: CALON ADMIN UTAMA */}
+        {qaStep === 2 && (
+          <div className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Siapa calon Admin Utama Perusahaan yang ditunjuk?
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Kode aktivasi RFIN-A akan diterbitkan untuk alamat email Admin Utama ini setelah disetujui.
+              </p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Email Calon Admin Utama Perusahaan <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  disabled={busy}
+                  value={superAdminEmail}
+                  onChange={(e) => {
+                    setMessage('');
+                    setSuperAdminEmail(e.target.value);
+                  }}
+                  placeholder="contoh: admin@email.com"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                  Bisa email Anda sendiri atau staf/pimpinan yang ditunjuk sebagai pengelola utama.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Email Korespondensi Perusahaan (Opsional)
+                </label>
+                <input
+                  type="email"
+                  disabled={busy}
+                  value={businessEmail}
+                  onChange={(e) => setBusinessEmail(e.target.value)}
+                  placeholder="contoh: kontak@email.com"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* KARTU 3: RINGKASAN & PERNYATAAN */}
+        {qaStep === 3 && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Periksa kembali dan konfirmasi pernyataan pendaftaran
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Pastikan nama perusahaan, NPWP 16 digit, dan email calon Admin Utama sudah tepat.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">Nama Perusahaan</div>
+                  <div className="font-bold text-slate-900 dark:text-white">{companyName.trim().toUpperCase()}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">NPWP (16 Digit)</div>
+                  <div className="font-mono font-bold text-slate-900 dark:text-white">{companyNpwp}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">Email Calon Admin Utama</div>
+                  <div className="font-bold text-slate-900 dark:text-white break-all">{superAdminEmail}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <div className="text-[10px] text-slate-400 font-semibold">Alamat Kantor</div>
+                  <div className="text-slate-800 dark:text-slate-200">{companyAddress.trim() || '—'}</div>
+                </div>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                required
+                disabled={busy}
+                checked={declarationAccepted}
+                onChange={(e) => setDeclarationAccepted(e.target.checked)}
+                className="mt-0.5 rounded text-blue-600"
+              />
+              <span>
+                Saya menyatakan bahwa data perusahaan yang diajukan adalah benar, dan email yang tercantum berhak menerima kode aktivasi RFIN-A untuk mengelola Ruang Kerja Perusahaan.
+              </span>
+            </label>
+          </div>
+        )}
+
+        {/* Navigasi QA Cards */}
+        <div className="flex items-center justify-between gap-3 pt-1">
+          {qaStep > 1 ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMessage('');
+                setQaStep((s) => (s - 1) as 1 | 2 | 3);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Kembali</span>
+            </button>
+          ) : (
+            <div />
+          )}
+
+          {qaStep < 3 ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleNextQaStep}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 cursor-pointer"
+            >
+              <span>Lanjut</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={busy || !declarationAccepted}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Send className="h-4 w-4" />
+              <span>{busy ? 'Mengirim Permohonan...' : 'Kirim Permohonan Pendaftaran (RFIN-A)'}</span>
+            </button>
+          )}
+        </div>
       </form>
 
       {/* Daftar Status Permohonan */}
@@ -294,7 +447,7 @@ export const RfinARequestView: React.FC = () => {
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Riwayat Permohonan Saya</h2>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 font-medium">Status verifikasi pendaftaran perusahaan oleh PSA.</p>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 font-medium">Status verifikasi pendaftaran perusahaan oleh Pengelola Platform.</p>
           </div>
           <button
             type="button"
@@ -315,13 +468,13 @@ export const RfinARequestView: React.FC = () => {
                   <div className="mt-1 text-xs text-slate-600 dark:text-slate-300 font-medium flex flex-wrap gap-2">
                     <span>NPWP: {req.npwp_last4 ? `•••• •••• •••• ${req.npwp_last4}` : 'Tercatat'}</span>
                     <span>·</span>
-                    <span>Calon CSA: <b>{req.super_admin_email}</b></span>
+                    <span>Calon Admin Utama: <b>{req.super_admin_email}</b></span>
                     <span>·</span>
                     <span>Diajukan: {new Date(req.created_at).toLocaleDateString('id-ID')}</span>
                   </div>
                   {req.review_notes && (
                     <div className="mt-1 text-xs text-slate-700 dark:text-slate-300 italic">
-                      Catatan PSA: {req.review_notes}
+                      Catatan Pengelola Platform: {req.review_notes}
                     </div>
                   )}
                 </div>
@@ -348,7 +501,7 @@ export const RfinARequestView: React.FC = () => {
           </div>
         ) : (
           <p className="py-6 text-center text-xs text-slate-600 dark:text-slate-300 font-medium">
-            Belum ada permohonan pendaftaran tenant dari akun Anda.
+            Belum ada permohonan pendaftaran perusahaan dari akun Anda.
           </p>
         )}
       </div>

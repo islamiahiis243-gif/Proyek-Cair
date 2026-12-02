@@ -43,6 +43,7 @@ import {
   buildIntegratedProjectReport,
   filterDocumentsForPov,
 } from '../lib/projectReportEngine';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { buildPoModuleContribution } from '../lib/procurementEngine';
 import { DocumentAudiencePov, MutasiKas } from '../types';
 import { ExportSettingsModal, ExportSettingsConfig } from './ExportSettingsModal';
@@ -459,7 +460,7 @@ export const ReportsView: React.FC = () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     try {
-      const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const dateTag = getLocalDateIso().replace(/-/g, '');
       const docId = `RPT-${reportType.toUpperCase()}-${dateTag}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
       const projectName = activeProject?.name || tenantBranding.contractorName || 'Proyek Aktif';
 

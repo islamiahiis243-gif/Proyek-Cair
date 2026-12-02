@@ -22,7 +22,9 @@ import {
   Wallet,
   Boxes,
   FileCheck,
-  RotateCcw
+  RotateCcw,
+  ArrowLeft,
+  ArrowRight
 } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabase';
 import { CustomRolePermissions } from '../types';
@@ -45,13 +47,13 @@ interface Invitation {
 }
 
 const ROLES = [
-  { code: 'CLERK', name: 'Clerk (Staf Administrasi / Logistik)', desc: 'Input transaksi, terbitkan dokumen draf, inisiasi Batal / Ganti' },
-  { code: 'FOREMAN', name: 'Foreman (Mandor / Pengawas)', desc: 'Pemeriksaan level 1 (Diperiksa Oleh), instruksi Batal / Ganti' },
+  { code: 'CLERK', name: 'Clerk (Staf Administrasi / Logistik)', desc: 'Input transaksi, terbitkan dokumen draf, ajukan Batal / Ganti' },
+  { code: 'FOREMAN', name: 'Foreman (Mandor / Pengawas)', desc: 'Pemeriksaan tingkat 1 (Diperiksa Oleh), instruksi Batal / Ganti' },
   { code: 'SUPERVISOR', name: 'Spv. (Supervisor)', desc: 'Pemeriksaan & Persetujuan (Disetujui Oleh), instruksi Batal / Ganti' },
   { code: 'DEPT_MANAGER', name: 'Dept. Manager (Manajer Bagian)', desc: 'Persetujuan & Mengetahui / TTE QR, instruksi Batal / Ganti' },
   { code: 'KTT_PM', name: 'KTT / Project Manager', desc: 'Pengesahan utama proyek (Mengetahui + TTE / QR), instruksi Batal / Ganti' },
   { code: 'CEO', name: 'CEO / Direktur', desc: 'Otorisasi puncak perusahaan (Mengetahui + TTE / QR), instruksi Batal / Ganti' },
-  { code: 'VIEWER', name: 'Viewer / Pengamat (Auditor, Konsultan, Pengawas Klien, Pendana)', desc: 'Akses pantau read-only: dasbor analitik, rekapitulasi, buku mutasi, dan ekspor PDF' }
+  { code: 'VIEWER', name: 'Viewer / Pengamat (Auditor, Konsultan, Pengawas Klien, Pendana)', desc: 'Akses pantau hanya baca: dasbor analitik, rekapitulasi, buku mutasi, dan ekspor PDF' }
 ];
 
 const ROLE_DEFAULT_PERMISSIONS: Record<string, CustomRolePermissions> = {
@@ -166,6 +168,7 @@ export const RfinBInvitationPanel: React.FC<{
     ...ROLE_DEFAULT_PERMISSIONS['CLERK']
   }));
   const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [qaStep, setQaStep] = useState<1 | 2 | 3 | 4>(1);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -193,25 +196,25 @@ export const RfinBInvitationPanel: React.FC<{
     }));
   };
 
-  // Preset 1: Klerk Mandiri Lapangan (Solo / All-in-One) - Solusi skala menengah-bawah
+  // Paket Cepat 1: Klerk Mandiri Lapangan (Lengkap)
   const handleApplySoloClerkPreset = () => {
     setCustomPermissions({ ...SOLO_CLERK_ALL_IN_ONE_PERMISSIONS });
-    setNotice('Preset "Klerk Mandiri Lapangan (Solo / All-in-One)" diaktifkan: Wewenang penuh diberikan!');
+    setNotice('Paket "Klerk Mandiri Lapangan" diaktifkan: wewenang operasional penuh diberikan.');
     setTimeout(() => setNotice(''), 3500);
   };
 
-  // Preset 2: Standar Jabatan Baku
+  // Paket Cepat 2: Standar Jabatan Baku
   const handleApplyRoleDefaultPreset = () => {
     const defaults = ROLE_DEFAULT_PERMISSIONS[selectedRole] || ROLE_DEFAULT_PERMISSIONS['CLERK'];
     setCustomPermissions({ ...defaults });
-    setNotice(`Wewenang disetel ulang sesuai standar jabatan ${selectedRole}.`);
+    setNotice(`Wewenang dikembalikan sesuai standar jabatan ${selectedRole}.`);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  // Preset 3: Pengawas / Auditor (Read-Only)
+  // Paket Cepat 3: Pengawas / Auditor (Hanya Baca)
   const handleApplyReadOnlyPreset = () => {
     setCustomPermissions({ ...ROLE_DEFAULT_PERMISSIONS['VIEWER'] });
-    setNotice('Preset "Pengawas / Read-Only" diaktifkan.');
+    setNotice('Paket "Pengawas (Hanya Baca)" diaktifkan.');
     setTimeout(() => setNotice(''), 3000);
   };
 
@@ -262,9 +265,32 @@ export const RfinBInvitationPanel: React.FC<{
     );
   };
 
+  const handleNextQaStep = () => {
+    setError('');
+    if (qaStep === 1) {
+      if (!email.trim() || !email.includes('@')) {
+        setError('Masukkan alamat email calon anggota tim yang valid.');
+        return;
+      }
+      setQaStep(2);
+    } else if (qaStep === 2) {
+      if (selectedProjectIds.length === 0) {
+        setError('Pilih minimal satu proyek untuk penugasan anggota tim.');
+        return;
+      }
+      setQaStep(3);
+    } else if (qaStep === 3) {
+      setQaStep(4);
+    }
+  };
+
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (qaStep < 4) {
+      handleNextQaStep();
+      return;
+    }
     setError('');
     setNotice('');
     setIssuedCode('');
@@ -356,6 +382,7 @@ export const RfinBInvitationPanel: React.FC<{
       setIssuedCode(code);
       setNotice(`Kode RFIN-B berhasil diterbitkan untuk ${email}!`);
       setEmail('');
+      setQaStep(1);
       await loadInvitations();
     } catch (err: any) {
       setError(err?.message || 'Penerbitan kode RFIN-B gagal.');
@@ -532,127 +559,187 @@ export const RfinBInvitationPanel: React.FC<{
           </div>
         )}
 
-        <form onSubmit={handleIssue} className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
+        <form onSubmit={handleIssue} className="space-y-5">
+          {/* Indikator Langkah QA Cards */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-bold">
+              <span className="text-blue-700 dark:text-blue-300">
+                Langkah {qaStep} dari 4 —{' '}
+                {qaStep === 1
+                  ? 'Email & Masa Berlaku Kode'
+                  : qaStep === 2
+                  ? 'Jabatan & Proyek Penugasan'
+                  : qaStep === 3
+                  ? 'Rincian Hak Wewenang'
+                  : 'Ringkasan & Terbitkan Kode'}
+              </span>
+              <span className="text-slate-400">{Math.round((qaStep / 4) * 100)}%</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([1, 2, 3, 4] as const).map((s) => (
+                <div
+                  key={s}
+                  className={`h-1.5 rounded-full transition-colors ${
+                    s <= qaStep
+                      ? 'bg-blue-600 dark:bg-blue-400'
+                      : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* KARTU 1: EMAIL & MASA BERLAKU */}
+          {qaStep === 1 && (
+          <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Email Calon Anggota Tim <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="email"
-                required
-                disabled={busy}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="contoh: staf@email.com"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-              />
-              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-                Boleh akun yang belum pernah mendaftar; setelah sign-up ia bisa langsung mengklaim.
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Siapa calon anggota tim yang diundang dan berapa masa berlaku kodenya?
+              </h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Masukkan alamat surel penerima kode RFIN-B. Jika belum punya akun, ia bisa langsung mendaftar lalu mengklaim kode.
+              </p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Email Calon Anggota Tim <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  disabled={busy}
+                  value={email}
+                  onChange={(e) => {
+                    setError('');
+                    setEmail(e.target.value);
+                  }}
+                  placeholder="contoh: staf@email.com"
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                  Boleh akun yang belum pernah mendaftar; setelah daftar akun ia bisa langsung mengklaim kode.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Masa Berlaku Kode
+                </label>
+                <select
+                  value={expiryDays}
+                  onChange={(e) => setExpiryDays(e.target.value)}
+                  disabled={busy}
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="3">3 Hari</option>
+                  <option value="7">7 Hari (Disarankan)</option>
+                  <option value="14">14 Hari</option>
+                  <option value="30">30 Hari</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          )}
+
+          {/* KARTU 2: JABATAN & PROYEK */}
+          {qaStep === 2 && (
+          <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Jabatan apa yang ditugaskan dan pada proyek mana saja?
+              </h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Satu orang boleh merangkap beberapa jabatan dengan menerbitkan satu kode RFIN-B untuk tiap jabatan.
               </p>
             </div>
 
+            {/* Pemilihan Jabatan */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Masa Berlaku Kode
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Pilih Jabatan Penugasan pada Proyek <span className="text-rose-500">*</span>
               </label>
-              <select
-                value={expiryDays}
-                onChange={(e) => setExpiryDays(e.target.value)}
-                disabled={busy}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="3">3 Hari</option>
-                <option value="7">7 Hari (Disarankan)</option>
-                <option value="14">14 Hari</option>
-                <option value="30">30 Hari</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Pemilihan Jabatan */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Pilih Jabatan Penugasan pada Proyek <span className="text-rose-500">*</span>
-            </label>
-            <p className="-mt-0.5 mb-2 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-              Satu orang boleh merangkap beberapa jabatan (misalnya saat kekurangan tenaga di lapangan). Terbitkan satu kode RFIN-B untuk setiap jabatan, lalu penerima mengaktivasi masing-masing kodenya.
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {ROLES.map((r) => {
-                const isSelected = selectedRole === r.code;
-                return (
-                  <label
-                    key={r.code}
-                    className={`flex flex-col p-3 rounded-xl border cursor-pointer transition-all ${
-                      isSelected
-                        ? 'border-blue-500 bg-blue-50/60 dark:border-blue-600 dark:bg-blue-950/30'
-                        : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="projectRole"
-                        value={r.code}
-                        checked={isSelected}
-                        onChange={() => handleRoleChange(r.code)}
-                        className="text-blue-600 focus:ring-blue-500"
-                      />
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">{r.name}</span>
-                    </div>
-                    <span className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium leading-relaxed">{r.desc}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Pemilihan Project */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Pilih Project yang Ditugaskan <span className="text-rose-500">*</span>
-            </label>
-            {projects.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {projects.map((p) => {
-                  const isChecked = selectedProjectIds.includes(p.id);
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {ROLES.map((r) => {
+                  const isSelected = selectedRole === r.code;
                   return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleToggleProject(p.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
-                        isChecked
-                          ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-600 dark:bg-blue-950/50 dark:text-blue-300'
-                          : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    <label
+                      key={r.code}
+                      className={`flex flex-col p-3 rounded-xl border cursor-pointer transition-all ${
+                        isSelected
+                          ? 'border-blue-500 bg-blue-50/60 dark:border-blue-600 dark:bg-blue-950/30'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/50'
                       }`}
                     >
-                      <span className={`h-2 w-2 rounded-full ${isChecked ? 'bg-blue-600' : 'bg-slate-400'}`} />
-                      <span>{p.project_code || p.name}</span>
-                    </button>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="projectRole"
+                          value={r.code}
+                          checked={isSelected}
+                          onChange={() => handleRoleChange(r.code)}
+                          className="text-blue-600 focus:ring-blue-500"
+                        />
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">{r.name}</span>
+                      </div>
+                      <span className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium leading-relaxed">{r.desc}</span>
+                    </label>
                   );
                 })}
               </div>
-            ) : (
-              <p className="text-xs text-amber-600 dark:text-amber-400">
-                Belum ada project terdaftar pada perusahaan ini. Buat project terlebih dahulu di menu Pengaturan Proyek.
-              </p>
-            )}
-          </div>
+            </div>
 
-          {/* Pengaturan Wewenang Dinamis Lapangan & Kantor (Diatur CSA) */}
+            {/* Pemilihan Proyek */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Pilih Proyek yang Ditugaskan <span className="text-rose-500">*</span>
+              </label>
+              {projects.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {projects.map((p) => {
+                    const isChecked = selectedProjectIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setError('');
+                          handleToggleProject(p.id);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                          isChecked
+                            ? 'border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-600 dark:bg-blue-950/50 dark:text-blue-300'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${isChecked ? 'bg-blue-600' : 'bg-slate-400'}`} />
+                        <span>{p.project_code || p.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  Belum ada proyek terdaftar pada perusahaan ini. Buat proyek terlebih dahulu di menu Pengaturan Proyek.
+                </p>
+              )}
+            </div>
+          </div>
+          )}
+
+          {/* KARTU 3: PENGATURAN WEWENANG DINAMIS */}
+          {qaStep === 3 && (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-4 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-3">
               <div>
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                   <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                    Pengaturan Wewenang Custom (Otoritas CSA)
+                    Pengaturan Wewenang Khusus (Otoritas Admin Perusahaan)
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-                  Atur hak wewenang secara spesifik untuk penugasan ini, atau gunakan preset cepat di bawah.
+                  Atur hak wewenang secara spesifik untuk penugasan ini, atau pilih paket cepat di bawah.
                 </p>
               </div>
 
@@ -661,7 +748,7 @@ export const RfinBInvitationPanel: React.FC<{
                 {customPermissions.canCheck && customPermissions.canApprove && customPermissions.canAcknowledge ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
                     <Sparkles className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    Klerk Mandiri Lapangan (Solo)
+                    Klerk Mandiri Lapangan
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200">
@@ -671,13 +758,12 @@ export const RfinBInvitationPanel: React.FC<{
               </div>
             </div>
 
-            {/* Smart Preset Bar */}
+            {/* Paket Cepat */}
             <div className="grid gap-2 sm:grid-cols-3">
-              {/* Preset 1: Solo Clerk All-in-One */}
               <button
                 type="button"
                 onClick={handleApplySoloClerkPreset}
-                className="group flex flex-col text-left p-2.5 rounded-xl border border-emerald-300 bg-emerald-50/80 dark:border-emerald-700/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/40 transition-all shadow-sm"
+                className="group flex flex-col text-left p-2.5 rounded-xl border border-emerald-300 bg-emerald-50/80 dark:border-emerald-700/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/40 transition-all shadow-sm cursor-pointer"
               >
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -686,15 +772,14 @@ export const RfinBInvitationPanel: React.FC<{
                   </span>
                 </div>
                 <span className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80 mt-1 leading-snug">
-                  Wewenang lengkap input, periksa, setujui & TTE QR. Cocok untuk 1 klerk di lapangan tanpa multi-kursi.
+                  Wewenang lengkap input, periksa, setujui & TTE QR untuk 1 petugas lapangan tanpa banyak kursi.
                 </span>
               </button>
 
-              {/* Preset 2: Sesuai Standar Jabatan */}
               <button
                 type="button"
                 onClick={handleApplyRoleDefaultPreset}
-                className="flex flex-col text-left p-2.5 rounded-xl border border-blue-200 bg-blue-50/60 dark:border-blue-800/60 dark:bg-blue-950/20 hover:bg-blue-100/60 dark:hover:bg-blue-900/30 transition-all shadow-sm"
+                className="flex flex-col text-left p-2.5 rounded-xl border border-blue-200 bg-blue-50/60 dark:border-blue-800/60 dark:bg-blue-950/20 hover:bg-blue-100/60 dark:hover:bg-blue-900/30 transition-all shadow-sm cursor-pointer"
               >
                 <div className="flex items-center gap-1.5">
                   <RotateCcw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -703,20 +788,19 @@ export const RfinBInvitationPanel: React.FC<{
                   </span>
                 </div>
                 <span className="text-[10px] text-blue-800/80 dark:text-blue-300/80 mt-1 leading-snug">
-                  Reset wewenang sesuai hierarki baku standar peran {selectedRole} yang dipilih.
+                  Kembalikan wewenang sesuai hierarki baku standar peran {selectedRole} yang dipilih.
                 </span>
               </button>
 
-              {/* Preset 3: Pengawas / Auditor */}
               <button
                 type="button"
                 onClick={handleApplyReadOnlyPreset}
-                className="flex flex-col text-left p-2.5 rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all shadow-sm"
+                className="flex flex-col text-left p-2.5 rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all shadow-sm cursor-pointer"
               >
                 <div className="flex items-center gap-1.5">
                   <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                   <span className="text-xs font-bold text-slate-900 dark:text-slate-200">
-                    Pengawas (Read-Only)
+                    Pengawas (Hanya Baca)
                   </span>
                 </div>
                 <span className="text-[10px] text-slate-600 dark:text-slate-400 mt-1 leading-snug">
@@ -725,13 +809,12 @@ export const RfinBInvitationPanel: React.FC<{
               </button>
             </div>
 
-            {/* 9 Interactive Authority Toggles */}
+            {/* 9 Sakelar Wewenang */}
             <div className="grid gap-3 pt-1">
-              {/* Grup 1: Alur Kerja & Pengesahan Dokumen */}
               <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/60 bg-white dark:bg-slate-900 p-3 space-y-2">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide flex items-center gap-1.5">
                   <FileCheck className="w-3.5 h-3.5 text-blue-500" />
-                  1. Alur Persetujuan & Pengesahan Dokumen (Workflow)
+                  1. Alur Persetujuan & Pengesahan Dokumen
                 </span>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="flex items-start gap-2.5 p-2 rounded-lg border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer">
@@ -742,7 +825,7 @@ export const RfinBInvitationPanel: React.FC<{
                       className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                     <div>
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">Input / Terbitkan Draft (Tahap 1)</span>
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">Input / Terbitkan Draf (Tahap 1)</span>
                       <p className="text-[10px] text-slate-600 dark:text-slate-400">Dapat menginput mutasi kas, stok barang, atau dokumen arsip proyek.</p>
                     </div>
                   </label>
@@ -782,20 +865,19 @@ export const RfinBInvitationPanel: React.FC<{
                     />
                     <div>
                       <span className="text-xs font-bold text-emerald-950 dark:text-emerald-300 flex items-center gap-1">
-                        Sahkan TTE & QR Code (Tahap 4)
+                        Sahkan TTE & Kode QR (Tahap 4)
                         <QrCode className="w-3 h-3 text-emerald-600" />
                       </span>
-                      <p className="text-[10px] text-slate-600 dark:text-slate-400">Dapat menandatangani resmi secara elektronik dan menerbitkan QR Code.</p>
+                      <p className="text-[10px] text-slate-600 dark:text-slate-400">Dapat menandatangani resmi secara elektronik dan menerbitkan Kode QR.</p>
                     </div>
                   </label>
                 </div>
               </div>
 
-              {/* Grup 2: Audit Trail Koreksi Batal / Ganti */}
               <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/60 bg-white dark:bg-slate-900 p-3 space-y-2">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide flex items-center gap-1.5">
                   <RotateCcw className="w-3.5 h-3.5 text-amber-500" />
-                  2. Koreksi Transaksi (Zero-Delete Audit Trail)
+                  2. Koreksi Transaksi (Jejak Audit Tanpa Hapus)
                 </span>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="flex items-start gap-2.5 p-2 rounded-lg border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer">
@@ -806,7 +888,7 @@ export const RfinBInvitationPanel: React.FC<{
                       className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
                     />
                     <div>
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">Inisiasi Batal / Ganti (Draft Koreksi)</span>
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">Ajukan Batal / Ganti (Draf Koreksi)</span>
                       <p className="text-[10px] text-slate-600 dark:text-slate-400">Dapat mengajukan perbaikan kesalahan pencatatan transaksi lama.</p>
                     </div>
                   </label>
@@ -826,7 +908,6 @@ export const RfinBInvitationPanel: React.FC<{
                 </div>
               </div>
 
-              {/* Grup 3: Akses Finansial & Modul Operasional */}
               <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/60 bg-white dark:bg-slate-900 p-3 space-y-2">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide flex items-center gap-1.5">
                   <Boxes className="w-3.5 h-3.5 text-indigo-500" />
@@ -884,16 +965,86 @@ export const RfinBInvitationPanel: React.FC<{
               </div>
             </div>
           </div>
+          )}
 
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={busy || projects.length === 0}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
-            >
-              <Send className="h-4 w-4" />
-              <span>{busy ? 'Menerbitkan...' : 'Terbitkan Kode RFIN-B'}</span>
-            </button>
+          {/* KARTU 4: RINGKASAN & KONFIRMASI */}
+          {qaStep === 4 && (
+          <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Periksa kembali sebelum menerbitkan kode RFIN-B
+              </h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Kode undangan hanya dapat diklaim oleh alamat email tujuan selama masa berlaku aktif.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                <div className="text-[10px] text-slate-400 font-semibold">Email Penerima</div>
+                <div className="font-bold text-slate-900 dark:text-white break-all">{email}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                <div className="text-[10px] text-slate-400 font-semibold">Masa Berlaku</div>
+                <div className="font-bold text-slate-900 dark:text-white">{expiryDays} Hari</div>
+              </div>
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                <div className="text-[10px] text-slate-400 font-semibold">Jabatan Penugasan</div>
+                <div className="font-bold text-slate-900 dark:text-white">
+                  {ROLES.find((r) => r.code === selectedRole)?.name || selectedRole}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                <div className="text-[10px] text-slate-400 font-semibold">Proyek Ditugaskan ({selectedProjectIds.length})</div>
+                <div className="font-bold text-slate-900 dark:text-white">
+                  {projects
+                    .filter((p) => selectedProjectIds.includes(p.id))
+                    .map((p) => p.project_code || p.name)
+                    .join(', ') || '—'}
+                </div>
+              </div>
+            </div>
+          </div>
+          )}
+
+          {/* Navigasi QA Cards */}
+          <div className="flex items-center justify-between gap-3 pt-1">
+            {qaStep > 1 ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setError('');
+                  setQaStep((s) => (s - 1) as 1 | 2 | 3 | 4);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Kembali</span>
+              </button>
+            ) : (
+              <div />
+            )}
+
+            {qaStep < 4 ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleNextQaStep}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 cursor-pointer"
+              >
+                <span>Lanjut</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={busy || projects.length === 0}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Send className="h-4 w-4" />
+                <span>{busy ? 'Menerbitkan...' : 'Terbitkan Kode RFIN-B'}</span>
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -903,7 +1054,7 @@ export const RfinBInvitationPanel: React.FC<{
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white">Riwayat Undangan RFIN-B</h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">Daftar kode token yang pernah diterbitkan oleh CSA.</p>
+            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">Daftar kode token yang pernah diterbitkan oleh Admin Perusahaan.</p>
           </div>
           <button
             type="button"

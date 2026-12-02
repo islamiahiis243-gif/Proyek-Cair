@@ -18,6 +18,7 @@ import {
   STATUS_BUKTI_LABELS,
 } from './cashflowEngine';
 import { IntegratedProjectReportData } from './projectReportEngine';
+import { getLocalDateIso } from './dailyProgressEngine';
 
 function stableStringify(value: any): string {
   if (Array.isArray(value)) {
@@ -111,7 +112,7 @@ function resolvePdfBranding(branding?: TenantBranding, overrideProjectName?: str
  * Buat nama file PDF yang bersih, deskriptif, dan relevan dengan judul dokumen & proyek
  */
 function buildCleanPdfFilename(customTitle: string | undefined, defaultCategory: string, projectName?: string): string {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateIso();
   const baseTitle = (customTitle && customTitle.trim()) ? customTitle.trim() : defaultCategory;
   // Bersihkan karakter yang dilarang pada sistem berkas (Windows/Linux/Mac)
   const safeTitle = baseTitle

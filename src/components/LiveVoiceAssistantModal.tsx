@@ -1420,7 +1420,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
             {isCameraActive && (
               <div className="absolute inset-0 z-50 bg-slate-950 flex flex-col rounded-t-3xl sm:rounded-3xl overflow-hidden animate-in fade-in zoom-in-95">
                 {/* Header Viewfinder */}
-                <div className="p-3.5 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 flex items-center justify-between z-10">
+                <div className="p-3.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between z-10">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                     <span className="text-xs font-bold text-white tracking-wide">Kamera Pemindai Nota Fisik</span>
@@ -1457,7 +1457,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
                 </div>
 
                 {/* Viewfinder Controls */}
-                <div className="p-4 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 flex items-center justify-around z-10">
+                <div className="p-4 bg-slate-900/95 border-t border-slate-800 flex items-center justify-around z-10">
                   {/* Switch Camera */}
                   <button
                     type="button"
