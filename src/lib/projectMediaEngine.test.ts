@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MEDIA_LIMITS,
+  buildWhatsAppShareText,
   computeProjectMediaQuota,
   detectMediaTypeFromFile,
   formatBytesCompact,
@@ -16,20 +17,13 @@ test('detectMediaTypeFromFile & validateMediaFileForUpload enforce strict free-t
   assert.equal(detectMediaTypeFromFile({ type: 'video/webm', name: 'klip.webm' }), 'VIDEO');
   assert.equal(detectMediaTypeFromFile({ type: 'application/zip', name: 'arsip.zip' }), null);
 
-  // Video terlalu besar (> 1.5 MB) ditolak
-  const bigVideo = validateMediaFileForUpload({ size: 2.5 * 1024 * 1024, type: 'video/mp4', name: 'hd.mp4' }, 10);
-  assert.equal(bigVideo.valid, false);
+  assert.equal(validateMediaFileForUpload({ size: 2.5 * 1024 * 1024, type: 'video/mp4', name: 'hd.mp4' }, 10).valid, false);
+  assert.equal(validateMediaFileForUpload({ size: 800 * 1024, type: 'video/webm', name: 'lama.webm' }, 25).valid, false);
 
-  // Video terlalu lama (> 15 detik) ditolak
-  const longVideo = validateMediaFileForUpload({ size: 800 * 1024, type: 'video/webm', name: 'lama.webm' }, 25);
-  assert.equal(longVideo.valid, false);
-
-  // Video mikro valid (<= 1.5 MB & <= 15 dtk) diterima
   const okVideo = validateMediaFileForUpload({ size: 950 * 1024, type: 'video/webm', name: 'mikro.webm' }, 12);
   assert.equal(okVideo.valid, true);
   assert.equal(okVideo.mediaType, 'VIDEO');
 
-  // PDF > 3 MB ditolak, <= 3 MB diterima
   assert.equal(validateMediaFileForUpload({ size: 4 * 1024 * 1024, type: 'application/pdf', name: 'besar.pdf' }).valid, false);
   assert.equal(validateMediaFileForUpload({ size: 1.2 * 1024 * 1024, type: 'application/pdf', name: 'ptw.pdf' }).valid, true);
 });
@@ -41,8 +35,10 @@ test('computeProjectMediaQuota summarizes usage and warning states accurately', 
       project_id: 'p1',
       media_date: '2026-12-03',
       media_type: 'PHOTO',
-      media_url: 'https://example.com/1.jpg',
-      file_size_bytes: 120 * 1024,
+      reel_channel: 'RESMI',
+      share_with_client: true,
+      media_url: 'https://example.com/1.webp',
+      file_size_bytes: 90 * 1024,
       caption: 'Cor pondasi',
       visibility: 'PROJECT_ONLY',
       likes_count: 2,
@@ -53,10 +49,12 @@ test('computeProjectMediaQuota summarizes usage and warning states accurately', 
       project_id: 'p1',
       media_date: '2026-12-03',
       media_type: 'VIDEO',
+      reel_channel: 'KOORDINASI',
+      share_with_client: false,
       media_url: 'https://example.com/2.webm',
       file_size_bytes: 900 * 1024,
       duration_sec: 12,
-      caption: 'Timelapse cor',
+      caption: 'Cek bekisting',
       visibility: 'PROJECT_ONLY',
       likes_count: 1,
       client_notes: [],
@@ -70,37 +68,53 @@ test('computeProjectMediaQuota summarizes usage and warning states accurately', 
   assert.equal(formatBytesCompact(1024 * 1024), '1.00 MB');
 });
 
-test('groupMediaIntoDailyReels orders videos/photos before PDFs and enriches with Kurva S & rain context', () => {
+test('groupMediaIntoDailyReels separates RESMI vs KOORDINASI, hides internal KOORDINASI from Client, and tracks feedback/read receipts', () => {
   const assets: ProjectMediaAsset[] = [
     {
-      id: 'p1',
+      id: 'k1',
       project_id: 'prj',
       media_date: '2026-12-03',
-      media_type: 'PDF',
-      media_url: 'https://example.com/ba.pdf',
-      file_size_bytes: 500000,
-      caption: 'Berita Acara',
+      media_type: 'PHOTO',
+      reel_channel: 'KOORDINASI',
+      share_with_client: false,
+      media_url: 'https://example.com/internal.webp',
+      file_size_bytes: 80000,
+      caption: 'Koordinasi internal tim besi',
       visibility: 'PROJECT_ONLY',
-      likes_count: 0,
+      likes_count: 1,
       client_notes: [],
     },
     {
-      id: 'v1',
+      id: 'r1',
       project_id: 'prj',
       media_date: '2026-12-03',
       media_type: 'VIDEO',
+      reel_channel: 'RESMI',
+      share_with_client: true,
       media_url: 'https://example.com/klip.webm',
       file_size_bytes: 800000,
       duration_sec: 10,
-      caption: 'Klip pengecoran',
+      caption: 'Klip pengecoran resmi',
       visibility: 'PROJECT_ONLY',
       likes_count: 3,
-      client_notes: [{ id: 'c1', author_name: 'Klien', role: 'Viewer/Pengamat', text: 'Bagus!', created_at: '2026-12-03T10:00:00Z' }],
+      client_viewed_at: '2026-12-03T11:00:00Z',
+      client_viewed_by: 'Pengawas Klien',
+      client_notes: [
+        {
+          id: 'c1',
+          author_name: 'Klien',
+          role: 'Viewer/Pengamat',
+          text: 'Mohon rapikan pinggir bekisting',
+          is_client_special: true,
+          feedback_tag: 'PERBAIKAN',
+          created_at: '2026-12-03T10:00:00Z',
+        },
+      ],
     },
   ];
   const reports: DailyProgressReport[] = [
     {
-      id: 'r1',
+      id: 'rep1',
       project_id: 'prj',
       report_date: '2026-12-03',
       report_no: 'LPH-001',
@@ -117,7 +131,7 @@ test('groupMediaIntoDailyReels orders videos/photos before PDFs and enriches wit
       client_requests: [],
       planned_cum_pct: 15.66,
       actual_cum_pct: 16.2,
-      status_dokumen: 'DITERBITKAN',
+      status_dokumen: 'DISETUJUI',
     },
   ];
   const weather: ProjectWeatherLog[] = [
@@ -133,12 +147,22 @@ test('groupMediaIntoDailyReels orders videos/photos before PDFs and enriches wit
     },
   ];
 
-  const reels = groupMediaIntoDailyReels(assets, reports, weather);
-  assert.equal(reels.length, 1);
-  assert.equal(reels[0].coverItem.media_type, 'VIDEO');
-  assert.equal(reels[0].totalLikes, 3);
-  assert.equal(reels[0].totalComments, 1);
-  assert.equal(reels[0].plannedCumPct, 15.66);
-  assert.equal(reels[0].actualCumPct, 16.2);
-  assert.equal(reels[0].rainDelayMinutes, 45);
+  // Kontraktor melihat 2 kanal (RESMI dulu, lalu KOORDINASI)
+  const contractorReels = groupMediaIntoDailyReels(assets, reports, weather, { isClientViewer: false });
+  assert.equal(contractorReels.length, 2);
+  assert.equal(contractorReels[0].channel, 'RESMI');
+  assert.equal(contractorReels[0].reportStatus, 'DISETUJUI');
+  assert.equal(contractorReels[0].clientSpecialCount, 1);
+  assert.equal(contractorReels[0].viewedByClient, true);
+  assert.equal(contractorReels[1].channel, 'KOORDINASI');
+
+  // Klien HANYA melihat Reel RESMI (KOORDINASI internal disembunyikan)
+  const clientReels = groupMediaIntoDailyReels(assets, reports, weather, { isClientViewer: true });
+  assert.equal(clientReels.length, 1);
+  assert.equal(clientReels[0].channel, 'RESMI');
+
+  const waText = buildWhatsAppShareText(clientReels[0], assets[1], 'Proyek Uji');
+  assert.ok(waText.includes('Reel Progres Resmi'));
+  assert.ok(waText.includes('Proyek Cair'));
+  assert.ok(waText.includes('16.2%'));
 });

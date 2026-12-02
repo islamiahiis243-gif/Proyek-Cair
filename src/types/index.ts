@@ -613,12 +613,17 @@ export interface ProjectSchedule {
 
 export type ProjectMediaType = 'PHOTO' | 'VIDEO' | 'PDF';
 export type ProjectMediaVisibility = 'PROJECT_ONLY' | 'PORTFOLIO_CANDIDATE' | 'PORTFOLIO_VERIFIED';
+export type ProjectReelChannel = 'KOORDINASI' | 'RESMI';
+export type ProjectMediaReactionKey = 'mantap' | 'cepat' | 'k3_aman' | 'perlu_cek';
+export type ClientFeedbackTag = 'OK' | 'PERBAIKAN' | 'KLARIFIKASI';
 
 export interface ProjectMediaComment {
   id: string;
   author_name: string;
   role: string;
   text: string;
+  is_client_special?: boolean;
+  feedback_tag?: ClientFeedbackTag | null;
   created_at: string;
 }
 
@@ -628,6 +633,8 @@ export interface ProjectMediaAsset {
   project_id: string;
   media_date: string; // YYYY-MM-DD
   media_type: ProjectMediaType;
+  reel_channel: ProjectReelChannel;
+  share_with_client: boolean;
   storage_path?: string;
   media_url: string;
   file_name?: string;
@@ -640,7 +647,10 @@ export interface ProjectMediaAsset {
   daily_report_id?: string | null;
   visibility: ProjectMediaVisibility;
   likes_count: number;
+  reactions?: Partial<Record<ProjectMediaReactionKey, string[]>>;
   client_notes: ProjectMediaComment[];
+  client_viewed_at?: string | null;
+  client_viewed_by?: string | null;
   created_by?: string;
   created_by_name?: string;
   created_at?: string;

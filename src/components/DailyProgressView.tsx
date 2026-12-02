@@ -56,8 +56,10 @@ export const DailyProgressView: React.FC = () => {
     projectSchedule,
     projectMediaAssets,
     addProjectMediaAsset,
+    promoteMediaToOfficial,
     deleteProjectMediaAsset,
     reactProjectMedia,
+    markMediaViewedByClient,
     saveProjectSchedule,
     updateScheduleWbsProgress,
     dailyProgressKpi,
@@ -93,15 +95,26 @@ export const DailyProgressView: React.FC = () => {
     return 'REPORTS';
   });
   const [reelPlayerIndex, setReelPlayerIndex] = useState<number | null>(null);
+  const [reelStripFilter, setReelStripFilter] = useState<'ALL' | 'RESMI' | 'KOORDINASI'>('ALL');
 
+  const isViewerEarly = activeRole === 'Viewer/Pengamat';
   const dailyReels = useMemo(
-    () => groupMediaIntoDailyReels(projectMediaAssets, dailyProgressReports, projectWeatherLogs),
-    [projectMediaAssets, dailyProgressReports, projectWeatherLogs]
+    () =>
+      groupMediaIntoDailyReels(projectMediaAssets, dailyProgressReports, projectWeatherLogs, {
+        channelFilter: reelStripFilter,
+        isClientViewer: isViewerEarly,
+      }),
+    [projectMediaAssets, dailyProgressReports, projectWeatherLogs, reelStripFilter, isViewerEarly]
   );
 
-  const handleOpenReelForDate = (date: string) => {
-    const idx = dailyReels.findIndex((r) => r.date === date);
-    if (idx >= 0) setReelPlayerIndex(idx);
+  const handleOpenReelByKey = (key: string) => {
+    const idx = dailyReels.findIndex((r) => r.key === key);
+    if (idx >= 0) {
+      setReelPlayerIndex(idx);
+    } else {
+      setReelStripFilter('ALL');
+      setReelPlayerIndex(0);
+    }
   };
   const [rainFormDate, setRainFormDate] = useState(() => getLocalDateIso());
   const [rainStart, setRainStart] = useState('07:00');
@@ -454,43 +467,95 @@ export const DailyProgressView: React.FC = () => {
         </div>
       </div>
 
-      {/* Strip Reel Harian Proyek (1 Klik Tonton Update Visual per Tanggal) */}
-      {dailyReels.length > 0 && (
+      {/* Strip Reel Harian Proyek (2 Kanal: Reel Resmi vs Koordinasi Harian) */}
+      {projectMediaAssets.length > 0 && (
         <div className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-              <Film className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-              <span>Reel Harian Proyek ({dailyReels.length} Hari)</span>
-            </span>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                <Film className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <span>Reel Harian Proyek ({dailyReels.length})</span>
+              </span>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: 'ALL', label: 'Semua' },
+                    { id: 'RESMI', label: 'Reel Resmi' },
+                    ...(!isViewer ? [{ id: 'KOORDINASI' as const, label: 'Koordinasi' }] : []),
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setReelStripFilter(f.id)}
+                    className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                      reelStripFilter === f.id
+                        ? f.id === 'RESMI'
+                          ? 'bg-emerald-600 text-white'
+                          : f.id === 'KOORDINASI'
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => setActiveTab('MEDIA')}
               className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
             >
-              Kelola Album →
+              Kelola Album & Unggah →
             </button>
           </div>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {dailyReels.slice(0, 12).map((reel, idx) => (
-              <button
-                key={reel.date}
-                type="button"
-                onClick={() => setReelPlayerIndex(idx)}
-                className="group flex shrink-0 items-center gap-2.5 rounded-xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/70 to-purple-50/70 px-3 py-2 text-left transition-all hover:border-indigo-400 dark:border-indigo-900/70 dark:from-indigo-950/40 dark:to-purple-950/30"
-              >
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-600 to-purple-600 text-white shadow-xs group-hover:scale-105 transition-transform">
-                  <Play className="h-3.5 w-3.5 fill-current pl-0.5" />
-                </span>
-                <div>
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">{reel.date}</div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                    {reel.items.length} media
-                    {typeof reel.actualCumPct === 'number' ? ` · ${reel.actualCumPct.toFixed(1)}%` : ''}
+          {dailyReels.length === 0 ? (
+            <p className="text-[11px] text-slate-500">Belum ada Reel pada kanal ini.</p>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {dailyReels.slice(0, 12).map((reel, idx) => (
+                <button
+                  key={reel.key}
+                  type="button"
+                  onClick={() => setReelPlayerIndex(idx)}
+                  className={`group flex shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-all ${
+                    reel.channel === 'RESMI'
+                      ? 'border-emerald-200/80 bg-gradient-to-r from-emerald-50/70 to-teal-50/60 hover:border-emerald-400 dark:border-emerald-900/70 dark:from-emerald-950/35 dark:to-teal-950/25'
+                      : 'border-sky-200/80 bg-gradient-to-r from-sky-50/70 to-indigo-50/60 hover:border-sky-400 dark:border-sky-900/70 dark:from-sky-950/35 dark:to-indigo-950/25'
+                  }`}
+                >
+                  <span
+                    className={`flex h-8 w-8 items-center justify-center rounded-full text-white shadow-xs transition-transform group-hover:scale-105 ${
+                      reel.channel === 'RESMI'
+                        ? 'bg-gradient-to-br from-emerald-600 to-teal-600'
+                        : 'bg-gradient-to-br from-sky-600 to-indigo-600'
+                    }`}
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current pl-0.5" />
+                  </span>
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                      <span>{reel.date}</span>
+                      <span
+                        className={`rounded px-1 py-0.2 text-[9px] font-extrabold text-white ${
+                          reel.channel === 'RESMI' ? 'bg-emerald-600' : 'bg-sky-600'
+                        }`}
+                      >
+                        {reel.channel === 'RESMI' ? 'RESMI' : 'KOORD'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {reel.items.length} media
+                      {typeof reel.actualCumPct === 'number' ? ` · ${reel.actualCumPct.toFixed(1)}%` : ''}
+                      {reel.clientSpecialCount > 0 ? ` · ${reel.clientSpecialCount} Feedback Klien` : ''}
+                    </div>
                   </div>
-                </div>
-              </button>
-            ))}
-          </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1195,14 +1260,18 @@ export const DailyProgressView: React.FC = () => {
       {activeTab === 'MEDIA' && (
         <ProjectMediaAlbumPanel
           projectId={activeProjectId}
+          projectName={tenantBranding.projectName}
+          contractorName={tenantBranding.contractorName}
+          isClientViewer={isViewer}
           assets={projectMediaAssets}
           dailyReports={dailyProgressReports}
           weatherLogs={projectWeatherLogs}
           schedule={projectSchedule}
           canUpload={!isViewer}
           onAddAsset={addProjectMediaAsset}
+          onPromoteToOfficial={promoteMediaToOfficial}
           onDeleteAsset={deleteProjectMediaAsset}
-          onOpenReelForDate={handleOpenReelForDate}
+          onOpenReelByKey={handleOpenReelByKey}
           onNotify={showToast}
         />
       )}
@@ -1213,8 +1282,11 @@ export const DailyProgressView: React.FC = () => {
           reels={dailyReels}
           initialReelIndex={reelPlayerIndex}
           projectName={tenantBranding.projectName}
+          isClientViewer={isViewer}
+          currentUserId={user.id || ''}
           onClose={() => setReelPlayerIndex(null)}
           onReact={reactProjectMedia}
+          onMarkViewedByClient={markMediaViewedByClient}
         />
       )}
 

@@ -35,6 +35,9 @@ import {
   ProjectScheduleItem,
   ProjectMediaAsset,
   ProjectMediaType,
+  ProjectReelChannel,
+  ProjectMediaReactionKey,
+  ClientFeedbackTag,
 } from '../types';
 import {
   DailyProgressKpiSummary,
@@ -207,6 +210,8 @@ interface AppContextType {
   addProjectMediaAsset: (params: {
     media_date: string;
     media_type: ProjectMediaType;
+    reel_channel?: ProjectReelChannel;
+    share_with_client?: boolean;
     storage_path?: string | null;
     media_url: string;
     file_name?: string;
@@ -218,11 +223,18 @@ interface AppContextType {
     wbs_code?: string;
     daily_report_id?: string | null;
   }) => Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }>;
+  promoteMediaToOfficial: (assetId: string) => Promise<{ success: boolean; message: string }>;
   deleteProjectMediaAsset: (assetId: string) => Promise<{ success: boolean; message: string }>;
   reactProjectMedia: (
     mediaId: string,
-    params: { addLike?: boolean; comment?: string }
+    params: {
+      addLike?: boolean;
+      reactionKey?: ProjectMediaReactionKey;
+      comment?: string;
+      feedbackTag?: ClientFeedbackTag;
+    }
   ) => Promise<{ success: boolean; message: string }>;
+  markMediaViewedByClient: (mediaIds: string[]) => Promise<void>;
   saveProjectSchedule: (
     draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
   ) => Promise<{ success: boolean; message: string }>;
@@ -1340,6 +1352,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           project_id: m.project_id,
           media_date: String(m.media_date || '').slice(0, 10),
           media_type: (m.media_type as ProjectMediaType) || 'PHOTO',
+          reel_channel: (m.reel_channel as ProjectReelChannel) || 'RESMI',
+          share_with_client: m.share_with_client !== false,
           storage_path: m.storage_path || undefined,
           media_url: m.media_url,
           file_name: m.file_name || undefined,
@@ -1352,7 +1366,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           daily_report_id: m.daily_report_id || null,
           visibility: m.visibility || 'PROJECT_ONLY',
           likes_count: Number(m.likes_count) || 0,
+          reactions: m.reactions && typeof m.reactions === 'object' ? m.reactions : {},
           client_notes: Array.isArray(m.client_notes) ? m.client_notes : [],
+          client_viewed_at: m.client_viewed_at || null,
+          client_viewed_by: m.client_viewed_by || null,
           created_by: m.created_by || undefined,
           created_by_name: m.created_by_name || undefined,
           created_at: m.created_at || undefined,
@@ -3590,6 +3607,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (params: {
       media_date: string;
       media_type: ProjectMediaType;
+      reel_channel?: ProjectReelChannel;
+      share_with_client?: boolean;
       storage_path?: string | null;
       media_url: string;
       file_name?: string;
@@ -3610,6 +3629,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
+      const channel: ProjectReelChannel = params.reel_channel || 'RESMI';
+      const shareWithClient =
+        typeof params.share_with_client === 'boolean'
+          ? params.share_with_client
+          : channel === 'RESMI';
+
       try {
         const { data, error } = await client
           .from('project_media_assets')
@@ -3618,6 +3643,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             project_id: activeProjectId,
             media_date: params.media_date || getLocalDateIso(),
             media_type: params.media_type,
+            reel_channel: channel,
+            share_with_client: shareWithClient,
             storage_path: params.storage_path || null,
             media_url: params.media_url,
             file_name: params.file_name || null,
@@ -3637,7 +3664,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await refreshData();
         return {
           success: true,
-          message: 'Media berhasil disimpan ke Album Proyek & Reel Harian.',
+          message:
+            channel === 'RESMI'
+              ? 'Media berhasil disimpan ke Reel Progres Resmi.'
+              : 'Media berhasil disimpan ke Reel Koordinasi Harian.',
           asset: data as ProjectMediaAsset,
         };
       } catch (err: any) {
@@ -3645,6 +3675,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [activeRole, activeProjectId, activeWorkspaceId, user]
+  );
+
+  const promoteMediaToOfficial = useCallback(
+    async (assetId: string): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Klien/Pengamat tidak dapat mempromosikan media.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+      try {
+        const { error } = await client
+          .from('project_media_assets')
+          .update({
+            reel_channel: 'RESMI',
+            share_with_client: true,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', assetId);
+        if (error) throw error;
+        await refreshData();
+        return { success: true, message: 'Media berhasil dipromosikan ke Reel Progres Resmi.' };
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Gagal mempromosikan media.' };
+      }
+    },
+    [activeRole]
   );
 
   const deleteProjectMediaAsset = useCallback(
@@ -3674,10 +3730,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const reactProjectMedia = useCallback(
     async (
       mediaId: string,
-      params: { addLike?: boolean; comment?: string }
+      params: {
+        addLike?: boolean;
+        reactionKey?: ProjectMediaReactionKey;
+        comment?: string;
+        feedbackTag?: ClientFeedbackTag;
+      }
     ): Promise<{ success: boolean; message: string }> => {
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+      const isClientSpecial = /viewer|pengamat|observer/i.test(activeRole || '');
       try {
         const { data, error } = await client.rpc('react_project_media', {
           p_media_id: mediaId,
@@ -3685,15 +3747,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           p_comment: params.comment || null,
           p_author_name: user.name || activeRole || 'Anggota Proyek',
           p_role: activeRole || 'Anggota',
+          p_reaction_key: params.reactionKey || null,
+          p_feedback_tag: params.feedbackTag || null,
+          p_is_client_special: isClientSpecial,
         });
         if (error) throw error;
         if (data && data.success === false) {
           return { success: false, message: data.message || 'Gagal menyimpan tanggapan.' };
         }
         await refreshData();
-        return { success: true, message: params.comment ? 'Catatan tersimpan di Reel.' : 'Apresiasi terkirim!' };
+        return {
+          success: true,
+          message: params.comment
+            ? isClientSpecial
+              ? 'Tanggapan resmi Klien tersimpan & dipin di Reel.'
+              : 'Catatan tersimpan di Reel.'
+            : 'Reaksi diperbarui!',
+        };
       } catch (err: any) {
         return { success: false, message: err?.message || 'Gagal mengirim tanggapan.' };
+      }
+    },
+    [activeRole, user]
+  );
+
+  const markMediaViewedByClient = useCallback(
+    async (mediaIds: string[]): Promise<void> => {
+      if (!/viewer|pengamat|observer/i.test(activeRole || '')) return;
+      if (!mediaIds.length) return;
+      const client = getSupabaseClient();
+      if (!client) return;
+      try {
+        await client.rpc('mark_project_media_viewed', {
+          p_media_ids: mediaIds,
+          p_viewer_name: user.name || 'Klien',
+        });
+      } catch {
+        // Non-blocking read receipt
       }
     },
     [activeRole, user]
@@ -3743,8 +3833,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         projectSchedule,
         projectMediaAssets,
         addProjectMediaAsset,
+        promoteMediaToOfficial,
         deleteProjectMediaAsset,
         reactProjectMedia,
+        markMediaViewedByClient,
         saveProjectSchedule,
         updateScheduleWbsProgress,
         dailyProgressKpi,

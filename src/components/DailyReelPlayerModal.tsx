@@ -1,31 +1,50 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   CloudRain,
+  Download,
   ExternalLink,
+  Eye,
   FileText,
   MessageSquare,
   Pause,
+  Pin,
   Play,
   Send,
-  ThumbsUp,
+  Share2,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import type { DailyReelGroup } from '../lib/projectMediaEngine';
+import type { ClientFeedbackTag, ProjectMediaReactionKey } from '../types';
+import {
+  CLIENT_FEEDBACK_TAG_META,
+  REACTION_META,
+  buildWhatsAppShareText,
+  generateReelStoryCardPng,
+  type DailyReelGroup,
+} from '../lib/projectMediaEngine';
 import { getReceiptSignedUrl } from '../lib/receiptStorage';
 
 interface DailyReelPlayerModalProps {
   reels: DailyReelGroup[];
   initialReelIndex: number;
   projectName: string;
+  isClientViewer: boolean;
+  currentUserId: string;
   onClose: () => void;
   onReact: (
     mediaId: string,
-    params: { addLike?: boolean; comment?: string }
+    params: {
+      addLike?: boolean;
+      reactionKey?: ProjectMediaReactionKey;
+      comment?: string;
+      feedbackTag?: ClientFeedbackTag;
+    }
   ) => Promise<{ success: boolean; message: string }>;
+  onMarkViewedByClient: (mediaIds: string[]) => Promise<void>;
 }
 
 const PHOTO_SLIDE_MS = 5000;
@@ -34,8 +53,11 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   reels,
   initialReelIndex,
   projectName,
+  isClientViewer,
+  currentUserId,
   onClose,
   onReact,
+  onMarkViewedByClient,
 }) => {
   const [reelIdx, setReelIdx] = useState(() =>
     Math.max(0, Math.min(reels.length - 1, initialReelIndex))
@@ -46,13 +68,18 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   const [progress, setProgress] = useState(0);
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
   const [showComments, setShowComments] = useState(false);
+  const [showShareMenu, setShowShareMenu] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [feedbackTag, setFeedbackTag] = useState<ClientFeedbackTag>('OK');
   const [reacting, setReacting] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState('');
+  const [generatingCard, setGeneratingCard] = useState(false);
 
   const safeReelIdx = Math.max(0, Math.min(reels.length - 1, reelIdx));
   const currentReel = reels[safeReelIdx] || null;
   const currentItem = currentReel?.items[itemIdx] || null;
   const goNextRef = useRef<() => void>(() => {});
+  const viewedSentRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (reelIdx !== safeReelIdx) setReelIdx(safeReelIdx);
@@ -61,7 +88,19 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   useEffect(() => {
     setItemIdx(0);
     setProgress(0);
-  }, [reelIdx]);
+    setShowShareMenu(false);
+  }, [safeReelIdx]);
+
+  // Jejak "Sudah Dilihat Klien" otomatis saat Klien membuka Reel
+  useEffect(() => {
+    if (!isClientViewer || !currentReel) return;
+    const unviewedIds = currentReel.items
+      .filter((it) => !it.client_viewed_at && !viewedSentRef.current.has(it.id))
+      .map((it) => it.id);
+    if (unviewedIds.length === 0) return;
+    unviewedIds.forEach((id) => viewedSentRef.current.add(id));
+    onMarkViewedByClient(unviewedIds);
+  }, [isClientViewer, currentReel?.key]);
 
   useEffect(() => {
     let active = true;
@@ -82,7 +121,7 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
     if (!currentReel) return;
     if (itemIdx < currentReel.items.length - 1) {
       setItemIdx((i) => i + 1);
-    } else if (reelIdx < reels.length - 1) {
+    } else if (safeReelIdx < reels.length - 1) {
       setReelIdx((r) => r + 1);
     } else {
       onClose();
@@ -92,16 +131,16 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   const goPrev = () => {
     if (itemIdx > 0) {
       setItemIdx((i) => i - 1);
-    } else if (reelIdx > 0) {
+    } else if (safeReelIdx > 0) {
       setReelIdx((r) => r - 1);
     }
   };
 
   goNextRef.current = goNext;
 
-  // Auto-advance untuk Foto & PDF (Video menggunakan event onEnded / onTimeUpdate)
+  // Auto-advance untuk Foto & PDF
   useEffect(() => {
-    if (!currentItem || paused || showComments || currentItem.media_type === 'VIDEO') return;
+    if (!currentItem || paused || showComments || showShareMenu || currentItem.media_type === 'VIDEO') return;
     const stepMs = 80;
     const timer = window.setInterval(() => {
       setProgress((prev) => {
@@ -115,13 +154,12 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
       });
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [currentItem?.id, paused, showComments]);
+  }, [currentItem?.id, paused, showComments, showShareMenu]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowRight' && !showComments) goNext();
+      else if (e.key === 'ArrowRight' && !showComments) goNextRef.current();
       else if (e.key === 'ArrowLeft' && !showComments) goPrev();
       else if (e.key === ' ' && !showComments) {
         e.preventDefault();
@@ -130,14 +168,25 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [reelIdx, itemIdx, showComments]);
+  }, [safeReelIdx, itemIdx, showComments]);
+
+  // Urutkan komentar: Special Comment Klien dipin paling atas!
+  const sortedComments = useMemo(() => {
+    const list = currentItem?.client_notes || [];
+    return list.slice().sort((a, b) => {
+      const aSpecial = a.is_client_special || /viewer|pengamat|klien/i.test(a.role) ? 0 : 1;
+      const bSpecial = b.is_client_special || /viewer|pengamat|klien/i.test(b.role) ? 0 : 1;
+      if (aSpecial !== bSpecial) return aSpecial - bSpecial;
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
+  }, [currentItem?.client_notes]);
 
   if (!currentReel || !currentItem) return null;
 
-  const handleLike = async () => {
+  const handleToggleReaction = async (key: ProjectMediaReactionKey) => {
     if (reacting) return;
     setReacting(true);
-    await onReact(currentItem.id, { addLike: true });
+    await onReact(currentItem.id, { reactionKey: key });
     setReacting(false);
   };
 
@@ -145,15 +194,64 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
     e.preventDefault();
     if (!commentText.trim() || reacting) return;
     setReacting(true);
-    const res = await onReact(currentItem.id, { comment: commentText.trim() });
+    const res = await onReact(currentItem.id, {
+      comment: commentText.trim(),
+      feedbackTag: isClientViewer ? feedbackTag : undefined,
+    });
     setReacting(false);
     if (res.success) setCommentText('');
   };
 
+  const handleShareWhatsApp = () => {
+    const text = buildWhatsAppShareText(currentReel, currentItem, projectName, window.location.origin);
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    setShowShareMenu(false);
+  };
+
+  const handleCopyShareLink = async () => {
+    const text = buildWhatsAppShareText(currentReel, currentItem, projectName, window.location.origin);
+    try {
+      await navigator.clipboard.writeText(text);
+      setShareFeedback('Ringkasan disalin!');
+      window.setTimeout(() => setShareFeedback(''), 2000);
+    } catch {
+      setShareFeedback('Gagal menyalin');
+    }
+  };
+
+  const handleDownloadStoryCard = async () => {
+    if (generatingCard) return;
+    setGeneratingCard(true);
+    try {
+      const blob = await generateReelStoryCardPng({
+        imageUrl: resolvedUrl || currentItem.media_url,
+        projectName,
+        date: currentReel.date,
+        caption: currentItem.caption,
+        channel: currentReel.channel,
+        plannedCumPct: currentReel.plannedCumPct,
+        actualCumPct: currentReel.actualCumPct,
+      });
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `ProyekCair_Reel_${currentReel.date}.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setShareFeedback('Kartu Story diunduh!');
+        window.setTimeout(() => setShareFeedback(''), 2200);
+      }
+    } finally {
+      setGeneratingCard(false);
+      setShowShareMenu(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-0 sm:p-4">
-      <div className="relative flex h-full w-full max-w-md flex-col overflow-hidden bg-slate-900 text-white shadow-2xl sm:h-[88vh] sm:max-h-[780px] sm:rounded-3xl sm:border sm:border-slate-700/80">
-        {/* Progress Bars per Slide */}
+      <div className="relative flex h-full w-full max-w-md flex-col overflow-hidden bg-slate-900 text-white shadow-2xl sm:h-[90vh] sm:max-h-[820px] sm:rounded-3xl sm:border sm:border-slate-700/80">
+        {/* Progress Bars */}
         <div className="absolute inset-x-3 top-3 z-20 flex gap-1">
           {currentReel.items.map((it, idx) => (
             <div key={it.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
@@ -169,17 +267,31 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
         </div>
 
         {/* Header Overlay */}
-        <div className="absolute inset-x-0 top-5 z-20 flex items-start justify-between gap-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-4 pb-6 pt-2">
+        <div className="absolute inset-x-0 top-5 z-20 flex items-start justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-4 pb-6 pt-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-bold">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                  currentReel.channel === 'RESMI'
+                    ? 'bg-emerald-500/90 text-white'
+                    : 'bg-sky-500/90 text-white'
+                }`}
+              >
+                {currentReel.channel === 'RESMI' ? 'REEL RESMI' : 'KOORDINASI'}
+              </span>
               <span className="truncate">{projectName}</span>
               <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px]">
                 {currentReel.date}
               </span>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-white/85">
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-white/90">
+              {currentReel.channel === 'RESMI' && currentReel.reportStatus && (
+                <span className="rounded-md bg-indigo-500/85 px-1.5 py-0.5 font-bold">
+                  Laporan: {currentReel.reportStatus}
+                </span>
+              )}
               {typeof currentReel.actualCumPct === 'number' && (
-                <span className="rounded-md bg-emerald-500/80 px-1.5 py-0.5 font-bold text-white">
+                <span className="rounded-md bg-emerald-600/85 px-1.5 py-0.5 font-bold">
                   Kurva S: {currentReel.actualCumPct.toFixed(1)}%
                   {typeof currentReel.plannedCumPct === 'number'
                     ? ` / ${currentReel.plannedCumPct.toFixed(1)}%`
@@ -187,20 +299,21 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
                 </span>
               )}
               {currentReel.rainDelayMinutes > 0 && (
-                <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-500/80 px-1.5 py-0.5 font-bold">
+                <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-600/85 px-1.5 py-0.5 font-bold">
                   <CloudRain className="h-3 w-3" />
                   Hujan {currentReel.rainDelayMinutes} mnt
                 </span>
               )}
-              {currentItem.wbs_code && (
-                <span className="rounded-md bg-blue-600/80 px-1.5 py-0.5 font-mono font-bold">
-                  {currentItem.wbs_code}
+              {currentReel.viewedByClient && (
+                <span className="inline-flex items-center gap-0.5 rounded-md bg-purple-600/85 px-1.5 py-0.5 font-bold">
+                  <Eye className="h-3 w-3" />
+                  Dilihat Klien
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {currentItem.media_type === 'VIDEO' && (
               <button
                 type="button"
@@ -252,7 +365,7 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
                 const v = e.currentTarget;
                 if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100);
               }}
-              onEnded={goNext}
+              onEnded={() => goNextRef.current()}
               className="max-h-full max-w-full object-contain"
             />
           )}
@@ -285,7 +398,7 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
             type="button"
             onClick={goPrev}
             aria-label="Sebelumnya"
-            className="absolute inset-y-20 left-0 z-10 w-1/4 cursor-pointer opacity-0 hover:opacity-100 flex items-center justify-start pl-2"
+            className="absolute inset-y-20 left-0 z-10 flex w-1/4 cursor-pointer items-center justify-start pl-2 opacity-0 hover:opacity-100"
           >
             <span className="rounded-full bg-black/45 p-1.5">
               <ChevronLeft className="h-5 w-5" />
@@ -293,82 +406,205 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={goNext}
+            onClick={() => goNextRef.current()}
             aria-label="Berikutnya"
-            className="absolute inset-y-20 right-0 z-10 w-1/4 cursor-pointer opacity-0 hover:opacity-100 flex items-center justify-end pr-2"
+            className="absolute inset-y-20 right-0 z-10 flex w-1/4 cursor-pointer items-center justify-end pr-2 opacity-0 hover:opacity-100"
           >
             <span className="rounded-full bg-black/45 p-1.5">
               <ChevronRight className="h-5 w-5" />
             </span>
           </button>
 
-          {/* Watermark Halus */}
-          <div className="pointer-events-none absolute right-3 top-20 z-10 rounded-md bg-black/35 px-2 py-0.5 text-[9px] font-semibold tracking-wide text-white/75">
-            Didokumentasikan via Proyek Cair
-          </div>
+          {/* Popover Menu Bagikan */}
+          {showShareMenu && (
+            <div className="absolute bottom-3 right-3 z-30 w-56 rounded-2xl border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+              <button
+                type="button"
+                onClick={handleShareWhatsApp}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-emerald-300 hover:bg-slate-800"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>Bagikan ke WhatsApp</span>
+              </button>
+              {currentItem.media_type === 'PHOTO' && (
+                <button
+                  type="button"
+                  disabled={generatingCard}
+                  onClick={handleDownloadStoryCard}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-sky-300 hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{generatingCard ? 'Membuat Kartu...' : 'Unduh Kartu Story (9:16)'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Salin Ringkasan & Tautan</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Footer Caption & Interaksi 2-Arah (Kontraktor & Klien) */}
-        <div className="z-20 border-t border-slate-800 bg-slate-900/95 px-4 py-3">
-          <div className="flex items-start justify-between gap-3">
+        {/* Footer: Caption, 4 Reaksi Cepat, Special Comment Klien, & Share */}
+        <div className="z-20 space-y-2.5 border-t border-slate-800 bg-slate-900/95 px-4 py-3">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-white">
                 {currentItem.caption || 'Dokumentasi progres lapangan'}
               </p>
               <p className="mt-0.5 text-[10px] text-slate-400">
-                {currentItem.area_zona ? `${currentItem.area_zona} · ` : ''}
-                Diunggah oleh {currentItem.created_by_name || 'Tim Lapangan'} · {itemIdx + 1}/
-                {currentReel.items.length}
+                {[currentItem.wbs_code, currentItem.area_zona, currentItem.created_by_name || 'Tim Lapangan']
+                  .filter(Boolean)
+                  .join(' · ')}{' '}
+                · {itemIdx + 1}/{currentReel.items.length}
               </p>
             </div>
+            {shareFeedback && (
+              <span className="shrink-0 rounded-lg bg-emerald-600/90 px-2 py-0.5 text-[10px] font-bold text-white">
+                {shareFeedback}
+              </span>
+            )}
+          </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+          {/* 4 Reaksi Cepat Khas Proyek + Komentar + Share */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              {REACTION_META.map((r) => {
+                const users = currentItem.reactions?.[r.key] || [];
+                const active = Boolean(currentUserId && users.includes(currentUserId));
+                const count =
+                  r.key === 'mantap' && users.length === 0 && currentItem.likes_count > 0
+                    ? currentItem.likes_count
+                    : users.length;
+                return (
+                  <button
+                    key={r.key}
+                    type="button"
+                    disabled={reacting}
+                    onClick={() => handleToggleReaction(r.key)}
+                    title={r.label}
+                    className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-bold transition-colors ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                        : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    <span>{r.emoji}</span>
+                    {count > 0 && <span>{count}</span>}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={reacting}
-                onClick={handleLike}
-                className="inline-flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-600/80"
-                title="Beri apresiasi"
+                onClick={() => {
+                  setShowComments((v) => !v);
+                  setShowShareMenu(false);
+                }}
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+                  showComments
+                    ? 'bg-purple-600 text-white'
+                    : 'bg-white/10 text-white hover:bg-purple-600/80'
+                }`}
+                title="Komentar & Tanggapan Resmi Klien"
               >
-                <ThumbsUp className="h-3.5 w-3.5" />
-                <span>{currentItem.likes_count || 0}</span>
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>{sortedComments.length}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setShowComments((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-blue-600/80"
-                title="Catatan & Tanggapan"
+                onClick={() => {
+                  setShowShareMenu((v) => !v);
+                  setShowComments(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-600/80"
+                title="Bagikan Reel"
               >
-                <MessageSquare className="h-3.5 w-3.5" />
-                <span>{currentItem.client_notes?.length || 0}</span>
+                <Share2 className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Panel Komentar / Catatan Klien */}
+          {/* Panel Komentar & Special Comment Klien */}
           {showComments && (
-            <div className="mt-3 space-y-2 border-t border-slate-800 pt-2.5">
-              <div className="max-h-32 space-y-1.5 overflow-y-auto">
-                {(currentItem.client_notes || []).length === 0 ? (
+            <div className="space-y-2 border-t border-slate-800 pt-2.5">
+              <div className="max-h-36 space-y-1.5 overflow-y-auto">
+                {sortedComments.length === 0 ? (
                   <p className="text-[11px] text-slate-400">
-                    Belum ada catatan. Kirim apresiasi atau masukan untuk tim lapangan.
+                    {isClientViewer
+                      ? 'Belum ada tanggapan. Kirim Tanggapan Resmi Klien agar langsung dipin untuk tim kontraktor.'
+                      : 'Belum ada komentar pada media ini.'}
                   </p>
                 ) : (
-                  currentItem.client_notes.map((c) => (
-                    <div key={c.id} className="rounded-lg bg-slate-800/80 px-2.5 py-1.5 text-[11px]">
-                      <span className="font-bold text-blue-300">{c.author_name}</span>{' '}
-                      <span className="text-[10px] text-slate-400">({c.role})</span>
-                      <p className="mt-0.5 text-slate-200">{c.text}</p>
-                    </div>
-                  ))
+                  sortedComments.map((c) => {
+                    const isSpecial = c.is_client_special || /viewer|pengamat|klien/i.test(c.role);
+                    const tagMeta = c.feedback_tag ? CLIENT_FEEDBACK_TAG_META[c.feedback_tag] : null;
+                    return (
+                      <div
+                        key={c.id}
+                        className={`rounded-xl px-2.5 py-2 text-[11px] ${
+                          isSpecial
+                            ? 'border border-purple-400/50 bg-purple-950/50'
+                            : 'bg-slate-800/80'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isSpecial && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-purple-500/30 px-1.5 py-0.2 text-[9px] font-extrabold text-purple-200">
+                              <Pin className="h-2.5 w-2.5" />
+                              TANGGAPAN KLIEN
+                            </span>
+                          )}
+                          <span className="font-bold text-blue-300">{c.author_name}</span>
+                          {tagMeta && (
+                            <span className={`rounded border px-1.5 py-0.2 text-[9px] font-bold ${tagMeta.badgeClass}`}>
+                              {tagMeta.label}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-slate-100">{c.text}</p>
+                      </div>
+                    );
+                  })
                 )}
               </div>
+
+              {/* Pilihan Tag Feedback Khusus Klien */}
+              {isClientViewer && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {(['OK', 'PERBAIKAN', 'KLARIFIKASI'] as ClientFeedbackTag[]).map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setFeedbackTag(tag)}
+                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
+                        feedbackTag === tag
+                          ? CLIENT_FEEDBACK_TAG_META[tag].badgeClass
+                          : 'border-slate-700 bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {CLIENT_FEEDBACK_TAG_META[tag].label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <form onSubmit={handleSendComment} className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Tulis catatan / apresiasi..."
+                  placeholder={
+                    isClientViewer
+                      ? 'Tulis Tanggapan Resmi Klien (otomatis dipin)...'
+                      : 'Tulis komentar atau koordinasi...'
+                  }
                   className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-white placeholder:text-slate-400"
                 />
                 <button
@@ -384,25 +620,25 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
 
           {/* Switcher Hari Reel */}
           {reels.length > 1 && (
-            <div className="mt-2.5 flex items-center justify-between border-t border-slate-800 pt-2 text-[10px] text-slate-400">
+            <div className="flex items-center justify-between border-t border-slate-800 pt-2 text-[10px] text-slate-400">
               <button
                 type="button"
-                disabled={reelIdx === 0}
+                disabled={safeReelIdx === 0}
                 onClick={() => setReelIdx((r) => Math.max(0, r - 1))}
                 className="hover:text-white disabled:opacity-30"
               >
-                ← Hari Lebih Baru
+                ← Reel Lebih Baru
               </button>
               <span>
-                Reel {reelIdx + 1} dari {reels.length} hari
+                Reel {safeReelIdx + 1} dari {reels.length}
               </span>
               <button
                 type="button"
-                disabled={reelIdx >= reels.length - 1}
+                disabled={safeReelIdx >= reels.length - 1}
                 onClick={() => setReelIdx((r) => Math.min(reels.length - 1, r + 1))}
                 className="hover:text-white disabled:opacity-30"
               >
-                Hari Sebelumnya →
+                Reel Sebelumnya →
               </button>
             </div>
           )}
