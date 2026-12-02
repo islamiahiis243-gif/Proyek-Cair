@@ -222,6 +222,7 @@ interface AppContextType {
     area_zona?: string;
     wbs_code?: string;
     daily_report_id?: string | null;
+    post_group_id?: string | null;
   }) => Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }>;
   promoteMediaToOfficial: (assetId: string) => Promise<{ success: boolean; message: string }>;
   deleteProjectMediaAsset: (assetId: string) => Promise<{ success: boolean; message: string }>;
@@ -1364,6 +1365,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           area_zona: m.area_zona || undefined,
           wbs_code: m.wbs_code || undefined,
           daily_report_id: m.daily_report_id || null,
+          post_group_id: m.post_group_id || null,
           visibility: m.visibility || 'PROJECT_ONLY',
           likes_count: Number(m.likes_count) || 0,
           reactions: m.reactions && typeof m.reactions === 'object' ? m.reactions : {},
@@ -3619,6 +3621,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       area_zona?: string;
       wbs_code?: string;
       daily_report_id?: string | null;
+      post_group_id?: string | null;
     }): Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }> => {
       if (/viewer|pengamat|observer/i.test(activeRole || '')) {
         return { success: false, message: 'Peran Klien/Pengamat hanya dapat menonton & memberi tanggapan pada Reel.' };
@@ -3655,6 +3658,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             area_zona: params.area_zona || null,
             wbs_code: params.wbs_code || null,
             daily_report_id: params.daily_report_id || null,
+            post_group_id: params.post_group_id || null,
             created_by: user.id || null,
             created_by_name: user.name || activeRole || 'Pelaksana',
           })
@@ -3685,22 +3689,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
       try {
-        const { error } = await client
+        const target = projectMediaAssets.find((m) => m.id === assetId);
+        const query = client
           .from('project_media_assets')
           .update({
             reel_channel: 'RESMI',
             share_with_client: true,
             updated_at: new Date().toISOString(),
-          })
-          .eq('id', assetId);
+          });
+        const { error } = target?.post_group_id
+          ? await query.eq('post_group_id', target.post_group_id)
+          : await query.eq('id', assetId);
         if (error) throw error;
         await refreshData();
-        return { success: true, message: 'Media berhasil dipromosikan ke Reel Progres Resmi.' };
+        return { success: true, message: 'Postingan berhasil dipromosikan ke Reel Progres Resmi.' };
       } catch (err: any) {
         return { success: false, message: err?.message || 'Gagal mempromosikan media.' };
       }
     },
-    [activeRole]
+    [activeRole, projectMediaAssets]
   );
 
   const deleteProjectMediaAsset = useCallback(

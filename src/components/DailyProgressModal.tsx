@@ -81,6 +81,8 @@ interface DailyProgressModalProps {
   projectSchedule?: ProjectSchedule | null;
   projectMediaAssets?: ProjectMediaAsset[];
   editingReport: DailyProgressReport | null;
+  prefillDate?: string;
+  prefillPhotos?: DailyPhotoAttachment[];
   readOnly: boolean;
   canAssess: boolean;
   items: ItemBarang[];
@@ -107,6 +109,8 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   projectSchedule,
   projectMediaAssets = [],
   editingReport,
+  prefillDate,
+  prefillPhotos,
   readOnly,
   canAssess,
   items,
@@ -130,9 +134,10 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   // Langkah Kartu Pertanyaan (1..4) — mode baca langsung tampilkan ringkasan lengkap (step 4)
   const [step, setStep] = useState<number>(readOnly ? 4 : 1);
 
-  const [reportDate, setReportDate] = useState(editingReport?.report_date || todayStr);
+  const initialDate = editingReport?.report_date || prefillDate || todayStr;
+  const [reportDate, setReportDate] = useState(initialDate);
   const [reportNo, setReportNo] = useState(
-    editingReport?.report_no || generateDailyReportNo(existingReports, todayStr, branding.projectCode)
+    editingReport?.report_no || generateDailyReportNo(existingReports, initialDate, branding.projectCode)
   );
   const [dayNumber] = useState<number>(
     editingReport?.day_number ?? suggestNextDayNumber(existingReports)
@@ -228,7 +233,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     editingReport?.client_requests || []
   );
   const [photoAttachments, setPhotoAttachments] = useState<DailyPhotoAttachment[]>(
-    editingReport?.photo_attachments || []
+    editingReport?.photo_attachments || prefillPhotos || []
   );
 
   // Jawaban Ya/Tidak pada Kartu 3

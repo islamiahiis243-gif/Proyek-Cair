@@ -98,6 +98,32 @@ export interface DailyReelGroup {
   rainDelayMinutes: number;
 }
 
+export interface ProjectFeedPost {
+  postId: string;
+  primaryItem: ProjectMediaAsset;
+  items: ProjectMediaAsset[];
+  photos: ProjectMediaAsset[];
+  videos: ProjectMediaAsset[];
+  pdfs: ProjectMediaAsset[];
+  date: string;
+  channel: ProjectReelChannel;
+  shareWithClient: boolean;
+  caption: string;
+  areaZona?: string;
+  authorName: string;
+  createdAt?: string;
+  linkedReportId?: string | null;
+  reportNo?: string;
+  reportStatus?: StatusDokumenWorkflow;
+  plannedCumPct?: number | null;
+  actualCumPct?: number | null;
+  rainDelayMinutes: number;
+  viewedByClient: boolean;
+  viewedByClientName?: string | null;
+  clientSpecialCount: number;
+  totalComments: number;
+}
+
 export function formatBytesCompact(bytes: number): string {
   const safe = Math.max(0, Number(bytes) || 0);
   if (safe < 1024) return `${safe} B`;
@@ -279,6 +305,105 @@ export function groupMediaIntoDailyReels(
 }
 
 /**
+ * Mengelompokkan media menjadi Postingan Feed ala Facebook (1 batch unggahan = 1 postingan kolase).
+ * Untuk kanal RESMI, otomatis terhubung ke Laporan Progres Harian pada tanggal tersebut sebagai bukti visual.
+ */
+export function groupMediaIntoFeedPosts(
+  assets: ProjectMediaAsset[],
+  dailyReports: DailyProgressReport[],
+  weatherLogs: ProjectWeatherLog[],
+  options?: {
+    channelFilter?: 'ALL' | ProjectReelChannel;
+    typeFilter?: 'ALL' | ProjectMediaType;
+    isClientViewer?: boolean;
+  }
+): ProjectFeedPost[] {
+  const channelFilter = options?.channelFilter || 'ALL';
+  const typeFilter = options?.typeFilter || 'ALL';
+  const isClientViewer = Boolean(options?.isClientViewer);
+
+  const visibleAssets = assets.filter((a) => {
+    const ch: ProjectReelChannel = a.reel_channel || 'RESMI';
+    if (isClientViewer && ch === 'KOORDINASI' && !a.share_with_client) return false;
+    if (channelFilter !== 'ALL' && ch !== channelFilter) return false;
+    if (typeFilter !== 'ALL' && a.media_type !== typeFilter) return false;
+    return true;
+  });
+
+  const byPost = new Map<string, ProjectMediaAsset[]>();
+  for (const a of visibleAssets) {
+    const key = a.post_group_id ? `grp::${a.post_group_id}` : `single::${a.id}`;
+    const list = byPost.get(key) || [];
+    list.push(a);
+    byPost.set(key, list);
+  }
+
+  const posts: ProjectFeedPost[] = [];
+  for (const [postId, list] of byPost.entries()) {
+    const sorted = list.slice().sort((a, b) => {
+      const rank = (t: ProjectMediaType) => (t === 'PHOTO' ? 0 : t === 'VIDEO' ? 1 : 2);
+      const diff = rank(a.media_type) - rank(b.media_type);
+      if (diff !== 0) return diff;
+      return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+    });
+
+    const primary = sorted[0];
+    const date = (primary.media_date || '').slice(0, 10);
+    const channel: ProjectReelChannel = primary.reel_channel || 'RESMI';
+
+    const report =
+      dailyReports.find((r) => primary.daily_report_id && r.id === primary.daily_report_id) ||
+      (channel === 'RESMI'
+        ? dailyReports.find(
+            (r) => !r.is_batal && r.status_dokumen !== 'BATAL' && r.report_date === date
+          )
+        : undefined);
+
+    const rainDelayMinutes = weatherLogs
+      .filter((w) => w.log_date === date && w.dampak === 'HENTI_KERJA')
+      .reduce((s, w) => s + Number(w.durasi_henti_menit || 0), 0);
+
+    const allComments = sorted.flatMap((x) => x.client_notes || []);
+    const clientSpecialCount = allComments.filter(
+      (c) => c.is_client_special || /viewer|pengamat|klien/i.test(c.role)
+    ).length;
+    const viewedItem = sorted.find((x) => Boolean(x.client_viewed_at));
+
+    posts.push({
+      postId,
+      primaryItem: primary,
+      items: sorted,
+      photos: sorted.filter((x) => x.media_type === 'PHOTO'),
+      videos: sorted.filter((x) => x.media_type === 'VIDEO'),
+      pdfs: sorted.filter((x) => x.media_type === 'PDF'),
+      date,
+      channel,
+      shareWithClient: sorted.some((x) => x.share_with_client),
+      caption: primary.caption || 'Dokumentasi progres lapangan',
+      areaZona: primary.area_zona,
+      authorName: primary.created_by_name || 'Tim Lapangan',
+      createdAt: primary.created_at,
+      linkedReportId: report?.id || primary.daily_report_id || null,
+      reportNo: report?.report_no,
+      reportStatus: report?.status_dokumen,
+      plannedCumPct: report?.planned_cum_pct ?? null,
+      actualCumPct: report?.actual_cum_pct ?? null,
+      rainDelayMinutes,
+      viewedByClient: Boolean(viewedItem),
+      viewedByClientName: viewedItem?.client_viewed_by || null,
+      clientSpecialCount,
+      totalComments: allComments.length,
+    });
+  }
+
+  return posts.sort((a, b) => {
+    const dateDiff = b.date.localeCompare(a.date);
+    if (dateDiff !== 0) return dateDiff;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+}
+
+/**
  * Menyusun teks ringkasan rapi untuk tombol Bagikan ke WhatsApp.
  */
 export function buildWhatsAppShareText(
@@ -307,32 +432,58 @@ export function buildWhatsAppShareText(
   return lines.join('\n');
 }
 
+let cachedWatermarkLogoPromise: Promise<HTMLImageElement | null> | null = null;
+
+function loadProyekCairWatermarkLogo(): Promise<HTMLImageElement | null> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (!cachedWatermarkLogoPromise) {
+    cachedWatermarkLogoPromise = new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        // Fallback ke words_light.png jika versi ringan gagal dimuat
+        const fallback = new Image();
+        fallback.crossOrigin = 'anonymous';
+        fallback.onload = () => resolve(fallback);
+        fallback.onerror = () => resolve(null);
+        fallback.src = '/words_light.png';
+      };
+      img.src = '/watermark_proyek_cair.png';
+    });
+  }
+  return cachedWatermarkLogoPromise;
+}
+
 /**
- * Menggambar watermark proyek + lencana marketing "Proyek Cair" secara elegan,
- * ringan, dan tidak menutupi objek utama di bagian bawah foto.
+ * Menggambar watermark proyek + logo resmi "Proyek Cair" (/watermark_proyek_cair.png)
+ * secara elegan, mudah terbaca, dan tidak mengganggu objek utama foto.
  */
 function drawPhotoWatermark(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  opts?: PhotoWatermarkOptions
+  opts?: PhotoWatermarkOptions,
+  logoImg?: HTMLImageElement | null
 ) {
-  const barH = Math.max(46, Math.round(height * 0.088));
+  const barH = Math.max(52, Math.round(height * 0.095));
   const yTop = height - barH;
 
-  // Gradasi bawah lembut (tidak kaku/menutupi objek)
+  // Gradasi bawah lembut (90%+ objek foto tetap bersih total)
   const grad = ctx.createLinearGradient(0, yTop - barH * 0.45, 0, height);
   grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-  grad.addColorStop(0.42, 'rgba(15, 23, 42, 0.58)');
-  grad.addColorStop(1, 'rgba(15, 23, 42, 0.84)');
+  grad.addColorStop(0.45, 'rgba(15, 23, 42, 0.56)');
+  grad.addColorStop(1, 'rgba(15, 23, 42, 0.86)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, yTop - barH * 0.45, width, barH * 1.45);
 
   const padX = Math.max(14, Math.round(width * 0.022));
-  const titleSize = Math.max(12, Math.min(20, Math.round(width * 0.017)));
-  const subSize = Math.max(10, Math.min(15, Math.round(width * 0.0125)));
+  const titleSize = Math.max(12, Math.min(19, Math.round(width * 0.0165)));
+  const subSize = Math.max(10, Math.min(14, Math.round(width * 0.012)));
 
-  // KIRI: Info Proyek, Kontraktor, Tanggal, Jam & Area/WBS
+  // KIRI: Info Proyek, Kontraktor, Tanggal, Jam & Area
   const now = new Date();
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
@@ -340,7 +491,6 @@ function drawPhotoWatermark(
   const line1 = [opts?.projectName || 'Proyek Konstruksi', opts?.contractorName].filter(Boolean).join(' · ');
   const line2Parts = [
     dateLabel ? `${dateLabel} ${hh}:${mm}` : `${hh}:${mm}`,
-    opts?.wbsCode,
     opts?.areaZona,
     opts?.channel === 'KOORDINASI' ? 'Koordinasi' : 'Progres Resmi',
   ].filter(Boolean);
@@ -349,47 +499,32 @@ function drawPhotoWatermark(
   ctx.textAlign = 'left';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
   ctx.font = `700 ${titleSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  ctx.fillText(line1.slice(0, 62), padX, height - Math.round(barH * 0.44));
+  ctx.fillText(line1.slice(0, 56), padX, height - Math.round(barH * 0.44));
 
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
   ctx.font = `500 ${subSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  ctx.fillText(line2Parts.join(' · ').slice(0, 74), padX, height - Math.round(barH * 0.14));
+  ctx.fillText(line2Parts.join(' · ').slice(0, 66), padX, height - Math.round(barH * 0.14));
 
-  // KANAN: Lencana Marketing "Proyek Cair" (bersih, mudah terbaca, berkelas)
-  const brandText = 'Proyek Cair';
-  const urlText = 'proyek-cair.vercel.app';
-  ctx.font = `800 ${titleSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  const brandW = ctx.measureText(brandText).width;
-  ctx.font = `500 ${Math.max(9, subSize - 1)}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  const urlW = ctx.measureText(urlText).width;
-  const pillW = Math.max(brandW, urlW) + 26;
-  const pillH = Math.round(barH * 0.72);
-  const pillX = width - padX - pillW;
-  const pillY = height - Math.round(barH * 0.82);
-
-  // Pill background semi-transparan
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.roundRect(pillX, pillY, pillW, pillH, 10);
-  ctx.fill();
-  ctx.stroke();
-
-  // Titik aksen biru-hijau
-  ctx.fillStyle = '#34d399';
-  ctx.beginPath();
-  ctx.arc(pillX + 11, pillY + pillH * 0.38, Math.max(3, Math.round(titleSize * 0.22)), 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `800 ${titleSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  ctx.fillText(brandText, pillX + 20, pillY + pillH * 0.55);
-
-  ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
-  ctx.font = `500 ${Math.max(9, subSize - 1)}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  ctx.fillText(urlText, pillX + 10, pillY + pillH * 0.9);
+  // KANAN: Logo Resmi Proyek Cair (words_light / watermark_proyek_cair.png)
+  if (logoImg && logoImg.width > 0 && logoImg.height > 0) {
+    const targetLogoW = Math.max(108, Math.min(220, Math.round(width * 0.175)));
+    const targetLogoH = Math.round((logoImg.height / logoImg.width) * targetLogoW);
+    const logoX = width - padX - targetLogoW;
+    const logoY = height - targetLogoH - Math.round(barH * 0.18);
+    ctx.save();
+    ctx.globalAlpha = 0.94;
+    ctx.drawImage(logoImg, logoX, logoY, targetLogoW, targetLogoH);
+    ctx.restore();
+  } else {
+    // Fallback teks jika offline tanpa cache logo
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${titleSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.fillText('Proyek Cair', width - padX, height - Math.round(barH * 0.42));
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
+    ctx.font = `500 ${Math.max(9, subSize - 1)}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.fillText('proyek-cair.vercel.app', width - padX, height - Math.round(barH * 0.14));
+  }
 }
 
 /**
@@ -455,7 +590,8 @@ export async function compressAndWatermarkPhoto(
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(loaded.source, 0, 0, w, h);
-    drawPhotoWatermark(ctx, w, h, watermark);
+    const logoImg = await loadProyekCairWatermarkLogo();
+    drawPhotoWatermark(ctx, w, h, watermark, logoImg);
 
     // Utamakan WebP (30-40% lebih hemat kuota daripada JPEG), fallback ke JPEG bila Safari lama
     const toBlobAsync = (mime: string) =>
@@ -701,13 +837,23 @@ export async function generateReelStoryCardPng(params: {
   ctx.font = '600 24px system-ui, sans-serif';
   ctx.fillText((params.caption || 'Dokumentasi progres lapangan').slice(0, 52), 40, H - 140);
 
-  // Branding marketing Proyek Cair
-  ctx.fillStyle = '#34d399';
-  ctx.font = '800 26px system-ui, sans-serif';
-  ctx.fillText('● Proyek Cair', 40, H - 64);
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '500 20px system-ui, sans-serif';
-  ctx.fillText('proyek-cair.vercel.app', 240, H - 64);
+  // Branding marketing Proyek Cair (Logo asli words_light / watermark_proyek_cair.png)
+  const logoImg = await loadProyekCairWatermarkLogo();
+  if (logoImg && logoImg.width > 0) {
+    const lw = 210;
+    const lh = Math.round((logoImg.height / logoImg.width) * lw);
+    ctx.drawImage(logoImg, 40, H - lh - 30, lw, lh);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 20px system-ui, sans-serif';
+    ctx.fillText('proyek-cair.vercel.app', 270, H - 56);
+  } else {
+    ctx.fillStyle = '#34d399';
+    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.fillText('● Proyek Cair', 40, H - 64);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 20px system-ui, sans-serif';
+    ctx.fillText('proyek-cair.vercel.app', 240, H - 64);
+  }
 
   return new Promise((res) => canvas.toBlob((b) => res(b), 'image/png'));
 }

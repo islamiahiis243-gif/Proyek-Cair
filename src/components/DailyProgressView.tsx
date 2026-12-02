@@ -25,6 +25,7 @@ import {
 import { useApp } from '../context/AppContext';
 import {
   DailyClientRequestStatus,
+  DailyPhotoAttachment,
   DailyProgressReport,
   DailyWeatherCondition,
   DailyWeatherImpact,
@@ -156,6 +157,10 @@ export const DailyProgressView: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'BATAL'>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingReport, setEditingReport] = useState<DailyProgressReport | null>(null);
+  const [prefillFromPost, setPrefillFromPost] = useState<{
+    date: string;
+    photos: DailyPhotoAttachment[];
+  } | null>(null);
   const [modalReadOnly, setModalReadOnly] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -1256,22 +1261,38 @@ export const DailyProgressView: React.FC = () => {
         />
       )}
 
-      {/* Tab Album Media, Lampiran PDF & Reel Harian */}
+      {/* Tab Feed & Reel Proyek ala Facebook */}
       {activeTab === 'MEDIA' && (
         <ProjectMediaAlbumPanel
           projectId={activeProjectId}
           projectName={tenantBranding.projectName}
           contractorName={tenantBranding.contractorName}
           isClientViewer={isViewer}
+          currentUserId={user.id || ''}
           assets={projectMediaAssets}
           dailyReports={dailyProgressReports}
           weatherLogs={projectWeatherLogs}
-          schedule={projectSchedule}
           canUpload={!isViewer}
           onAddAsset={addProjectMediaAsset}
           onPromoteToOfficial={promoteMediaToOfficial}
           onDeleteAsset={deleteProjectMediaAsset}
+          onReactMedia={reactProjectMedia}
           onOpenReelByKey={handleOpenReelByKey}
+          onOpenDailyReportById={(reportId) => {
+            const found = dailyProgressReports.find((r) => r.id === reportId);
+            if (found) {
+              setEditingReport(found);
+              setPrefillFromPost(null);
+              setModalReadOnly(true);
+              setModalOpen(true);
+            }
+          }}
+          onCreateReportFromPost={(date, photos) => {
+            setEditingReport(null);
+            setPrefillFromPost({ date, photos });
+            setModalReadOnly(false);
+            setModalOpen(true);
+          }}
           onNotify={showToast}
         />
       )}
@@ -1298,6 +1319,8 @@ export const DailyProgressView: React.FC = () => {
           projectSchedule={projectSchedule}
           projectMediaAssets={projectMediaAssets}
           editingReport={editingReport}
+          prefillDate={prefillFromPost?.date}
+          prefillPhotos={prefillFromPost?.photos}
           readOnly={modalReadOnly}
           canAssess={!isViewer && activeRole !== 'Clerk'}
           items={items}
@@ -1306,7 +1329,10 @@ export const DailyProgressView: React.FC = () => {
           branding={tenantBranding}
           activeProjectId={activeProjectId}
           actorName={user.name || activeRole}
-          onClose={() => setModalOpen(false)}
+          onClose={() => {
+            setModalOpen(false);
+            setPrefillFromPost(null);
+          }}
           onSave={saveDailyProgressReport}
         />
       )}

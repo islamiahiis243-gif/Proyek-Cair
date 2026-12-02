@@ -645,6 +645,7 @@ export interface ProjectMediaAsset {
   area_zona?: string;
   wbs_code?: string;
   daily_report_id?: string | null;
+  post_group_id?: string | null;
   visibility: ProjectMediaVisibility;
   likes_count: number;
   reactions?: Partial<Record<ProjectMediaReactionKey, string[]>>;

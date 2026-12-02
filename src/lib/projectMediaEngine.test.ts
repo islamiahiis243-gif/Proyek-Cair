@@ -7,6 +7,7 @@ import {
   detectMediaTypeFromFile,
   formatBytesCompact,
   groupMediaIntoDailyReels,
+  groupMediaIntoFeedPosts,
   validateMediaFileForUpload,
 } from './projectMediaEngine';
 import type { DailyProgressReport, ProjectMediaAsset, ProjectWeatherLog } from '../types';
@@ -165,4 +166,68 @@ test('groupMediaIntoDailyReels separates RESMI vs KOORDINASI, hides internal KOO
   assert.ok(waText.includes('Reel Progres Resmi'));
   assert.ok(waText.includes('Proyek Cair'));
   assert.ok(waText.includes('16.2%'));
+});
+
+test('groupMediaIntoFeedPosts combines batch uploads into 1 Facebook collage post and links to Daily Progress Report', () => {
+  const batchAssets: ProjectMediaAsset[] = [
+    {
+      id: 'p1',
+      project_id: 'prj',
+      media_date: '2026-12-03',
+      media_type: 'PHOTO',
+      reel_channel: 'RESMI',
+      share_with_client: true,
+      post_group_id: 'batch-1',
+      media_url: 'https://example.com/1.webp',
+      file_size_bytes: 80000,
+      caption: 'Pengecoran selesai',
+      visibility: 'PROJECT_ONLY',
+      likes_count: 1,
+      client_notes: [],
+    },
+    {
+      id: 'p2',
+      project_id: 'prj',
+      media_date: '2026-12-03',
+      media_type: 'PHOTO',
+      reel_channel: 'RESMI',
+      share_with_client: true,
+      post_group_id: 'batch-1',
+      media_url: 'https://example.com/2.webp',
+      file_size_bytes: 75000,
+      caption: 'Foto sudut 2',
+      visibility: 'PROJECT_ONLY',
+      likes_count: 0,
+      client_notes: [],
+    },
+  ];
+  const reports: DailyProgressReport[] = [
+    {
+      id: 'rep-03',
+      project_id: 'prj',
+      report_date: '2026-12-03',
+      report_no: 'LPH-20261203-01',
+      overall_status: 'LANCAR',
+      executive_summary: 'OK',
+      work_items: [],
+      manpower_logs: [],
+      equipment_logs: [],
+      issues_logs: [],
+      hse_data: {} as DailyProgressReport['hse_data'],
+      weather_logs: [],
+      next_day_plan: [],
+      photo_attachments: [],
+      client_requests: [],
+      planned_cum_pct: 18.0,
+      actual_cum_pct: 19.5,
+      status_dokumen: 'DITERBITKAN',
+    },
+  ];
+
+  const posts = groupMediaIntoFeedPosts(batchAssets, reports, [], { isClientViewer: true });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].photos.length, 2);
+  assert.equal(posts[0].linkedReportId, 'rep-03');
+  assert.equal(posts[0].reportNo, 'LPH-20261203-01');
+  assert.equal(posts[0].actualCumPct, 19.5);
 });
