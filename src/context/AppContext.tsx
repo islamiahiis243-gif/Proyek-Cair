@@ -35,6 +35,7 @@ import {
 import {
   DailyProgressKpiSummary,
   evaluateDailyReportRow,
+  getLocalDateIso,
   summarizeDailyProgressMetrics,
   validateDailyProgressTransition,
 } from '../lib/dailyProgressEngine';
@@ -3233,11 +3234,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: 'Peran Viewer/Pengamat hanya dapat melihat catatan cuaca.' };
       }
       if (!activeProjectId) return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      if (projectWeatherLogs.some((w) => !w.ended_at)) {
+        return { success: false, message: 'Stopwatch hujan sudah berjalan. Klik "Hujan Reda" terlebih dahulu.' };
+      }
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
       const now = new Date();
-      const logDate = now.toISOString().slice(0, 10);
+      const logDate = getLocalDateIso(now);
       try {
         const { error } = await client.from('project_weather_logs').insert({
           workspace_id: activeWorkspaceId || null,
@@ -3259,7 +3263,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: err?.message || 'Gagal mencatat hujan.' };
       }
     },
-    [activeRole, activeProjectId, activeWorkspaceId, user]
+    [activeRole, activeProjectId, activeWorkspaceId, user, projectWeatherLogs]
   );
 
   const stopRainWeatherLog = useCallback(
@@ -3313,9 +3317,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
-      const startIso = new Date(`${params.log_date}T${params.start_time || '08:00'}:00`).toISOString();
-      const endIso = new Date(`${params.log_date}T${params.end_time || '09:00'}:00`).toISOString();
-      const durasi = Math.max(0, Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60000));
+      const startDateObj = new Date(`${params.log_date}T${params.start_time || '08:00'}:00`);
+      const endDateObj = new Date(`${params.log_date}T${params.end_time || '09:00'}:00`);
+      if (
+        Number.isNaN(startDateObj.getTime()) ||
+        Number.isNaN(endDateObj.getTime()) ||
+        endDateObj.getTime() <= startDateObj.getTime()
+      ) {
+        return { success: false, message: 'Jam selesai hujan harus lebih besar dari jam mulai.' };
+      }
+      const startIso = startDateObj.toISOString();
+      const endIso = endDateObj.toISOString();
+      const durasi = Math.max(1, Math.round((endDateObj.getTime() - startDateObj.getTime()) / 60000));
 
       try {
         const { error } = await client.from('project_weather_logs').insert({

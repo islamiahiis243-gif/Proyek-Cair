@@ -191,7 +191,7 @@ export function getClientRequestStatusLabel(
     return 'Sedang Dipinjam';
   }
   if (req.kategori === 'IZIN_KERJA_PTW' && req.status === 'DISETUJUI') {
-    const today = (todayDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const today = (todayDate || getLocalDateIso()).slice(0, 10);
     if (req.berlaku_sampai && req.berlaku_sampai.slice(0, 10) < today) {
       return 'Izin PTW Kedaluwarsa';
     }
@@ -209,6 +209,17 @@ export function isClientRequestStillOpen(req: Pick<DailyClientRequest, 'kategori
   if (req.status === 'DIAJUKAN' || req.status === 'DIPROSES') return true;
   if (req.kategori === 'PEMINJAMAN_ALAT' && req.status === 'DISETUJUI') return true;
   return false;
+}
+
+/**
+ * Menghasilkan tanggal lokal perangkat dalam format YYYY-MM-DD (aman untuk WIB/WITA/WIT;
+ * mencegah bug UTC di mana jam 00:00–08:59 pagi Indonesia masih terbaca tanggal kemarin).
+ */
+export function getLocalDateIso(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export function createDefaultHseChecklist(): DailyHseChecklist {
@@ -236,7 +247,7 @@ export function generateDailyReportNo(
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 6) || 'PRY';
-  const datePart = (reportDate || new Date().toISOString().slice(0, 10)).replace(/-/g, '').slice(0, 8);
+  const datePart = (reportDate || getLocalDateIso()).replace(/-/g, '').slice(0, 8);
   const prefix = `LPH-${cleanCode}-${datePart}-`;
 
   let maxSeq = 0;
@@ -610,7 +621,7 @@ export function collectRelevantPtwPermits(
   reports: DailyProgressReport[],
   reportDate: string
 ): Array<{ reportNo: string; request: DailyClientRequest; isExpired: boolean }> {
-  const refDate = (reportDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const refDate = (reportDate || getLocalDateIso()).slice(0, 10);
   const seen = new Set<string>();
   const out: Array<{ reportNo: string; request: DailyClientRequest; isExpired: boolean }> = [];
   const active = (reports || [])

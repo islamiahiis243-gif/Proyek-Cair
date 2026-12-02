@@ -37,6 +37,7 @@ import {
   evaluateDailyReportRow,
   extractDailyMaterialSummary,
   getClientRequestStatusLabel,
+  getLocalDateIso,
 } from '../lib/dailyProgressEngine';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
 import { DailyProgressModal } from './DailyProgressModal';
@@ -66,7 +67,7 @@ export const DailyProgressView: React.FC = () => {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'CLIENT_REQUESTS' | 'WEATHER'>('REPORTS');
-  const [rainFormDate, setRainFormDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rainFormDate, setRainFormDate] = useState(() => getLocalDateIso());
   const [rainStart, setRainStart] = useState('07:00');
   const [rainEnd, setRainEnd] = useState('08:00');
   const [rainCondition, setRainCondition] = useState<DailyWeatherCondition>('HUJAN_DERAS');
@@ -281,9 +282,6 @@ export const DailyProgressView: React.FC = () => {
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
               Laporan Progres Harian
             </h1>
-            <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
-              13 Poin Standar Proyek
-            </span>
           </div>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
             Pelaksana: <strong className="text-slate-800 dark:text-slate-200">{tenantBranding.contractorName}</strong> ·
@@ -676,7 +674,7 @@ export const DailyProgressView: React.FC = () => {
               );
               const isActiveEquipmentLoan =
                 request.kategori === 'PEMINJAMAN_ALAT' && request.status === 'DISETUJUI';
-              const todayIso = new Date().toISOString().slice(0, 10);
+              const todayIso = getLocalDateIso();
               const isOverdueReturn =
                 isActiveEquipmentLoan &&
                 Boolean(request.tanggal_rencana_kembali) &&
@@ -937,7 +935,7 @@ export const DailyProgressView: React.FC = () => {
                       minute: '2-digit',
                       hour12: false,
                     })
-                  : 'Sedang Berlangsung';
+                  : `Berlangsung (${formattedRainStopwatch})`;
                 return (
                   <div
                     key={w.id}

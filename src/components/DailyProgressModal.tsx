@@ -62,6 +62,7 @@ import {
   extractDailyWeatherLogsForDate,
   generateDailyReportNo,
   getClientRequestStatusLabel,
+  getLocalDateIso,
   suggestNextDayNumber,
 } from '../lib/dailyProgressEngine';
 import { uploadReceiptFile } from '../lib/receiptStorage';
@@ -106,7 +107,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalDateIso();
   const latestPrevious = useMemo(
     () =>
       existingReports
@@ -570,7 +571,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                       </div>
 
                       {isExpanded && (
-                        <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-slate-200 pt-2.5 sm:grid-cols-2 dark:border-slate-700">
+                        <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-slate-200 pt-2.5 sm:grid-cols-12 dark:border-slate-700">
                           <input
                             type="text"
                             value={w.area_zona}
@@ -580,7 +581,9 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                               )
                             }
                             placeholder="Area / Zona (opsional)"
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                            className={`rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white ${
+                              canAssess ? 'sm:col-span-4' : 'sm:col-span-5'
+                            }`}
                           />
                           <select
                             value={w.boq_item_id || ''}
@@ -600,7 +603,9 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                                 )
                               );
                             }}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                            className={`rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white ${
+                              canAssess ? 'sm:col-span-5' : 'sm:col-span-7'
+                            }`}
                           >
                             <option value="">Tautkan Pos BOQ (opsional)</option>
                             {items.slice(0, 150).map((b) => (
@@ -609,6 +614,31 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                               </option>
                             ))}
                           </select>
+                          {canAssess && (
+                            <div className="flex items-center gap-1 sm:col-span-3">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={w.progress_persen}
+                                onChange={(e) =>
+                                  setWorkItems((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            progress_persen: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                                          }
+                                        : x
+                                    )
+                                  )
+                                }
+                                title="Penilaian Progres (%)"
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                              />
+                              <span className="text-xs text-slate-500">%</span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -704,8 +734,80 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 </div>
 
                 {showResourceDetail && (
-                  <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700">
-                    {equipmentLogs.map((eq, idx) => (
+                  <div className="mt-3 space-y-3 border-t border-slate-200 pt-3 dark:border-slate-700">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        Rincian Peran Tenaga Kerja
+                      </div>
+                      {manpowerLogs.map((m, idx) => (
+                        <div key={m.id} className="grid grid-cols-12 gap-1.5">
+                          <input
+                            type="text"
+                            value={m.jabatan_keahlian}
+                            onChange={(e) =>
+                              setManpowerLogs((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, jabatan_keahlian: e.target.value } : x))
+                              )
+                            }
+                            placeholder="Peran (Mandor, Tukang Las...)"
+                            className="col-span-6 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={m.jumlah_orang}
+                            onChange={(e) =>
+                              setManpowerLogs((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, jumlah_orang: Number(e.target.value) || 0 } : x))
+                              )
+                            }
+                            placeholder="Org"
+                            className="col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={m.jam_lembur}
+                            onChange={(e) =>
+                              setManpowerLogs((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, jam_lembur: Number(e.target.value) || 0 } : x))
+                              )
+                            }
+                            placeholder="Lembur"
+                            title="Jam lembur"
+                            className="col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                          />
+                          {manpowerLogs.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setManpowerLogs((prev) => prev.filter((_, i) => i !== idx))}
+                              className="col-span-1 flex items-center justify-center rounded-lg text-rose-600 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setManpowerLogs((prev) => [
+                            ...prev,
+                            { id: makeId('mp'), jabatan_keahlian: '', jumlah_orang: 1, jam_normal: 8, jam_lembur: 0 },
+                          ])
+                        }
+                        className="text-xs font-semibold text-teal-600 hover:underline dark:text-teal-400"
+                      >
+                        + Tambah Peran Tenaga Kerja
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-slate-200 pt-2.5 dark:border-slate-700">
+                      <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        Peralatan Kerja
+                      </div>
+                      {equipmentLogs.map((eq, idx) => (
                       <div key={eq.id} className="flex items-center gap-2">
                         <input
                           type="text"
@@ -754,6 +856,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     >
                       + Tambah Peralatan Kerja
                     </button>
+                    </div>
                   </div>
                 )}
               </div>

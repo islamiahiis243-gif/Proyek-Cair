@@ -15,6 +15,7 @@ import {
   extractDailyWeatherLogsForDate,
   generateDailyReportNo,
   getClientRequestStatusLabel,
+  getLocalDateIso,
   isClientRequestStillOpen,
   suggestNextDayNumber,
   summarizeDailyProgressMetrics,
@@ -392,4 +393,9 @@ test('11. extractDailyWeatherLogsForDate menarik otomatis catatan hujan per tang
   assert.equal(rainyDay.rainEventCount, 1);
   assert.equal(rainyDay.totalStopMinutes, 25);
   assert.equal(rainyDay.entries[0].kondisi, 'HUJAN_DERAS');
+});
+
+test('12. getLocalDateIso memformat YYYY-MM-DD sesuai tanggal lokal (anti-geser UTC pagi hari WIB/WITA/WIT)', () => {
+  const localMorning = new Date(2026, 11, 2, 6, 15, 0); // 2 Des 2026 06:15 lokal
+  assert.equal(getLocalDateIso(localMorning), '2026-12-02');
 });
