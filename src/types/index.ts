@@ -663,6 +663,51 @@ export interface ProjectMediaAsset {
   updated_at?: string;
 }
 
+export type B2bPartnerCategory =
+  | 'MATERIAL'
+  | 'ALAT_BERAT'
+  | 'ASURANSI'
+  | 'PEMBIAYAAN'
+  | 'JASA_SUBKON'
+  | 'LAINNYA';
+
+export interface B2bPartnerPlacement {
+  id: string;
+  company_name: string;
+  category: B2bPartnerCategory;
+  headline: string;
+  description: string;
+  promo_badge?: string | null;
+  contact_whatsapp: string;
+  cta_label: string;
+  cta_url?: string | null;
+  target_pov: 'CONTRACTOR' | 'CLIENT' | 'BOTH';
+  status: 'PENDING' | 'ACTIVE' | 'PAUSED' | 'EXPIRED';
+  clicks_count: number;
+  leads_count: number;
+  submitted_by?: string | null;
+  submitted_workspace_id?: string | null;
+  created_at?: string;
+}
+
+export type P2pListingType = 'SEWA_ALAT' | 'JASA_SUBKON' | 'SURPLUS_MATERIAL';
+
+export interface P2pResourceListing {
+  id: string;
+  workspace_id?: string | null;
+  contractor_name: string;
+  listing_type: P2pListingType;
+  title: string;
+  location: string;
+  rate_label?: string | null;
+  contact_whatsapp: string;
+  notes?: string | null;
+  is_active: boolean;
+  inquiries_count: number;
+  created_by?: string | null;
+  created_at?: string;
+}
+
 export interface DailyProgressReport {
   id: string;
   workspace_id?: string;

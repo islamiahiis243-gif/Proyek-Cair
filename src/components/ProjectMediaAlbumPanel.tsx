@@ -60,9 +60,12 @@ import {
 } from '../lib/projectMediaEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { getReceiptSignedUrl } from '../lib/receiptStorage';
+import type { LookAheadMaterialAlert } from '../lib/scheduleEngine';
+import { FeedLeftRail, FeedRightRail, useFeedEcosystemData } from './FeedEcosystemRails';
 
 interface ProjectMediaAlbumPanelProps {
   projectId: string;
+  workspaceId?: string | null;
   projectName: string;
   contractorName: string;
   isClientViewer: boolean;
@@ -70,6 +73,9 @@ interface ProjectMediaAlbumPanelProps {
   assets: ProjectMediaAsset[];
   dailyReports: DailyProgressReport[];
   weatherLogs: ProjectWeatherLog[];
+  plannedCumPct?: number | null;
+  actualCumPct?: number | null;
+  lookAheadAlerts?: LookAheadMaterialAlert[];
   canUpload: boolean;
   onAddAsset: (params: {
     media_date: string;
@@ -106,6 +112,8 @@ interface ProjectMediaAlbumPanelProps {
   onOpenReelByKey: (key: string) => void;
   onOpenDailyReportById: (reportId: string) => void;
   onCreateReportFromPost: (date: string, photos: DailyPhotoAttachment[]) => void;
+  onOpenScheduleTab?: () => void;
+  onOpenProcurement?: () => void;
   onNotify: (type: 'ok' | 'err', message: string) => void;
 }
 
@@ -119,6 +127,7 @@ interface StagedBatchPhoto {
 
 export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   projectId,
+  workspaceId,
   projectName,
   contractorName,
   isClientViewer,
@@ -126,6 +135,9 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   assets,
   dailyReports,
   weatherLogs,
+  plannedCumPct,
+  actualCumPct,
+  lookAheadAlerts = [],
   canUpload,
   onAddAsset,
   onPromoteToOfficial,
@@ -134,8 +146,11 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   onOpenReelByKey,
   onOpenDailyReportById,
   onCreateReportFromPost,
+  onOpenScheduleTab,
+  onOpenProcurement,
   onNotify,
 }) => {
+  const ecosystem = useFeedEcosystemData(true);
   const [channelFilter, setChannelFilter] = useState<'ALL' | ProjectReelChannel>('ALL');
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [qaStep, setQaStep] = useState<1 | 2>(1);
@@ -716,9 +731,34 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
 
   const resmiCount = allVisiblePosts.filter((p) => p.channel === 'RESMI').length;
   const koordCount = allVisiblePosts.filter((p) => p.channel === 'KOORDINASI').length;
+  const activeReportCount = dailyReports.filter((r) => !r.is_batal && r.status_dokumen !== 'BATAL').length;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[260px_minmax(0,1fr)_280px] 2xl:grid-cols-[280px_minmax(0,1fr)_300px]">
+      {/* Kolom Kiri Desktop: Ringkasan Proyek, Radar Material 2 Minggu & Bursa P2P Kontraktor */}
+      <aside className="hidden xl:sticky xl:top-4 xl:block">
+        <FeedLeftRail
+          projectName={projectName}
+          contractorName={contractorName}
+          workspaceId={workspaceId}
+          currentUserId={currentUserId}
+          isClientViewer={isClientViewer}
+          plannedCumPct={plannedCumPct}
+          actualCumPct={actualCumPct}
+          reportCount={activeReportCount}
+          officialPostCount={resmiCount}
+          quota={quota}
+          lookAheadAlerts={lookAheadAlerts}
+          p2pListings={ecosystem.p2pListings}
+          onRefreshEcosystem={ecosystem.refresh}
+          onOpenScheduleTab={onOpenScheduleTab}
+          onOpenProcurement={onOpenProcurement}
+          onNotify={onNotify}
+        />
+      </aside>
+
+      {/* Kolom Tengah: Feed & Reel Proyek ala Facebook */}
+      <div className="mx-auto w-full max-w-2xl space-y-4">
       {/* Kotak Composer ala Facebook (Tulis Status Pre-Unggah · Merasa... · Bersama... · Media) */}
       {canUpload && (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
@@ -1963,6 +2003,21 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
           </div>
         </div>
       )}
+      </div>
+
+      {/* Kolom Kanan Desktop: Ruang Mitra B2B Terkurasi & Proteksi POV Klien */}
+      <aside className="hidden xl:sticky xl:top-4 xl:block">
+        <FeedRightRail
+          projectName={projectName}
+          contractorName={contractorName}
+          workspaceId={workspaceId}
+          currentUserId={currentUserId}
+          isClientViewer={isClientViewer}
+          placements={ecosystem.placements}
+          onRefreshEcosystem={ecosystem.refresh}
+          onNotify={onNotify}
+        />
+      </aside>
     </div>
   );
 };

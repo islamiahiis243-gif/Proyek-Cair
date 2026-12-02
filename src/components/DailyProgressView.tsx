@@ -49,6 +49,10 @@ import { ScheduleCurvePanel } from './ScheduleCurvePanel';
 import { ProjectMediaAlbumPanel } from './ProjectMediaAlbumPanel';
 import { DailyReelPlayerModal } from './DailyReelPlayerModal';
 import { groupMediaIntoDailyReels } from '../lib/projectMediaEngine';
+import {
+  evaluateLookAheadMaterialAlerts,
+  evaluateScheduleProgress,
+} from '../lib/scheduleEngine';
 
 export const DailyProgressView: React.FC = () => {
   const {
@@ -79,6 +83,7 @@ export const DailyProgressView: React.FC = () => {
     purchaseOrders,
     setCurrentView,
     tenantBranding,
+    activeWorkspaceId,
     activeProjectId,
     activeRole,
     rolePermissions,
@@ -117,6 +122,20 @@ export const DailyProgressView: React.FC = () => {
   const totalClientReelFeedback = useMemo(
     () => allDailyReels.reduce((s, r) => s + r.clientSpecialCount, 0),
     [allDailyReels]
+  );
+  const feedScheduleEval = useMemo(
+    () =>
+      projectSchedule
+        ? evaluateScheduleProgress(projectSchedule, dailyProgressReports, projectWeatherLogs, getLocalDateIso())
+        : null,
+    [projectSchedule, dailyProgressReports, projectWeatherLogs]
+  );
+  const feedLookAheadAlerts = useMemo(
+    () =>
+      projectSchedule && !isViewerEarly
+        ? evaluateLookAheadMaterialAlerts(projectSchedule, items, stockMutations, purchaseOrders, getLocalDateIso())
+        : [],
+    [projectSchedule, isViewerEarly, items, stockMutations, purchaseOrders]
   );
   const activeReelIndex = useMemo(() => {
     if (!activeReelKey) return null;
@@ -1287,6 +1306,7 @@ export const DailyProgressView: React.FC = () => {
       {activeTab === 'MEDIA' && (
         <ProjectMediaAlbumPanel
           projectId={activeProjectId}
+          workspaceId={activeWorkspaceId}
           projectName={tenantBranding.projectName}
           contractorName={tenantBranding.contractorName}
           isClientViewer={isViewer}
@@ -1294,6 +1314,9 @@ export const DailyProgressView: React.FC = () => {
           assets={projectMediaAssets}
           dailyReports={dailyProgressReports}
           weatherLogs={projectWeatherLogs}
+          plannedCumPct={feedScheduleEval?.plannedCumPct ?? null}
+          actualCumPct={feedScheduleEval?.actualCumPct ?? null}
+          lookAheadAlerts={feedLookAheadAlerts}
           canUpload={!isViewer}
           onAddAsset={addProjectMediaAsset}
           onPromoteToOfficial={promoteMediaToOfficial}
@@ -1315,6 +1338,8 @@ export const DailyProgressView: React.FC = () => {
             setModalReadOnly(false);
             setModalOpen(true);
           }}
+          onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
+          onOpenProcurement={() => setCurrentView('procurement')}
           onNotify={showToast}
         />
       )}
