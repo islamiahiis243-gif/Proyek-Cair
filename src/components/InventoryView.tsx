@@ -29,6 +29,7 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
  const [selectedBoqIds,setSelectedBoqIds]=useState<string[]>([]);
  const [boqVisibleLimit,setBoqVisibleLimit]=useState<number>(60);
  const [massEditBusy,setMassEditBusy]=useState<boolean>(false);
+ const [confirmDeleteDraftOpen,setConfirmDeleteDraftOpen]=useState<boolean>(false);
 
  useEffect(()=>{
   setSelectedBoqIds([]);
@@ -46,12 +47,12 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
   return evaluateBatchBoqEdit(selectedObjs,stockMutations,purchaseOrders||[],tenantBranding?.clientName);
  },[items,selectedBoqIdSet,stockMutations,purchaseOrders,tenantBranding?.clientName]);
 
- const applyMassBoqAction=async(action:'SET_CLIENT'|'SET_CONTRACTOR'|'SET_STOCK'|'SET_SERVICE'|'DELETE_DRAFT')=>{
+ const applyMassBoqAction=async(action:'SET_CLIENT'|'SET_CONTRACTOR'|'SET_STOCK'|'SET_SERVICE'|'DELETE_DRAFT',skipConfirm=false)=>{
   if(!canMassEditBoq||!activeProject||massEditBusy||selectedBoqIds.length===0)return;
   if(action==='DELETE_DRAFT'&&!boqMassEval.canDeleteAny)return;
-  if(action==='DELETE_DRAFT'){
-   const ok=window.confirm(`Nonaktifkan ${boqMassEval.deletableDraftItems.length} item BOQ draft yang belum pernah bertransaksi?${boqMassEval.protectedHistoryItems.length>0?` (${boqMassEval.protectedHistoryItems.length} item yang sudah punya riwayat transaksi otomatis dilindungi)`:''}`);
-   if(!ok)return;
+  if(action==='DELETE_DRAFT'&&!skipConfirm){
+   setConfirmDeleteDraftOpen(true);
+   return;
   }
   setMassEditBusy(true);
   setImportMessage('');
@@ -397,6 +398,21 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
     </div>
    )}
    <div className="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-[10px] text-slate-500 dark:border-slate-800"><ClipboardList className="h-3.5 w-3.5"/>Prinsip operasional terpadu: Pemasukan disatukan (penerimaan fisik bertambah di kartu stok gudang tanpa pemecahan pos fiktif), sedangkan pengeluaran dirincikan (pemakaian memotong saldo fisik gudang sekaligus mencatat serapan riil pada pos anggaran BOQ terkait).</div></div>}
+  {confirmDeleteDraftOpen&&(
+   <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+    <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+     <h3 className="text-sm font-bold text-slate-900 dark:text-white">Nonaktifkan Item BOQ Draft?</h3>
+     <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">
+      Sebanyak <strong>{boqMassEval.deletableDraftItems.length}</strong> item BOQ draft yang belum pernah bertransaksi akan dinonaktifkan.
+      {boqMassEval.protectedHistoryItems.length>0?` (${boqMassEval.protectedHistoryItems.length} item yang sudah memiliki riwayat transaksi tetap dilindungi otomatis.)`:''}
+     </p>
+     <div className="mt-4 flex items-center justify-end gap-2">
+      <button type="button" onClick={()=>setConfirmDeleteDraftOpen(false)} className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">Batal</button>
+      <button type="button" onClick={()=>{setConfirmDeleteDraftOpen(false);void applyMassBoqAction('DELETE_DRAFT',true);}} className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700">Ya, Nonaktifkan</button>
+     </div>
+    </div>
+   </div>
+  )}
   {historyItem&&canReadInventory&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"><div className="max-h-[85vh] w-full max-w-4xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900"><div className="flex items-center justify-between border-b p-4 dark:border-slate-700"><div><h2 className="text-sm font-bold text-slate-900 dark:text-white">Histori mutasi item</h2><p className="text-xs text-slate-500">{historyItem.kode_boq} · {historyItem.nama_barang}</p></div><button onClick={()=>setHistoryItem(null)} className="rounded p-2 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-4 w-4"/></button></div><div className="max-h-[70vh] overflow-auto"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-slate-50 dark:bg-slate-800"><tr><th className="p-3">Waktu</th><th className="p-3">Jenis</th><th className="p-3">Qty</th><th className="p-3">Asal</th><th className="p-3">Tujuan</th><th className="p-3">Pihak</th><th className="p-3">Dicatat oleh</th><th className="p-3">Referensi / Catatan</th></tr></thead><tbody>{stockMutations.filter(m=>m.barang_id===historyItem.id).map(m=><tr key={m.id} className="border-t dark:border-slate-800"><td className="p-3 whitespace-nowrap">{new Date(m.tanggal).toLocaleString('id-ID')}</td><td className="p-3">{m.jenis}</td><td className="p-3 font-mono">{m.jumlah} {m.satuan}</td><td className="p-3">{m.source_name||'—'}</td><td className="p-3">{m.destination_name||m.tujuan_keperluan||'—'}</td><td className="p-3">{m.pic_penerima_penyerah}</td><td className="p-3">{m.created_by_name||'—'}</td><td className="p-3">{m.nomor_surat_jalan||m.catatan||'—'}</td></tr>)}</tbody></table>{stockMutations.filter(m=>m.barang_id===historyItem.id).length===0&&<p className="p-8 text-center text-xs text-slate-500">Belum ada histori mutasi untuk item ini.</p>}</div></div></div>}
  </div>;
 };

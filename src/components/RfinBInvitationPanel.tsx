@@ -173,6 +173,11 @@ export const RfinBInvitationPanel: React.FC<{
   const [issuedCode, setIssuedCode] = useState('');
   const [copyState, setCopyState] = useState('');
   const [openMenuTokenId, setOpenMenuTokenId] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<
+    | null
+    | { kind: 'CANCEL_UNCLAIMED'; inv: Invitation }
+    | { kind: 'REVOKE_CLAIMED'; inv: Invitation; roleName: string }
+  >(null);
 
   // Perbarui wewenang saat peran dipilih (kecuali jika di-custom)
   const handleRoleChange = (roleCode: string) => {
@@ -360,12 +365,14 @@ export const RfinBInvitationPanel: React.FC<{
   };
 
   // Batalkan undangan yang belum diklaim
-  const handleCancelUnclaimed = async (inv: Invitation) => {
+  const handleCancelUnclaimed = (inv: Invitation) => {
     setOpenMenuTokenId(null);
     if (busy) return;
-    if (!window.confirm(`Batalkan undangan untuk ${inv.recipient_email}? Kode token ini tidak akan dapat digunakan lagi.`)) {
-      return;
-    }
+    setConfirmDialog({ kind: 'CANCEL_UNCLAIMED', inv });
+  };
+
+  const executeCancelUnclaimed = async (inv: Invitation) => {
+    if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -388,13 +395,16 @@ export const RfinBInvitationPanel: React.FC<{
   };
 
   // Cabut akses / penugasan yang sudah diklaim
-  const handleRevokeClaimed = async (inv: Invitation) => {
+  const handleRevokeClaimed = (inv: Invitation) => {
     setOpenMenuTokenId(null);
     if (busy) return;
     const roleName = inv.snapshot?.personas?.[0]?.name || inv.snapshot?.role_code || 'Jabatan Proyek';
-    if (!window.confirm(`Cabut penugasan "${roleName}" untuk ${inv.recipient_email}? Akses dan kewenangan pada proyek terkait akan segera dinonaktifkan.`)) {
-      return;
-    }
+    setConfirmDialog({ kind: 'REVOKE_CLAIMED', inv, roleName });
+  };
+
+  const executeRevokeClaimed = async (inv: Invitation) => {
+    if (busy) return;
+    const roleName = inv.snapshot?.personas?.[0]?.name || inv.snapshot?.role_code || 'Jabatan Proyek';
     setBusy(true);
     setError('');
     setNotice('');
@@ -1052,6 +1062,47 @@ export const RfinBInvitationPanel: React.FC<{
           </p>
         )}
       </div>
+
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              {confirmDialog.kind === 'CANCEL_UNCLAIMED'
+                ? 'Batalkan Undangan RFIN-B?'
+                : 'Cabut Penugasan & Akses Proyek?'}
+            </h3>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">
+              {confirmDialog.kind === 'CANCEL_UNCLAIMED'
+                ? `Undangan untuk ${confirmDialog.inv.recipient_email} akan dibatalkan dan kode token ini tidak dapat digunakan lagi.`
+                : `Penugasan "${confirmDialog.roleName}" untuk ${confirmDialog.inv.recipient_email} akan dicabut dan akses pada proyek terkait segera dinonaktifkan.`}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const current = confirmDialog;
+                  setConfirmDialog(null);
+                  if (current.kind === 'CANCEL_UNCLAIMED') {
+                    void executeCancelUnclaimed(current.inv);
+                  } else {
+                    void executeRevokeClaimed(current.inv);
+                  }
+                }}
+                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                {confirmDialog.kind === 'CANCEL_UNCLAIMED' ? 'Ya, Batalkan' : 'Ya, Cabut Akses'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
