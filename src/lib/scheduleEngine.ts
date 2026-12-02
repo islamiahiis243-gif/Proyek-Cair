@@ -467,10 +467,10 @@ export function buildScheduleFromBoq(
     const itemBudget = Number(m.qty_boq || 0) * Number(m.harga_satuan || 0);
     if (itemBudget <= 0) continue;
 
-    // Ekstrak kode sub-divisi dari kode_boq (mis. "I.C.1.02" -> "I.C.1", "II.01" -> "II")
+    // Ekstrak kode sub-divisi dari kode_boq (mendukung format titik "I.C.1.02" maupun garis miring "I/C/C.1/1")
     const rawCode = (m.kode_boq || '').trim();
     const sectionLabel = (m.kategori || 'UMUM').trim();
-    const parts = rawCode.split('.').filter(Boolean);
+    const parts = normalizeWbsTokens(rawCode);
     const wbsCode =
       parts.length >= 3
         ? parts.slice(0, 3).join('.')
@@ -535,11 +535,34 @@ export function buildScheduleFromBoq(
 }
 
 /**
+ * Menormalkan kode BOQ/WBS dari berbagai format ("I/C/C.1/1", "I/D/D.2.5/9", "I.D.2.2.01")
+ * menjadi daftar token kanonik, termasuk melebur huruf sub-divisi berulang (C/C.1 -> C, 1).
+ */
+export function normalizeWbsTokens(rawCode: string): string[] {
+  const rawTokens = rawCode
+    .trim()
+    .toUpperCase()
+    .split(/[/.\s-]+/)
+    .filter(Boolean);
+
+  const collapsed: string[] = [];
+  for (const tok of rawTokens) {
+    const prev = collapsed[collapsed.length - 1];
+    // Lebur huruf tunggal berulang seperti I/C/C.1 -> I, C, 1 atau I/D/D.2.5 -> I, D, 2, 5
+    if (prev && prev === tok && /^[A-Z]$/.test(tok)) {
+      continue;
+    }
+    collapsed.push(tok);
+  }
+  return collapsed;
+}
+
+/**
  * Mengembangkan kode rentang WBS seperti "I.D.2.2-5" menjadi ["I.D.2.2", "I.D.2.3", "I.D.2.4", "I.D.2.5"].
  */
 export function expandWbsCodePrefixes(wbsCode: string): string[] {
   const clean = wbsCode.trim().toUpperCase();
-  const rangeMatch = clean.match(/^(.+\.)(\d+)-(\d+)$/);
+  const rangeMatch = clean.match(/^(.+[./])(\d+)-(\d+)$/);
   if (rangeMatch) {
     const base = rangeMatch[1];
     const start = Number(rangeMatch[2]);
@@ -555,22 +578,24 @@ export function expandWbsCodePrefixes(wbsCode: string): string[] {
 
 /**
  * Mencocokkan item BOQ proyek dengan satu kode sub-divisi WBS Kurva "S".
+ * Mendukung format kode titik ("I.C.1.01"), garis miring ("I/C/C.1/1"), maupun rentang ("I.D.2.2-5").
  */
 export function matchBoqItemsToWbs(wbsCode: string, materials: ItemBarang[]): ItemBarang[] {
-  const prefixes = expandWbsCodePrefixes(wbsCode);
+  const prefixTokenLists = expandWbsCodePrefixes(wbsCode)
+    .map((p) => normalizeWbsTokens(p))
+    .filter((toks) => toks.length > 0);
+
+  if (prefixTokenLists.length === 0) return [];
+
   return materials.filter((m) => {
-    const code = (m.kode_boq || '').trim().toUpperCase();
-    const section = (m.kategori || '').trim().toUpperCase();
-    return prefixes.some((p) => {
-      if (!p) return false;
-      if (code === p || code.startsWith(`${p}.`) || code.startsWith(`${p}-`) || code.startsWith(`${p} `)) {
-        return true;
+    const itemTokens = normalizeWbsTokens(m.kode_boq || '');
+    if (itemTokens.length === 0) return false;
+    return prefixTokenLists.some((prefix) => {
+      if (itemTokens.length < prefix.length) return false;
+      for (let i = 0; i < prefix.length; i++) {
+        if (itemTokens[i] !== prefix[i]) return false;
       }
-      // Untuk divisi tunggal seperti "II" atau "III"
-      if (/^[IVX]+$/.test(p) && (code.startsWith(`${p}.`) || section.startsWith(`${p}.`))) {
-        return true;
-      }
-      return false;
+      return true;
     });
   });
 }

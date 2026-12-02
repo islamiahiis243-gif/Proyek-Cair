@@ -65,6 +65,7 @@ export const DailyProgressView: React.FC = () => {
     physicalMaterials,
     stockMutations,
     purchaseOrders,
+    setCurrentView,
     tenantBranding,
     activeProjectId,
     activeRole,
@@ -1109,8 +1110,10 @@ export const DailyProgressView: React.FC = () => {
           canManageSchedule={!isViewer}
           projectName={tenantBranding.projectName}
           contractorName={tenantBranding.contractorName}
+          clientName={tenantBranding.clientName}
           onSaveSchedule={saveProjectSchedule}
           onUpdateWbsProgress={updateScheduleWbsProgress}
+          onOpenProcurement={() => setCurrentView('procurement')}
           onNotify={showToast}
         />
       )}

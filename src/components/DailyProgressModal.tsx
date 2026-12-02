@@ -1659,6 +1659,38 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 )}
               </div>
 
+              {/* Ringkasan Snapshot Kurva "S" pada Laporan */}
+              {(scheduleEval ||
+                typeof editingReport?.planned_cum_pct === 'number' ||
+                typeof editingReport?.actual_cum_pct === 'number') && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                      Snapshot Kurva "S" (Tercetak di PDF Resmi)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] font-bold">
+                      <span className="text-blue-700 dark:text-blue-300">
+                        Rencana: {(scheduleEval?.plannedCumPct ?? editingReport?.planned_cum_pct ?? 0).toFixed(2)}%
+                      </span>
+                      <span className="text-emerald-700 dark:text-emerald-300">
+                        Realisasi: {(scheduleEval?.actualCumPct ?? editingReport?.actual_cum_pct ?? 0).toFixed(2)}%
+                      </span>
+                      {(() => {
+                        const pl = scheduleEval?.plannedCumPct ?? editingReport?.planned_cum_pct ?? 0;
+                        const ac = scheduleEval?.actualCumPct ?? editingReport?.actual_cum_pct ?? 0;
+                        const dev = Math.round((ac - pl) * 100) / 100;
+                        return (
+                          <span className={dev >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}>
+                            Deviasi: {dev >= 0 ? '+' : ''}
+                            {dev.toFixed(2)}%
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Kartu Auto-Pull: Hujan & Material Gudang */}
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3">

@@ -38,6 +38,7 @@ interface ScheduleCurvePanelProps {
   canManageSchedule: boolean; // Non-viewer yang bisa impor/atur jadwal
   projectName?: string;
   contractorName?: string;
+  clientName?: string;
   onSaveSchedule: (
     draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
   ) => Promise<{ success: boolean; message: string }>;
@@ -63,6 +64,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   canManageSchedule,
   projectName,
   contractorName,
+  clientName,
   onSaveSchedule,
   onUpdateWbsProgress,
   onOpenProcurement,
@@ -111,9 +113,10 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
       transactions,
       purchaseOrders,
       todayIso,
-      2
+      2,
+      clientName
     );
-  }, [effectiveSchedule, isClientViewer, materials, transactions, purchaseOrders, todayIso]);
+  }, [effectiveSchedule, isClientViewer, materials, transactions, purchaseOrders, todayIso, clientName]);
 
   const handleChangeActual = (id: string, nextPct: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(nextPct * 10) / 10));
@@ -685,6 +688,25 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 );
               })}
             </tbody>
+            <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white">
+              <tr>
+                <td className="px-3.5 py-2.5 text-xs">TOTAL KESELURUHAN</td>
+                {!isClientViewer && (
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs">
+                    {formatRupiah(localItems.reduce((s, it) => s + Number(it.budget_rp || 0), 0))}
+                  </td>
+                )}
+                <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-mono text-xs">
+                  {localItems.reduce((s, it) => s + Number(it.weight_pct || 0), 0).toFixed(2)}%
+                </td>
+                <td className="px-3 py-2.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Target Hari Ini: {evaluation.plannedCumPct.toFixed(2)}%
+                </td>
+                <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-mono text-xs text-emerald-700 dark:text-emerald-400">
+                  Realisasi: {evaluation.actualCumPct.toFixed(2)}%
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>

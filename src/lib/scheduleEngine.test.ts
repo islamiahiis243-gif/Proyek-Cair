@@ -77,16 +77,28 @@ test('parseScheduleCsv parses metadata, weeks, quoted commas, and time-based fla
   assert.equal(manpower.is_time_based, true);
 });
 
-test('expandWbsCodePrefixes and matchBoqItemsToWbs handle range codes like I.D.2.2-5', () => {
+test('expandWbsCodePrefixes and matchBoqItemsToWbs handle range codes like I.D.2.2-5 and slash/repeated-letter BOQ codes', () => {
   assert.deepEqual(expandWbsCodePrefixes('I.D.2.2-5'), ['I.D.2.2', 'I.D.2.3', 'I.D.2.4', 'I.D.2.5']);
   const materials: ItemBarang[] = [
     makeItem({ id: 'm1', kode_boq: 'I.D.2.2.01', nama_barang: 'Semen', satuan: 'zak', qty_boq: 100, harga_satuan: 60000 }),
-    makeItem({ id: 'm2', kode_boq: 'I.D.2.4.01', nama_barang: 'Pasir', satuan: 'm3', qty_boq: 20, harga_satuan: 300000 }),
-    makeItem({ id: 'm3', kode_boq: 'I.H.01', nama_barang: 'Spandek', satuan: 'lbr', qty_boq: 50, harga_satuan: 120000, kategori: 'Atap' }),
+    makeItem({ id: 'm2', kode_boq: 'I/D/D.2.5/9', nama_barang: 'Pasir Plester', satuan: 'm3', qty_boq: 20, harga_satuan: 300000 }),
+    makeItem({ id: 'm3', kode_boq: 'I/C/C.1/1', nama_barang: 'Beton Ready Mix', satuan: 'm3', qty_boq: 30, harga_satuan: 950000 }),
+    makeItem({ id: 'm4', kode_boq: 'I/C/C.10/1', nama_barang: 'Bukan C.1', satuan: 'm3', qty_boq: 5, harga_satuan: 100000 }),
+    makeItem({ id: 'm5', kode_boq: 'II/B/3', nama_barang: 'Pipa Air Bersih', satuan: 'btg', qty_boq: 25, harga_satuan: 85000 }),
+    makeItem({ id: 'm6', kode_boq: 'IV/B/2', nama_barang: 'Tukang Sipil', satuan: 'oh', qty_boq: 10, harga_satuan: 200000 }),
   ];
-  const matched = matchBoqItemsToWbs('I.D.2.2-5', materials);
-  assert.equal(matched.length, 2);
-  assert.deepEqual(matched.map((m) => m.id), ['m1', 'm2']);
+
+  const matchedRange = matchBoqItemsToWbs('I.D.2.2-5', materials);
+  assert.deepEqual(matchedRange.map((m) => m.id), ['m1', 'm2']);
+
+  const matchedSlab = matchBoqItemsToWbs('I.C.1', materials);
+  assert.deepEqual(matchedSlab.map((m) => m.id), ['m3']); // Anti false-match C.10
+
+  const matchedPlumbing = matchBoqItemsToWbs('II', materials);
+  assert.deepEqual(matchedPlumbing.map((m) => m.id), ['m5']);
+
+  const matchedManpower = matchBoqItemsToWbs('IV.B.1-4', materials);
+  assert.deepEqual(matchedManpower.map((m) => m.id), ['m6']);
 });
 
 test('computeSuggestedActualPct uses warehouse KELUAR ratio for physical WBS and calendar days for time-based WBS', () => {
