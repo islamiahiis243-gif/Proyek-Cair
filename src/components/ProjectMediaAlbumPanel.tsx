@@ -93,11 +93,20 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   // State perekam Video Mikro 360p (maks 15 detik, hemat kuota Supabase gratis)
   const [isRecording, setIsRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
+  const recordSecRef = useRef(0);
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recordTimerRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  // Hubungkan stream kamera ke elemen <video> SETELAH isRecording=true me-render viewfinder
+  useEffect(() => {
+    if (isRecording && videoPreviewRef.current && streamRef.current) {
+      videoPreviewRef.current.srcObject = streamRef.current;
+      videoPreviewRef.current.play().catch(() => {});
+    }
+  }, [isRecording]);
 
   // Signed URL cache untuk thumbnail kartu
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
@@ -197,10 +206,6 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         audio: true,
       });
       streamRef.current = stream;
-      if (videoPreviewRef.current) {
-        videoPreviewRef.current.srcObject = stream;
-        await videoPreviewRef.current.play().catch(() => {});
-      }
       chunksRef.current = [];
       const preferredMime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
         ? 'video/webm;codecs=vp8,opus'
@@ -217,7 +222,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: 'video/webm' });
         const file = new File([blob], `reel_mikro_${Date.now()}.webm`, { type: 'video/webm' });
-        const dur = recordSec || 1;
+        const dur = Math.max(1, recordSecRef.current);
         stopCameraTracks();
         const check = validateMediaFileForUpload(file, dur);
         if (!check.valid) {
@@ -231,15 +236,15 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         setQaStep(2);
       };
 
+      recordSecRef.current = 0;
       setRecordSec(0);
       setIsRecording(true);
       recorder.start(500);
 
-      let elapsed = 0;
       recordTimerRef.current = window.setInterval(() => {
-        elapsed += 1;
-        setRecordSec(elapsed);
-        if (elapsed >= MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC) {
+        recordSecRef.current += 1;
+        setRecordSec(recordSecRef.current);
+        if (recordSecRef.current >= MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC) {
           if (mediaRecorderRef.current?.state === 'recording') {
             mediaRecorderRef.current.stop();
           }

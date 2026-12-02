@@ -508,7 +508,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         { ...buildCurrentDraft(), id: editingReport?.id || 'preview', project_id: activeProjectId },
         dailyMaterialSummary,
         branding,
-        { printedBy: actorName }
+        { printedBy: actorName, mediaAssets: projectMediaAssets }
       );
     } finally {
       setExportingPdf(false);

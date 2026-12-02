@@ -221,6 +221,7 @@ export const DailyProgressView: React.FC = () => {
       const matSummary = extractDailyMaterialSummary(stockMutations, report.report_date, clientLabel);
       await generateDailyProgressPDF(report, matSummary, tenantBranding, {
         printedBy: user.name || activeRole,
+        mediaAssets: projectMediaAssets,
       });
     } catch (err: any) {
       showToast('err', err?.message || 'Gagal membuat PDF Laporan Harian.');

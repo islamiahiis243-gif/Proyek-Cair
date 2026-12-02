@@ -11,7 +11,7 @@ import type {
   ProjectWeatherLog,
 } from '../types';
 import { getSupabaseClient } from './supabase';
-import { compressReceiptImage, fileToBase64 } from './receiptStorage';
+import { compressReceiptImage } from './receiptStorage';
 
 export const MEDIA_LIMITS = {
   MAX_PDF_BYTES: 3 * 1024 * 1024, // 3 MB
@@ -264,10 +264,5 @@ export async function uploadProjectMediaFile(
     }
   }
 
-  // Fallback lokal hanya untuk foto jika storage cloud sedang tidak dapat dijangkau
-  if (mediaType === 'PHOTO') {
-    const dataUrl = await fileToBase64(uploadBlob);
-    return { mediaUrl: dataUrl, storagePath: null, fileSizeBytes, mimeType };
-  }
-  throw new Error('Gagal mengunggah berkas ke penyimpanan cloud. Periksa koneksi internet Anda.');
+  throw new Error('Gagal mengunggah berkas ke penyimpanan cloud. Periksa koneksi internet Anda lalu coba lagi.');
 }

@@ -397,8 +397,18 @@ export function computeItemStatus(stok: number, minStok: number, hasHistory = tr
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeContext, setActiveContext] = useState<ActiveContext | null>(null);
-  const [activeWorkspaceId, setActiveWorkspaceIdState] = useState(() => localStorage.getItem('udu_active_workspace') || '');
-  const [activeProjectId, setActiveProjectIdState] = useState(() => localStorage.getItem('udu_active_project') || '');
+  const [activeWorkspaceId, setActiveWorkspaceIdState] = useState(
+    () =>
+      localStorage.getItem('proyek_cair_active_workspace') ||
+      localStorage.getItem('udu_active_workspace') ||
+      ''
+  );
+  const [activeProjectId, setActiveProjectIdState] = useState(
+    () =>
+      localStorage.getItem('proyek_cair_active_project') ||
+      localStorage.getItem('udu_active_project') ||
+      ''
+  );
   const [user, setUser] = useState<UserProfile>(() => getStoredUser());
   const [supabaseConfig] = useState<SupabaseConfig>(() => getStoredConfig());
   const initialVerifyDoc = typeof window !== 'undefined'
@@ -518,16 +528,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveWorkspaceIdState(prev => {
       if (prev !== id) {
         setActiveProjectIdState('');
+        localStorage.removeItem('proyek_cair_active_project');
         localStorage.removeItem('udu_active_project');
       }
       return id;
     });
-    localStorage.setItem('udu_active_workspace', id);
+    localStorage.setItem('proyek_cair_active_workspace', id);
+    localStorage.removeItem('udu_active_workspace');
   };
 
   const setActiveProjectId = (id: string) => {
     setActiveProjectIdState(id);
-    localStorage.setItem('udu_active_project', id);
+    localStorage.setItem('proyek_cair_active_project', id);
+    localStorage.removeItem('udu_active_project');
   };
 
   const refreshActiveContext = async () => {
@@ -662,7 +675,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const comp = companyWs || next.workspaces[0];
       targetWorkspaceId = comp.id;
       setActiveWorkspaceIdState(targetWorkspaceId);
-      localStorage.setItem('udu_active_workspace', targetWorkspaceId);
+      localStorage.setItem('proyek_cair_active_workspace', targetWorkspaceId);
     }
 
     let selectedProject = next.projects.find(p => p.id === activeProjectId && p.workspace_id === targetWorkspaceId);
@@ -670,11 +683,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedProject = next.projects.find(p => p.workspace_id === targetWorkspaceId) || next.projects[0];
       if (selectedProject) {
         setActiveProjectIdState(selectedProject.id);
-        localStorage.setItem('udu_active_project', selectedProject.id);
+        localStorage.setItem('proyek_cair_active_project', selectedProject.id);
         if (selectedProject.workspace_id && selectedProject.workspace_id !== targetWorkspaceId) {
           targetWorkspaceId = selectedProject.workspace_id;
           setActiveWorkspaceIdState(targetWorkspaceId);
-          localStorage.setItem('udu_active_workspace', targetWorkspaceId);
+          localStorage.setItem('proyek_cair_active_workspace', targetWorkspaceId);
         }
       }
     }

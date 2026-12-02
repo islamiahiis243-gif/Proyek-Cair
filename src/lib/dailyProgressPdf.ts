@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
-import { DailyProgressReport, TenantBranding } from '../types';
+import { DailyProgressReport, ProjectMediaAsset, TenantBranding } from '../types';
 import {
   CLIENT_REQUEST_CATEGORY_LABEL,
   DailyMaterialDaySummary,
@@ -17,6 +17,7 @@ import { formatDateTime } from './pdfGenerator';
 
 export interface DailyProgressPdfOptions {
   printedBy?: string;
+  mediaAssets?: ProjectMediaAsset[];
 }
 
 function addOneDayIso(dateStr?: string | null): string {
@@ -478,6 +479,32 @@ export async function generateDailyProgressPDF(
   });
   y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
   y += 6;
+
+  // Daftar Lampiran PDF & Klip Video Reel Harian pada tanggal laporan (jika ada)
+  const docAndVideoAssets = (options.mediaAssets || []).filter(
+    (a) => a.media_date === report.report_date && (a.media_type === 'PDF' || a.media_type === 'VIDEO')
+  );
+  if (docAndVideoAssets.length > 0) {
+    y = ensureSpace(doc, y, 24);
+    y = drawSectionHeading(doc, '9b. Lampiran Dokumen PDF & Klip Video Reel Harian', y);
+    autoTable(doc, {
+      startY: y,
+      head: [['No', 'Jenis', 'Nama Berkas / Keterangan', 'Area / WBS']],
+      body: docAndVideoAssets.map((a, i) => [
+        String(i + 1),
+        a.media_type === 'VIDEO'
+          ? `Video Mikro${a.duration_sec ? ` (${a.duration_sec} dtk)` : ''}`
+          : 'Dokumen PDF',
+        a.caption || a.file_name || '-',
+        [a.wbs_code, a.area_zona].filter(Boolean).join(' · ') || '-',
+      ]),
+      styles: { fontSize: 7.5, cellPadding: 2 },
+      headStyles: { fillColor: [79, 70, 229], textColor: [255, 255, 255], fontStyle: 'bold' },
+      margin: { left: 14, right: 14 },
+    });
+    y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 14;
+    y += 5;
+  }
 
   // ============================================================================
   // LEMBAR PENGESAHAN INTERNAL KONTRAKTOR & TANDA TERIMA KLIEN

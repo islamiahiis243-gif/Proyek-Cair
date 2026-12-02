@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -49,8 +49,14 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   const [commentText, setCommentText] = useState('');
   const [reacting, setReacting] = useState(false);
 
-  const currentReel = reels[reelIdx] || null;
+  const safeReelIdx = Math.max(0, Math.min(reels.length - 1, reelIdx));
+  const currentReel = reels[safeReelIdx] || null;
   const currentItem = currentReel?.items[itemIdx] || null;
+  const goNextRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (reelIdx !== safeReelIdx) setReelIdx(safeReelIdx);
+  }, [reelIdx, safeReelIdx]);
 
   useEffect(() => {
     setItemIdx(0);
@@ -91,6 +97,8 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
     }
   };
 
+  goNextRef.current = goNext;
+
   // Auto-advance untuk Foto & PDF (Video menggunakan event onEnded / onTimeUpdate)
   useEffect(() => {
     if (!currentItem || paused || showComments || currentItem.media_type === 'VIDEO') return;
@@ -100,14 +108,14 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
         const next = prev + (stepMs / PHOTO_SLIDE_MS) * 100;
         if (next >= 100) {
           window.clearInterval(timer);
-          goNext();
+          goNextRef.current();
           return 100;
         }
         return next;
       });
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [currentItem?.id, paused, showComments, reelIdx, itemIdx]);
+  }, [currentItem?.id, paused, showComments]);
 
   // Keyboard shortcuts
   useEffect(() => {
