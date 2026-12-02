@@ -6,6 +6,8 @@ import {
   computeProjectMediaQuota,
   detectMediaTypeFromFile,
   formatBytesCompact,
+  formatRelativeTimeId,
+  formatTaggedPeopleSummary,
   groupMediaIntoDailyReels,
   groupMediaIntoFeedPosts,
   validateMediaFileForUpload,
@@ -230,4 +232,39 @@ test('groupMediaIntoFeedPosts combines batch uploads into 1 Facebook collage pos
   assert.equal(posts[0].linkedReportId, 'rep-03');
   assert.equal(posts[0].reportNo, 'LPH-20261203-01');
   assert.equal(posts[0].actualCumPct, 19.5);
+});
+
+test('Facebook-style TEXT status, Merasa..., and Bersama... work cleanly without breaking visual Reels', () => {
+  assert.equal(formatTaggedPeopleSummary(['Pak Budi']), 'Pak Budi');
+  assert.equal(formatTaggedPeopleSummary(['Pak Budi', 'Tim Sipil']), 'Pak Budi dan Tim Sipil');
+  assert.equal(formatTaggedPeopleSummary(['Pak Budi', 'Tim Sipil', 'Klien']), 'Pak Budi dan 2 lainnya');
+  assert.equal(formatRelativeTimeId(new Date().toISOString()), 'Baru saja');
+
+  const statusAsset: ProjectMediaAsset = {
+    id: 'txt-1',
+    project_id: 'prj',
+    media_date: '2026-12-03',
+    media_type: 'TEXT',
+    reel_channel: 'KOORDINASI',
+    share_with_client: false,
+    media_url: '',
+    file_size_bytes: 0,
+    caption: 'Briefing pagi sebelum pengecoran kontainer kiri.',
+    feeling_activity: 'merasa Semangat 🔥',
+    tagged_people: ['Pak Budi', 'Tim Sipil', 'Mandor Agus'],
+    visibility: 'PROJECT_ONLY',
+    likes_count: 0,
+    client_notes: [],
+  };
+
+  // Status teks tampil di Feed dengan metadata lengkap
+  const feed = groupMediaIntoFeedPosts([statusAsset], [], [], { isClientViewer: false });
+  assert.equal(feed.length, 1);
+  assert.equal(feed[0].isTextOnly, true);
+  assert.equal(feed[0].feelingActivity, 'merasa Semangat 🔥');
+  assert.deepEqual(feed[0].taggedPeople, ['Pak Budi', 'Tim Sipil', 'Mandor Agus']);
+
+  // Status teks tidak masuk ke Reel visual fullscreen
+  const reels = groupMediaIntoDailyReels([statusAsset], [], [], { isClientViewer: false });
+  assert.equal(reels.length, 0);
 });

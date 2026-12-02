@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudRain,
+  CornerDownRight,
   Download,
   ExternalLink,
   Eye,
@@ -14,6 +15,7 @@ import {
   Play,
   Send,
   Share2,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -23,6 +25,8 @@ import {
   CLIENT_FEEDBACK_TAG_META,
   REACTION_META,
   buildWhatsAppShareText,
+  formatRelativeTimeId,
+  formatTaggedPeopleSummary,
   generateReelStoryCardPng,
   type DailyReelGroup,
 } from '../lib/projectMediaEngine';
@@ -42,6 +46,9 @@ interface DailyReelPlayerModalProps {
       reactionKey?: ProjectMediaReactionKey;
       comment?: string;
       feedbackTag?: ClientFeedbackTag;
+      replyToId?: string | null;
+      replyToAuthor?: string | null;
+      deleteCommentId?: string | null;
     }
   ) => Promise<{ success: boolean; message: string }>;
   onMarkViewedByClient: (mediaIds: string[]) => Promise<void>;
@@ -70,14 +77,17 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   const [showComments, setShowComments] = useState(false);
   const [showShareMenu, setShowShareMenu] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string } | null>(null);
   const [feedbackTag, setFeedbackTag] = useState<ClientFeedbackTag>('OK');
   const [reacting, setReacting] = useState(false);
+  const [actionError, setActionError] = useState('');
   const [shareFeedback, setShareFeedback] = useState('');
   const [generatingCard, setGeneratingCard] = useState(false);
 
   const safeReelIdx = Math.max(0, Math.min(reels.length - 1, reelIdx));
   const currentReel = reels[safeReelIdx] || null;
-  const currentItem = currentReel?.items[itemIdx] || null;
+  const safeItemIdx = currentReel ? Math.max(0, Math.min(currentReel.items.length - 1, itemIdx)) : 0;
+  const currentItem = currentReel?.items[safeItemIdx] || null;
   const goNextRef = useRef<() => void>(() => {});
   const viewedSentRef = useRef<Set<string>>(new Set());
 
@@ -185,21 +195,40 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
 
   const handleToggleReaction = async (key: ProjectMediaReactionKey) => {
     if (reacting) return;
+    setActionError('');
     setReacting(true);
-    await onReact(currentItem.id, { reactionKey: key });
+    const res = await onReact(currentItem.id, { reactionKey: key });
     setReacting(false);
+    if (!res.success) setActionError(res.message || 'Gagal memperbarui reaksi.');
   };
 
   const handleSendComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim() || reacting) return;
+    setActionError('');
     setReacting(true);
     const res = await onReact(currentItem.id, {
       comment: commentText.trim(),
       feedbackTag: isClientViewer ? feedbackTag : undefined,
+      replyToId: replyTarget?.id || null,
+      replyToAuthor: replyTarget?.authorName || null,
     });
     setReacting(false);
-    if (res.success) setCommentText('');
+    if (res.success) {
+      setCommentText('');
+      setReplyTarget(null);
+    } else {
+      setActionError(res.message || 'Gagal mengirim komentar.');
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (reacting) return;
+    setActionError('');
+    setReacting(true);
+    const res = await onReact(currentItem.id, { deleteCommentId: commentId });
+    setReacting(false);
+    if (!res.success) setActionError(res.message || 'Gagal menghapus komentar.');
   };
 
   const handleShareWhatsApp = () => {
@@ -457,10 +486,17 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
                 {currentItem.caption || 'Dokumentasi progres lapangan'}
               </p>
               <p className="mt-0.5 text-[10px] text-slate-400">
-                {[currentItem.wbs_code, currentItem.area_zona, currentItem.created_by_name || 'Tim Lapangan']
+                {[
+                  currentItem.created_by_name || 'Tim Lapangan',
+                  currentItem.feeling_activity || null,
+                  Array.isArray(currentItem.tagged_people) && currentItem.tagged_people.length > 0
+                    ? `bersama ${formatTaggedPeopleSummary(currentItem.tagged_people)}`
+                    : null,
+                  currentItem.area_zona || null,
+                ]
                   .filter(Boolean)
                   .join(' · ')}{' '}
-                · {itemIdx + 1}/{currentReel.items.length}
+                · {safeItemIdx + 1}/{currentReel.items.length}
               </p>
             </div>
             {shareFeedback && (
@@ -531,6 +567,12 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
             </div>
           </div>
 
+          {actionError && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200">
+              {actionError}
+            </div>
+          )}
+
           {/* Panel Komentar & Special Comment Klien */}
           {showComments && (
             <div className="space-y-2 border-t border-slate-800 pt-2.5">
@@ -545,6 +587,10 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
                   sortedComments.map((c) => {
                     const isSpecial = c.is_client_special || /viewer|pengamat|klien/i.test(c.role);
                     const tagMeta = c.feedback_tag ? CLIENT_FEEDBACK_TAG_META[c.feedback_tag] : null;
+                    const canDelete =
+                      Boolean(currentUserId) &&
+                      (c.author_id === currentUserId || currentItem.created_by === currentUserId);
+                    const cTime = formatRelativeTimeId(c.created_at);
                     return (
                       <div
                         key={c.id}
@@ -554,20 +600,49 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
                             : 'bg-slate-800/80'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {isSpecial && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-purple-500/30 px-1.5 py-0.2 text-[9px] font-extrabold text-purple-200">
-                              <Pin className="h-2.5 w-2.5" />
-                              TANGGAPAN KLIEN
-                            </span>
-                          )}
-                          <span className="font-bold text-blue-300">{c.author_name}</span>
-                          {tagMeta && (
-                            <span className={`rounded border px-1.5 py-0.2 text-[9px] font-bold ${tagMeta.badgeClass}`}>
-                              {tagMeta.label}
-                            </span>
-                          )}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {isSpecial && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-purple-500/30 px-1.5 py-0.2 text-[9px] font-extrabold text-purple-200">
+                                <Pin className="h-2.5 w-2.5" />
+                                TANGGAPAN KLIEN
+                              </span>
+                            )}
+                            <span className="font-bold text-blue-300">{c.author_name}</span>
+                            {tagMeta && (
+                              <span className={`rounded border px-1.5 py-0.2 text-[9px] font-bold ${tagMeta.badgeClass}`}>
+                                {tagMeta.label}
+                              </span>
+                            )}
+                            {cTime && <span className="text-[9px] text-slate-400">{cTime}</span>}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setReplyTarget({ id: c.id, authorName: c.author_name })}
+                              className="rounded px-1 py-0.5 text-[9px] font-semibold text-sky-300 hover:bg-slate-700"
+                            >
+                              Balas
+                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                disabled={reacting}
+                                onClick={() => handleDeleteComment(c.id)}
+                                className="rounded p-0.5 text-slate-400 hover:bg-rose-900/50 hover:text-rose-300"
+                                title="Hapus komentar"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
                         </div>
+                        {c.reply_to_author && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-sky-300">
+                            <CornerDownRight className="h-2.5 w-2.5" />
+                            <span>Membalas {c.reply_to_author}</span>
+                          </div>
+                        )}
                         <p className="mt-1 text-slate-100">{c.text}</p>
                       </div>
                     );
@@ -595,13 +670,27 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
                 </div>
               )}
 
+              {replyTarget && (
+                <div className="flex items-center justify-between rounded-lg bg-slate-800 px-2.5 py-1 text-[10px] font-semibold text-sky-300">
+                  <span className="inline-flex items-center gap-1">
+                    <CornerDownRight className="h-3 w-3" />
+                    Membalas {replyTarget.authorName}
+                  </span>
+                  <button type="button" onClick={() => setReplyTarget(null)}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
               <form onSubmit={handleSendComment} className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
                   placeholder={
-                    isClientViewer
+                    replyTarget
+                      ? `Balas ${replyTarget.authorName}...`
+                      : isClientViewer
                       ? 'Tulis Tanggapan Resmi Klien (otomatis dipin)...'
                       : 'Tulis komentar atau koordinasi...'
                   }

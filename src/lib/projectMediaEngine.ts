@@ -36,6 +36,56 @@ export const REACTION_META: Array<{ key: ProjectMediaReactionKey; emoji: string;
   { key: 'perlu_cek', emoji: '📌', label: 'Perlu Cek' },
 ];
 
+export interface FeelingActivityOption {
+  id: string;
+  emoji: string;
+  prefix: 'merasa' | 'sedang';
+  label: string;
+  displayText: string;
+}
+
+export const FEELING_ACTIVITY_OPTIONS: FeelingActivityOption[] = [
+  { id: 'semangat', emoji: '🔥', prefix: 'merasa', label: 'Semangat', displayText: 'merasa Semangat 🔥' },
+  { id: 'lega', emoji: '✅', prefix: 'merasa', label: 'Lega (Target Tercapai)', displayText: 'merasa Lega (Target Tercapai) ✅' },
+  { id: 'fokus', emoji: '🎯', prefix: 'merasa', label: 'Fokus', displayText: 'merasa Fokus 🎯' },
+  { id: 'bangga', emoji: '🏆', prefix: 'merasa', label: 'Bangga', displayText: 'merasa Bangga 🏆' },
+  { id: 'waspada_cuaca', emoji: '🌧️', prefix: 'merasa', label: 'Waspada Cuaca', displayText: 'merasa Waspada Cuaca 🌧️' },
+  { id: 'butuh_dukungan', emoji: '🤝', prefix: 'merasa', label: 'Butuh Dukungan', displayText: 'merasa Butuh Dukungan 🤝' },
+  { id: 'pengecoran', emoji: '🏗️', prefix: 'sedang', label: 'Pengecoran / Struktur', displayText: 'sedang Pengecoran / Struktur 🏗️' },
+  { id: 'inspeksi', emoji: '🔍', prefix: 'sedang', label: 'Inspeksi Lapangan', displayText: 'sedang Inspeksi Lapangan 🔍' },
+  { id: 'koordinasi', emoji: '💬', prefix: 'sedang', label: 'Koordinasi Tim', displayText: 'sedang Koordinasi Tim 💬' },
+  { id: 'lembur', emoji: '🌙', prefix: 'sedang', label: 'Lembur', displayText: 'sedang Lembur 🌙' },
+  { id: 'serah_terima', emoji: '📋', prefix: 'sedang', label: 'Serah Terima', displayText: 'sedang Serah Terima 📋' },
+];
+
+export function formatTaggedPeopleSummary(people?: string[] | null): string {
+  const clean = (people || []).map((p) => p.trim()).filter(Boolean);
+  if (clean.length === 0) return '';
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} dan ${clean[1]}`;
+  return `${clean[0]} dan ${clean.length - 1} lainnya`;
+}
+
+export function formatRelativeTimeId(iso?: string | null): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Baru saja';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} jam lalu`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay === 1) return 'Kemarin';
+  if (diffDay < 7) return `${diffDay} hari lalu`;
+  try {
+    return new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
 export const CLIENT_FEEDBACK_TAG_META: Record<
   ClientFeedbackTag,
   { label: string; badgeClass: string }
@@ -105,11 +155,14 @@ export interface ProjectFeedPost {
   photos: ProjectMediaAsset[];
   videos: ProjectMediaAsset[];
   pdfs: ProjectMediaAsset[];
+  isTextOnly: boolean;
   date: string;
   channel: ProjectReelChannel;
   shareWithClient: boolean;
   caption: string;
   areaZona?: string;
+  feelingActivity?: string | null;
+  taggedPeople: string[];
   authorName: string;
   createdAt?: string;
   linkedReportId?: string | null;
@@ -233,6 +286,7 @@ export function groupMediaIntoDailyReels(
   const isClientViewer = Boolean(options?.isClientViewer);
 
   const visibleAssets = assets.filter((a) => {
+    if (a.media_type === 'TEXT') return false;
     const ch: ProjectReelChannel = a.reel_channel || 'RESMI';
     if (isClientViewer && ch === 'KOORDINASI' && !a.share_with_client) return false;
     if (channelFilter !== 'ALL' && ch !== channelFilter) return false;
@@ -369,18 +423,29 @@ export function groupMediaIntoFeedPosts(
     ).length;
     const viewedItem = sorted.find((x) => Boolean(x.client_viewed_at));
 
+    const photos = sorted.filter((x) => x.media_type === 'PHOTO');
+    const videos = sorted.filter((x) => x.media_type === 'VIDEO');
+    const pdfs = sorted.filter((x) => x.media_type === 'PDF');
+    const isTextOnly = photos.length === 0 && videos.length === 0 && pdfs.length === 0;
+    const taggedPeople = Array.isArray(primary.tagged_people)
+      ? primary.tagged_people.map((p) => String(p).trim()).filter(Boolean)
+      : [];
+
     posts.push({
       postId,
       primaryItem: primary,
       items: sorted,
-      photos: sorted.filter((x) => x.media_type === 'PHOTO'),
-      videos: sorted.filter((x) => x.media_type === 'VIDEO'),
-      pdfs: sorted.filter((x) => x.media_type === 'PDF'),
+      photos,
+      videos,
+      pdfs,
+      isTextOnly,
       date,
       channel,
       shareWithClient: sorted.some((x) => x.share_with_client),
       caption: primary.caption || 'Dokumentasi progres lapangan',
       areaZona: primary.area_zona,
+      feelingActivity: primary.feeling_activity || null,
+      taggedPeople,
       authorName: primary.created_by_name || 'Tim Lapangan',
       createdAt: primary.created_at,
       linkedReportId: report?.id || primary.daily_report_id || null,
@@ -423,6 +488,10 @@ export function buildWhatsAppShareText(
         typeof reel.plannedCumPct === 'number' ? ` (Rencana ${reel.plannedCumPct.toFixed(1)}%)` : ''
       }`
     );
+  }
+  if (item.feeling_activity) lines.push(`Suasana: ${item.feeling_activity}`);
+  if (Array.isArray(item.tagged_people) && item.tagged_people.length > 0) {
+    lines.push(`Bersama: ${formatTaggedPeopleSummary(item.tagged_people)}`);
   }
   if (item.caption) lines.push(`Catatan: ${item.caption}`);
   if (item.wbs_code || item.area_zona) {

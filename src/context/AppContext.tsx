@@ -223,6 +223,8 @@ interface AppContextType {
     wbs_code?: string;
     daily_report_id?: string | null;
     post_group_id?: string | null;
+    feeling_activity?: string | null;
+    tagged_people?: string[];
   }) => Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }>;
   promoteMediaToOfficial: (assetId: string) => Promise<{ success: boolean; message: string }>;
   deleteProjectMediaAsset: (assetId: string) => Promise<{ success: boolean; message: string }>;
@@ -233,6 +235,9 @@ interface AppContextType {
       reactionKey?: ProjectMediaReactionKey;
       comment?: string;
       feedbackTag?: ClientFeedbackTag;
+      replyToId?: string | null;
+      replyToAuthor?: string | null;
+      deleteCommentId?: string | null;
     }
   ) => Promise<{ success: boolean; message: string }>;
   markMediaViewedByClient: (mediaIds: string[]) => Promise<void>;
@@ -3622,6 +3627,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       wbs_code?: string;
       daily_report_id?: string | null;
       post_group_id?: string | null;
+      feeling_activity?: string | null;
+      tagged_people?: string[];
     }): Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }> => {
       if (/viewer|pengamat|observer/i.test(activeRole || '')) {
         return { success: false, message: 'Peran Klien/Pengamat hanya dapat menonton & memberi tanggapan pada Reel.' };
@@ -3649,7 +3656,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             reel_channel: channel,
             share_with_client: shareWithClient,
             storage_path: params.storage_path || null,
-            media_url: params.media_url,
+            media_url: params.media_url || '',
             file_name: params.file_name || null,
             mime_type: params.mime_type || null,
             file_size_bytes: Math.max(0, Math.round(params.file_size_bytes || 0)),
@@ -3659,6 +3666,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             wbs_code: params.wbs_code || null,
             daily_report_id: params.daily_report_id || null,
             post_group_id: params.post_group_id || null,
+            feeling_activity: params.feeling_activity || null,
+            tagged_people: Array.isArray(params.tagged_people) ? params.tagged_people : [],
             created_by: user.id || null,
             created_by_name: user.name || activeRole || 'Pelaksana',
           })
@@ -3742,6 +3751,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reactionKey?: ProjectMediaReactionKey;
         comment?: string;
         feedbackTag?: ClientFeedbackTag;
+        replyToId?: string | null;
+        replyToAuthor?: string | null;
+        deleteCommentId?: string | null;
       }
     ): Promise<{ success: boolean; message: string }> => {
       const client = getSupabaseClient();
@@ -3757,6 +3769,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           p_reaction_key: params.reactionKey || null,
           p_feedback_tag: params.feedbackTag || null,
           p_is_client_special: isClientSpecial,
+          p_reply_to_id: params.replyToId || null,
+          p_reply_to_author: params.replyToAuthor || null,
+          p_delete_comment_id: params.deleteCommentId || null,
         });
         if (error) throw error;
         if (data && data.success === false) {
@@ -3765,10 +3780,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await refreshData();
         return {
           success: true,
-          message: params.comment
+          message: params.deleteCommentId
+            ? 'Komentar berhasil dihapus.'
+            : params.comment
             ? isClientSpecial
-              ? 'Tanggapan resmi Klien tersimpan & dipin di Reel.'
-              : 'Catatan tersimpan di Reel.'
+              ? 'Tanggapan resmi Klien tersimpan & dipin.'
+              : params.replyToAuthor
+              ? `Balasan untuk ${params.replyToAuthor} terkirim.`
+              : 'Komentar berhasil dikirim.'
             : 'Reaksi diperbarui!',
         };
       } catch (err: any) {

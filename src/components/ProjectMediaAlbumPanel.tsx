@@ -4,9 +4,9 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpCircle,
-  Camera,
   Check,
   ClipboardCheck,
+  CornerDownRight,
   Download,
   ExternalLink,
   Eye,
@@ -20,10 +20,12 @@ import {
   Play,
   Send,
   Share2,
+  Smile,
   Sparkles,
   Square,
   Trash2,
   Upload,
+  UserPlus,
   Video,
   X,
 } from 'lucide-react';
@@ -32,6 +34,7 @@ import type {
   DailyPhotoAttachment,
   DailyProgressReport,
   ProjectMediaAsset,
+  ProjectMediaComment,
   ProjectMediaReactionKey,
   ProjectMediaType,
   ProjectReelChannel,
@@ -39,12 +42,15 @@ import type {
 } from '../types';
 import {
   CLIENT_FEEDBACK_TAG_META,
+  FEELING_ACTIVITY_OPTIONS,
   MEDIA_LIMITS,
   REACTION_META,
   buildWhatsAppShareText,
   compressPhotosBatch,
   computeProjectMediaQuota,
   formatBytesCompact,
+  formatRelativeTimeId,
+  formatTaggedPeopleSummary,
   generateReelStoryCardPng,
   groupMediaIntoDailyReels,
   groupMediaIntoFeedPosts,
@@ -80,6 +86,8 @@ interface ProjectMediaAlbumPanelProps {
     area_zona?: string;
     daily_report_id?: string | null;
     post_group_id?: string | null;
+    feeling_activity?: string | null;
+    tagged_people?: string[];
   }) => Promise<{ success: boolean; message: string }>;
   onPromoteToOfficial: (assetId: string) => Promise<{ success: boolean; message: string }>;
   onDeleteAsset: (assetId: string) => Promise<{ success: boolean; message: string }>;
@@ -90,6 +98,9 @@ interface ProjectMediaAlbumPanelProps {
       reactionKey?: ProjectMediaReactionKey;
       comment?: string;
       feedbackTag?: ClientFeedbackTag;
+      replyToId?: string | null;
+      replyToAuthor?: string | null;
+      deleteCommentId?: string | null;
     }
   ) => Promise<{ success: boolean; message: string }>;
   onOpenReelByKey: (key: string) => void;
@@ -140,6 +151,11 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   const [mediaDate, setMediaDate] = useState(() => getLocalDateIso());
   const [caption, setCaption] = useState('');
   const [areaZona, setAreaZona] = useState('');
+  const [feelingActivity, setFeelingActivity] = useState<string>('');
+  const [taggedPeople, setTaggedPeople] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [composerTool, setComposerTool] = useState<'NONE' | 'FEELING' | 'TAG'>('NONE');
+  const [publishingStatus, setPublishingStatus] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState('');
@@ -147,6 +163,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   // Interaksi inline ala Facebook per postingan
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [replyTargets, setReplyTargets] = useState<Record<string, { id: string; authorName: string } | null>>({});
   const [feedbackTagDrafts, setFeedbackTagDrafts] = useState<Record<string, ClientFeedbackTag>>({});
   const [openSharePostId, setOpenSharePostId] = useState<string | null>(null);
   const [reactingPostId, setReactingPostId] = useState<string | null>(null);
@@ -177,11 +194,15 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   useEffect(() => {
     let active = true;
     const loadUrls = async () => {
-      const next: Record<string, string> = {};
-      for (const a of assets.slice(0, 80)) {
-        next[a.id] = await getReceiptSignedUrl(a.media_url);
+      const target = assets.filter((a) => a.media_type !== 'TEXT' && Boolean(a.media_url)).slice(0, 80);
+      const pairs = await Promise.all(
+        target.map(async (a) => [a.id, await getReceiptSignedUrl(a.media_url)] as const)
+      );
+      if (active) {
+        const next: Record<string, string> = {};
+        for (const [id, url] of pairs) next[id] = url;
+        setSignedUrls(next);
       }
-      if (active) setSignedUrls(next);
     };
     if (assets.length > 0) loadUrls();
     return () => {
@@ -242,6 +263,31 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     [dailyReports, mediaDate]
   );
 
+  // Saran rekan untuk fitur "Bersama..." dari riwayat pengunggah, komentar & laporan harian
+  const suggestedPeople = useMemo(() => {
+    const names = new Set<string>(['Tim Lapangan', 'Tim Sipil', 'Tim MEP', 'Tim K3 / HSE']);
+    for (const a of assets) {
+      if (a.created_by_name) names.add(a.created_by_name);
+      for (const t of a.tagged_people || []) if (t) names.add(t);
+      for (const c of a.client_notes || []) if (c.author_name) names.add(c.author_name);
+    }
+    for (const r of dailyReports) {
+      if (r.created_by_name) names.add(r.created_by_name);
+      if (r.diperiksa_oleh) names.add(r.diperiksa_oleh);
+      if (r.disetujui_oleh) names.add(r.disetujui_oleh);
+    }
+    return Array.from(names).filter((n) => !taggedPeople.includes(n)).slice(0, 10);
+  }, [assets, dailyReports, taggedPeople]);
+
+  const handleAddTaggedPerson = (rawName: string) => {
+    const clean = rawName.trim().slice(0, 40);
+    if (!clean) return;
+    if (!taggedPeople.includes(clean) && taggedPeople.length < 10) {
+      setTaggedPeople((prev) => [...prev, clean]);
+    }
+    setTagInput('');
+  };
+
   const resetUploadModal = () => {
     stopCameraTracks();
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -257,9 +303,51 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     setMediaDate(getLocalDateIso());
     setCaption('');
     setAreaZona('');
+    setFeelingActivity('');
+    setTaggedPeople([]);
+    setTagInput('');
+    setComposerTool('NONE');
     setUploadError('');
     setUploadProgressText('');
     setUploadModalOpen(false);
+  };
+
+  // Terbitkan Status Teks langsung (Pre-Unggah / tanpa wajib lampirkan berkas)
+  const handlePublishTextStatus = async () => {
+    const text = caption.trim();
+    if (!text && !feelingActivity) {
+      onNotify('err', 'Tulis status lapangan atau pilih suasana terlebih dahulu.');
+      return;
+    }
+    setPublishingStatus(true);
+    const effectiveShare = reelChannel === 'RESMI' ? true : shareWithClient;
+    const autoDailyReportId = reelChannel === 'RESMI' ? matchingReportForUploadDate?.id || null : null;
+    const res = await onAddAsset({
+      media_date: mediaDate,
+      media_type: 'TEXT',
+      reel_channel: reelChannel,
+      share_with_client: effectiveShare,
+      storage_path: null,
+      media_url: '',
+      file_size_bytes: 0,
+      caption: text || feelingActivity,
+      area_zona: areaZona.trim() || undefined,
+      daily_report_id: autoDailyReportId,
+      post_group_id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      feeling_activity: feelingActivity || null,
+      tagged_people: taggedPeople,
+    });
+    setPublishingStatus(false);
+    if (res.success) {
+      setCaption('');
+      setFeelingActivity('');
+      setTaggedPeople([]);
+      setTagInput('');
+      setComposerTool('NONE');
+      onNotify('ok', 'Status lapangan berhasil diterbitkan ke Feed Proyek.');
+    } else {
+      onNotify('err', res.message || 'Gagal menerbitkan status.');
+    }
   };
 
   const handleSelectMultiPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -449,6 +537,8 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
             area_zona: areaZona.trim() || undefined,
             daily_report_id: autoDailyReportId,
             post_group_id: postGroupId,
+            feeling_activity: feelingActivity || null,
+            tagged_people: taggedPeople,
           });
           if (!res.success) throw new Error(res.message);
         }
@@ -479,6 +569,8 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         area_zona: areaZona.trim() || undefined,
         daily_report_id: autoDailyReportId,
         post_group_id: postGroupId,
+        feeling_activity: feelingActivity || null,
+        tagged_people: taggedPeople,
       });
       if (!res.success) setUploadError(res.message);
       else {
@@ -507,25 +599,42 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   const handleInlineReaction = async (post: ProjectFeedPost, key: ProjectMediaReactionKey) => {
     if (reactingPostId) return;
     setReactingPostId(post.postId);
-    await onReactMedia(post.primaryItem.id, { reactionKey: key });
+    const res = await onReactMedia(post.primaryItem.id, { reactionKey: key });
     setReactingPostId(null);
+    if (!res.success) {
+      onNotify('err', res.message || 'Gagal memperbarui reaksi.');
+    }
   };
 
   const handleInlineComment = async (e: React.FormEvent, post: ProjectFeedPost) => {
     e.preventDefault();
     const text = (commentDrafts[post.postId] || '').trim();
     if (!text || reactingPostId) return;
+    const reply = replyTargets[post.postId] || null;
     setReactingPostId(post.postId);
     const res = await onReactMedia(post.primaryItem.id, {
       comment: text,
       feedbackTag: isClientViewer ? feedbackTagDrafts[post.postId] || 'OK' : undefined,
+      replyToId: reply?.id || null,
+      replyToAuthor: reply?.authorName || null,
     });
     setReactingPostId(null);
     if (res.success) {
       setCommentDrafts((prev) => ({ ...prev, [post.postId]: '' }));
+      setReplyTargets((prev) => ({ ...prev, [post.postId]: null }));
       setExpandedComments((prev) => ({ ...prev, [post.postId]: true }));
       onNotify('ok', res.message);
+    } else {
+      onNotify('err', res.message || 'Gagal mengirim komentar.');
     }
+  };
+
+  const handleDeleteComment = async (postId: string, sourceMediaId: string, commentId: string) => {
+    if (reactingPostId) return;
+    setReactingPostId(postId);
+    const res = await onReactMedia(sourceMediaId, { deleteCommentId: commentId });
+    setReactingPostId(null);
+    onNotify(res.success ? 'ok' : 'err', res.message);
   };
 
   const handleSharePostWA = (post: ProjectFeedPost) => {
@@ -610,22 +719,194 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      {/* Kotak Composer ala Facebook (Khusus Kontraktor) */}
+      {/* Kotak Composer ala Facebook (Tulis Status Pre-Unggah · Merasa... · Bersama... · Media) */}
       {canUpload && (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-          <button
-            type="button"
-            onClick={() => setUploadModalOpen(true)}
-            className="flex w-full items-center gap-3 rounded-xl bg-slate-100 px-4 py-2.5 text-left text-xs text-slate-500 transition-colors hover:bg-slate-200/80 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700/80"
-          >
-            <Camera className="h-4 w-4 text-blue-500" />
-            <span>Bagikan foto progres resmi, koordinasi lapangan, atau lampiran PDF hari ini...</span>
-          </button>
+          <div className="space-y-2.5">
+            <textarea
+              rows={caption.trim() ? 3 : 2}
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder="Tulis kabar progres, catatan pre-unggah, atau pengumuman lapangan hari ini..."
+              className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:border-blue-500 dark:focus:bg-slate-800"
+            />
 
-          <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-            <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">
+            {/* Chip aktif Merasa... & Bersama... */}
+            {(feelingActivity || taggedPeople.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {feelingActivity && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:ring-amber-800">
+                    <span>{feelingActivity}</span>
+                    <button
+                      type="button"
+                      onClick={() => setFeelingActivity('')}
+                      className="rounded-full p-0.5 hover:bg-amber-200/60 dark:hover:bg-amber-800/60"
+                      aria-label="Hapus suasana"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                )}
+                {taggedPeople.map((person) => (
+                  <span
+                    key={person}
+                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-800 ring-1 ring-blue-200 dark:bg-blue-950/50 dark:text-blue-200 dark:ring-blue-800"
+                  >
+                    <span>Bersama {person}</span>
+                    <button
+                      type="button"
+                      onClick={() => setTaggedPeople((prev) => prev.filter((p) => p !== person))}
+                      className="rounded-full p-0.5 hover:bg-blue-200/60 dark:hover:bg-blue-800/60"
+                      aria-label={`Hapus ${person}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Pemilih Inline: Merasa... / Sedang... */}
+            {composerTool === 'FEELING' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 dark:border-amber-900/50 dark:bg-amber-950/20">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  <span>Pilih Suasana / Aktivitas Lapangan</span>
+                  <button
+                    type="button"
+                    onClick={() => setComposerTool('NONE')}
+                    className="text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {FEELING_ACTIVITY_OPTIONS.map((opt) => {
+                    const active = feelingActivity === opt.displayText;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setFeelingActivity(active ? '' : opt.displayText);
+                          setComposerTool('NONE');
+                        }}
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                          active
+                            ? 'border-amber-500 bg-amber-500 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-amber-100/60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {opt.emoji} {opt.prefix === 'sedang' ? `Sedang ${opt.label}` : opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Pemilih Inline: Bersama... */}
+            {composerTool === 'TAG' && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 dark:border-blue-900/50 dark:bg-blue-950/20">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  <span>Tandai Rekan / Pihak Terkait (Bersama...)</span>
+                  <button
+                    type="button"
+                    onClick={() => setComposerTool('NONE')}
+                    className="text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddTaggedPerson(tagInput);
+                      }
+                    }}
+                    placeholder="Ketik nama rekan / mandor / klien lalu tekan Enter..."
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddTaggedPerson(tagInput)}
+                    disabled={!tagInput.trim()}
+                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-40"
+                  >
+                    Tambah
+                  </button>
+                </div>
+                {suggestedPeople.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {suggestedPeople.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => handleAddTaggedPerson(name)}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        + {name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Bar Terbitkan Status Teks Langsung (muncul otomatis saat ada teks/suasana pre-unggah) */}
+            {(caption.trim().length > 0 || feelingActivity) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 dark:bg-slate-800/60">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReelChannel('RESMI');
+                      setShareWithClient(true);
+                    }}
+                    className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
+                      reelChannel === 'RESMI'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white text-slate-600 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    Kanal Resmi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReelChannel('KOORDINASI');
+                      setShareWithClient(false);
+                    }}
+                    className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
+                      reelChannel === 'KOORDINASI'
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-white text-slate-600 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    Koordinasi
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={publishingStatus}
+                  onClick={handlePublishTextStatus}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{publishingStatus ? 'Menerbitkan...' : 'Terbitkan Status'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-5 gap-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+            <label className="flex cursor-pointer items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">
               <ImageIcon className="h-4 w-4 text-emerald-500" />
-              <span>Banyak Foto</span>
+              <span className="hidden sm:inline">Foto</span>
               <input
                 type="file"
                 accept="image/*"
@@ -637,14 +918,14 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
             <button
               type="button"
               onClick={handleStartMicroVideo}
-              className="flex items-center justify-center gap-1.5 rounded-xl py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="flex items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Video className="h-4 w-4 text-indigo-500" />
-              <span>Video 15 dtk</span>
+              <span className="hidden sm:inline">Video</span>
             </button>
-            <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">
+            <label className="flex cursor-pointer items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">
               <FileText className="h-4 w-4 text-rose-500" />
-              <span>Lampiran PDF</span>
+              <span className="hidden sm:inline">PDF</span>
               <input
                 type="file"
                 accept="application/pdf,video/mp4,video/webm"
@@ -652,6 +933,30 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                 className="hidden"
               />
             </label>
+            <button
+              type="button"
+              onClick={() => setComposerTool((c) => (c === 'FEELING' ? 'NONE' : 'FEELING'))}
+              className={`flex items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition-colors ${
+                composerTool === 'FEELING' || feelingActivity
+                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Smile className="h-4 w-4 text-amber-500" />
+              <span className="hidden sm:inline">Merasa</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setComposerTool((c) => (c === 'TAG' ? 'NONE' : 'TAG'))}
+              className={`flex items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition-colors ${
+                composerTool === 'TAG' || taggedPeople.length > 0
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <UserPlus className="h-4 w-4 text-blue-500" />
+              <span className="hidden sm:inline">Bersama</span>
+            </button>
           </div>
         </div>
       )}
@@ -722,16 +1027,20 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         <div className="space-y-4">
           {feedPosts.map((post) => {
             const reelKey = `${post.date}::${post.channel}`;
-            const allComments = post.items
-              .flatMap((it) => it.client_notes || [])
+            const allComments: Array<ProjectMediaComment & { sourceMediaId: string }> = post.items
+              .flatMap((it) =>
+                (it.client_notes || []).map((note) => ({ ...note, sourceMediaId: it.id }))
+              )
               .sort((a, b) => {
                 const aSpec = a.is_client_special || /viewer|pengamat|klien/i.test(a.role) ? 0 : 1;
                 const bSpec = b.is_client_special || /viewer|pengamat|klien/i.test(b.role) ? 0 : 1;
                 if (aSpec !== bSpec) return aSpec - bSpec;
                 return String(b.created_at || '').localeCompare(String(a.created_at || ''));
               });
-            const isCommentsOpen = Boolean(expandedComments[post.postId]) || post.clientSpecialCount > 0;
+            const isCommentsOpen = expandedComments[post.postId] ?? (post.clientSpecialCount > 0);
             const visualItems = [...post.photos, ...post.videos];
+            const taggedSummary = formatTaggedPeopleSummary(post.taggedPeople);
+            const relTime = formatRelativeTimeId(post.createdAt);
 
             return (
               <article
@@ -745,10 +1054,20 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                       {post.authorName.slice(0, 2).toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                        <span className="font-bold text-slate-900 dark:text-white">
                           {post.authorName}
                         </span>
+                        {post.feelingActivity && (
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            {post.feelingActivity}
+                          </span>
+                        )}
+                        {taggedSummary && (
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                            bersama <strong className="font-semibold text-slate-900 dark:text-white">{taggedSummary}</strong>
+                          </span>
+                        )}
                         <span
                           className={`rounded-md px-1.5 py-0.2 text-[9px] font-extrabold text-white ${
                             post.channel === 'RESMI' ? 'bg-emerald-600' : 'bg-sky-600'
@@ -763,8 +1082,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                         )}
                       </div>
                       <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {relTime ? `${relTime} · ` : ''}
                         {post.date}
-                        {post.areaZona ? ` · ${post.areaZona}` : ''} · {post.items.length} media
+                        {post.areaZona ? ` · ${post.areaZona}` : ''} ·{' '}
+                        {post.isTextOnly ? 'Status Teks' : `${post.items.length} media`}
                       </div>
                     </div>
                   </div>
@@ -801,7 +1122,13 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                 </div>
 
                 {/* Caption Post */}
-                <div className="px-4 py-2.5 text-xs leading-relaxed text-slate-800 dark:text-slate-200">
+                <div
+                  className={`px-4 whitespace-pre-line ${
+                    post.isTextOnly
+                      ? 'py-3.5 text-sm font-medium leading-relaxed text-slate-900 dark:text-slate-100'
+                      : 'py-2.5 text-xs leading-relaxed text-slate-800 dark:text-slate-200'
+                  }`}
+                >
                   {post.caption}
                 </div>
 
@@ -1033,7 +1360,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                   )}
                 </div>
 
-                {/* Kolom Komentar Inline + Special Comment Klien Dipin */}
+                {/* Kolom Komentar Inline + Special Comment Klien Dipin + Balas & Hapus */}
                 {isCommentsOpen && (
                   <div className="space-y-2 border-t border-slate-100 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/40">
                     {allComments.length > 0 && (
@@ -1041,31 +1368,78 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                         {allComments.map((c) => {
                           const isSpecial = c.is_client_special || /viewer|pengamat|klien/i.test(c.role);
                           const tagMeta = c.feedback_tag ? CLIENT_FEEDBACK_TAG_META[c.feedback_tag] : null;
+                          const canDelete =
+                            Boolean(currentUserId) &&
+                            (c.author_id === currentUserId || post.primaryItem.created_by === currentUserId);
+                          const cTime = formatRelativeTimeId(c.created_at);
                           return (
                             <div
-                              key={c.id}
+                              key={`${c.sourceMediaId}-${c.id}`}
                               className={`rounded-xl px-3 py-2 text-xs ${
                                 isSpecial
                                   ? 'border border-purple-300 bg-purple-50/80 dark:border-purple-700 dark:bg-purple-950/40'
-                                  : 'bg-white border border-slate-200/80 dark:border-slate-800 dark:bg-slate-900'
+                                  : 'border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900'
                               }`}
                             >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {isSpecial && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-purple-600 px-1.5 py-0.2 text-[9px] font-extrabold text-white">
-                                    <Pin className="h-2.5 w-2.5" />
-                                    TANGGAPAN KLIEN
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {isSpecial && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-purple-600 px-1.5 py-0.2 text-[9px] font-extrabold text-white">
+                                      <Pin className="h-2.5 w-2.5" />
+                                      TANGGAPAN KLIEN
+                                    </span>
+                                  )}
+                                  <span className="font-bold text-slate-900 dark:text-white">
+                                    {c.author_name}
                                   </span>
-                                )}
-                                <span className="font-bold text-slate-900 dark:text-white">
-                                  {c.author_name}
-                                </span>
-                                {tagMeta && (
-                                  <span className="rounded bg-slate-900/10 px-1.5 py-0.2 text-[10px] font-bold text-slate-800 dark:bg-white/10 dark:text-slate-200">
-                                    {tagMeta.label}
-                                  </span>
-                                )}
+                                  {c.role && !isSpecial && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[9px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                      {c.role}
+                                    </span>
+                                  )}
+                                  {tagMeta && (
+                                    <span className="rounded bg-slate-900/10 px-1.5 py-0.2 text-[10px] font-bold text-slate-800 dark:bg-white/10 dark:text-slate-200">
+                                      {tagMeta.label}
+                                    </span>
+                                  )}
+                                  {cTime && (
+                                    <span className="text-[10px] text-slate-400">{cTime}</span>
+                                  )}
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReplyTargets((prev) => ({
+                                        ...prev,
+                                        [post.postId]: { id: c.id, authorName: c.author_name },
+                                      }))
+                                    }
+                                    className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
+                                  >
+                                    Balas
+                                  </button>
+                                  {canDelete && (
+                                    <button
+                                      type="button"
+                                      disabled={reactingPostId === post.postId}
+                                      onClick={() => handleDeleteComment(post.postId, c.sourceMediaId, c.id)}
+                                      className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                                      title="Hapus komentar"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
+
+                              {c.reply_to_author && (
+                                <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 dark:text-blue-400">
+                                  <CornerDownRight className="h-2.5 w-2.5" />
+                                  <span>Membalas {c.reply_to_author}</span>
+                                </div>
+                              )}
                               <p className="mt-1 text-slate-700 dark:text-slate-200">{c.text}</p>
                             </div>
                           );
@@ -1097,6 +1471,22 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                       </div>
                     )}
 
+                    {replyTargets[post.postId] && (
+                      <div className="flex items-center justify-between rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                        <span className="inline-flex items-center gap-1">
+                          <CornerDownRight className="h-3 w-3" />
+                          Membalas {replyTargets[post.postId]?.authorName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReplyTargets((prev) => ({ ...prev, [post.postId]: null }))}
+                          className="rounded p-0.5 hover:bg-blue-100 dark:hover:bg-blue-900"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+
                     <form onSubmit={(e) => handleInlineComment(e, post)} className="flex items-center gap-1.5">
                       <input
                         type="text"
@@ -1105,7 +1495,9 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           setCommentDrafts((prev) => ({ ...prev, [post.postId]: e.target.value }))
                         }
                         placeholder={
-                          isClientViewer
+                          replyTargets[post.postId]
+                            ? `Tulis balasan untuk ${replyTargets[post.postId]?.authorName}...`
+                            : isClientViewer
                             ? 'Tulis Tanggapan Resmi Klien (otomatis dipin di atas)...'
                             : 'Tulis komentar...'
                         }
@@ -1430,6 +1822,73 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                         placeholder="Ceritakan progres lapangan hari ini..."
                         className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                       />
+                    </div>
+
+                    {/* Merasa... & Bersama... di Modal Unggah */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Merasa / Sedang... (Opsional)
+                        </label>
+                        <select
+                          value={feelingActivity}
+                          onChange={(e) => setFeelingActivity(e.target.value)}
+                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        >
+                          <option value="">— Tanpa suasana —</option>
+                          {FEELING_ACTIVITY_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.displayText}>
+                              {opt.emoji} {opt.prefix === 'sedang' ? `Sedang ${opt.label}` : `Merasa ${opt.label}`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Bersama... (Tandai Rekan)
+                        </label>
+                        <div className="mt-1 flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={tagInput}
+                            onChange={(e) => setTagInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddTaggedPerson(tagInput);
+                              }
+                            }}
+                            placeholder="Nama rekan lalu Enter..."
+                            className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddTaggedPerson(tagInput)}
+                            disabled={!tagInput.trim()}
+                            className="rounded-xl bg-blue-600 px-2.5 py-2 text-xs font-bold text-white disabled:opacity-40"
+                          >
+                            +
+                          </button>
+                        </div>
+                        {taggedPeople.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {taggedPeople.map((person) => (
+                              <span
+                                key={person}
+                                className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
+                              >
+                                {person}
+                                <button
+                                  type="button"
+                                  onClick={() => setTaggedPeople((prev) => prev.filter((p) => p !== person))}
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {uploadProgressText && (

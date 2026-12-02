@@ -611,7 +611,7 @@ export interface ProjectSchedule {
   updated_at?: string;
 }
 
-export type ProjectMediaType = 'PHOTO' | 'VIDEO' | 'PDF';
+export type ProjectMediaType = 'PHOTO' | 'VIDEO' | 'PDF' | 'TEXT';
 export type ProjectMediaVisibility = 'PROJECT_ONLY' | 'PORTFOLIO_CANDIDATE' | 'PORTFOLIO_VERIFIED';
 export type ProjectReelChannel = 'KOORDINASI' | 'RESMI';
 export type ProjectMediaReactionKey = 'mantap' | 'cepat' | 'k3_aman' | 'perlu_cek';
@@ -619,11 +619,14 @@ export type ClientFeedbackTag = 'OK' | 'PERBAIKAN' | 'KLARIFIKASI';
 
 export interface ProjectMediaComment {
   id: string;
+  author_id?: string;
   author_name: string;
   role: string;
   text: string;
   is_client_special?: boolean;
   feedback_tag?: ClientFeedbackTag | null;
+  reply_to_id?: string | null;
+  reply_to_author?: string | null;
   created_at: string;
 }
 
@@ -646,6 +649,8 @@ export interface ProjectMediaAsset {
   wbs_code?: string;
   daily_report_id?: string | null;
   post_group_id?: string | null;
+  feeling_activity?: string | null;
+  tagged_people?: string[];
   visibility: ProjectMediaVisibility;
   likes_count: number;
   reactions?: Partial<Record<ProjectMediaReactionKey, string[]>>;
