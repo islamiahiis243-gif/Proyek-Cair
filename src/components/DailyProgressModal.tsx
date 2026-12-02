@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Plus,
@@ -71,7 +71,7 @@ import {
   suggestNextDayNumber,
   summarizeMultiBoqWarehouseSync,
 } from '../lib/dailyProgressEngine';
-import { uploadReceiptFile } from '../lib/receiptStorage';
+import { getReceiptSignedUrl, uploadReceiptFile } from '../lib/receiptStorage';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
 import { evaluateScheduleProgress } from '../lib/scheduleEngine';
 
@@ -235,6 +235,22 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const [photoAttachments, setPhotoAttachments] = useState<DailyPhotoAttachment[]>(
     editingReport?.photo_attachments || prefillPhotos || []
   );
+  const [signedPhotoUrls, setSignedPhotoUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    const refreshUrls = async () => {
+      const next: Record<string, string> = {};
+      for (const ph of photoAttachments) {
+        next[ph.id] = await getReceiptSignedUrl(ph.url);
+      }
+      if (active) setSignedPhotoUrls(next);
+    };
+    if (photoAttachments.length > 0) refreshUrls();
+    return () => {
+      active = false;
+    };
+  }, [photoAttachments]);
 
   // Jawaban Ya/Tidak pada Kartu 3
   const [hasIssueToday, setHasIssueToday] = useState(Boolean(editingReport?.issues_logs?.length));
@@ -1260,6 +1276,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                       const albumPhotosForDate = projectMediaAssets.filter(
                         (a) =>
                           a.media_type === 'PHOTO' &&
+                          (a.reel_channel || 'RESMI') === 'RESMI' &&
                           a.media_date === reportDate &&
                           !photoAttachments.some((ph) => ph.url === a.media_url)
                       );
@@ -1304,7 +1321,11 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
                     {photoAttachments.map((ph, idx) => (
                       <div key={ph.id} className="relative h-20 overflow-hidden rounded-lg border border-slate-300 dark:border-slate-600">
-                        <img src={ph.url} alt={ph.caption} className="h-full w-full object-cover" />
+                        <img
+                          src={signedPhotoUrls[ph.id] || ph.url}
+                          alt={ph.caption}
+                          className="h-full w-full object-cover"
+                        />
                         <button
                           type="button"
                           onClick={() => setPhotoAttachments((prev) => prev.filter((_, i) => i !== idx))}

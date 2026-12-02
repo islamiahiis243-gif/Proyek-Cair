@@ -95,27 +95,37 @@ export const DailyProgressView: React.FC = () => {
     } catch {}
     return 'REPORTS';
   });
-  const [reelPlayerIndex, setReelPlayerIndex] = useState<number | null>(null);
+  const [activeReelKey, setActiveReelKey] = useState<string | null>(null);
   const [reelStripFilter, setReelStripFilter] = useState<'ALL' | 'RESMI' | 'KOORDINASI'>('ALL');
 
   const isViewerEarly = activeRole === 'Viewer/Pengamat';
-  const dailyReels = useMemo(
+  const allDailyReels = useMemo(
     () =>
       groupMediaIntoDailyReels(projectMediaAssets, dailyProgressReports, projectWeatherLogs, {
-        channelFilter: reelStripFilter,
+        channelFilter: 'ALL',
         isClientViewer: isViewerEarly,
       }),
-    [projectMediaAssets, dailyProgressReports, projectWeatherLogs, reelStripFilter, isViewerEarly]
+    [projectMediaAssets, dailyProgressReports, projectWeatherLogs, isViewerEarly]
   );
+  const dailyReels = useMemo(
+    () =>
+      reelStripFilter === 'ALL'
+        ? allDailyReels
+        : allDailyReels.filter((r) => r.channel === reelStripFilter),
+    [allDailyReels, reelStripFilter]
+  );
+  const totalClientReelFeedback = useMemo(
+    () => allDailyReels.reduce((s, r) => s + r.clientSpecialCount, 0),
+    [allDailyReels]
+  );
+  const activeReelIndex = useMemo(() => {
+    if (!activeReelKey) return null;
+    const idx = allDailyReels.findIndex((r) => r.key === activeReelKey);
+    return idx >= 0 ? idx : null;
+  }, [activeReelKey, allDailyReels]);
 
   const handleOpenReelByKey = (key: string) => {
-    const idx = dailyReels.findIndex((r) => r.key === key);
-    if (idx >= 0) {
-      setReelPlayerIndex(idx);
-    } else {
-      setReelStripFilter('ALL');
-      setReelPlayerIndex(0);
-    }
+    setActiveReelKey(key);
   };
   const [rainFormDate, setRainFormDate] = useState(() => getLocalDateIso());
   const [rainStart, setRainStart] = useState('07:00');
@@ -520,11 +530,11 @@ export const DailyProgressView: React.FC = () => {
             <p className="text-[11px] text-slate-500">Belum ada Reel pada kanal ini.</p>
           ) : (
             <div className="flex gap-2 overflow-x-auto pb-1">
-              {dailyReels.slice(0, 12).map((reel, idx) => (
+              {dailyReels.slice(0, 12).map((reel) => (
                 <button
                   key={reel.key}
                   type="button"
-                  onClick={() => setReelPlayerIndex(idx)}
+                  onClick={() => handleOpenReelByKey(reel.key)}
                   className={`group flex shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-all ${
                     reel.channel === 'RESMI'
                       ? 'border-emerald-200/80 bg-gradient-to-r from-emerald-50/70 to-teal-50/60 hover:border-emerald-400 dark:border-emerald-900/70 dark:from-emerald-950/35 dark:to-teal-950/25'
@@ -600,7 +610,19 @@ export const DailyProgressView: React.FC = () => {
             }`}
           >
             <Film className="h-3.5 w-3.5" />
-            <span>Album Media & Reel ({projectMediaAssets.length})</span>
+            <span>Feed & Reel ({projectMediaAssets.length})</span>
+            {totalClientReelFeedback > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  activeTab === 'MEDIA'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                }`}
+                title={`${totalClientReelFeedback} tanggapan resmi Klien di Feed & Reel`}
+              >
+                {totalClientReelFeedback}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -1298,14 +1320,14 @@ export const DailyProgressView: React.FC = () => {
       )}
 
       {/* Pemutar Reel Harian Layar Penuh */}
-      {reelPlayerIndex !== null && dailyReels.length > 0 && (
+      {activeReelIndex !== null && allDailyReels.length > 0 && (
         <DailyReelPlayerModal
-          reels={dailyReels}
-          initialReelIndex={reelPlayerIndex}
+          reels={allDailyReels}
+          initialReelIndex={activeReelIndex}
           projectName={tenantBranding.projectName}
           isClientViewer={isViewer}
           currentUserId={user.id || ''}
-          onClose={() => setReelPlayerIndex(null)}
+          onClose={() => setActiveReelKey(null)}
           onReact={reactProjectMedia}
           onMarkViewedByClient={markMediaViewedByClient}
         />

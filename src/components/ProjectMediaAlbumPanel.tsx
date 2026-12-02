@@ -126,7 +126,6 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   onNotify,
 }) => {
   const [channelFilter, setChannelFilter] = useState<'ALL' | ProjectReelChannel>('ALL');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | ProjectMediaType>('ALL');
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [qaStep, setQaStep] = useState<1 | 2>(1);
 
@@ -212,14 +211,21 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
 
   const quota = useMemo(() => computeProjectMediaQuota(assets), [assets]);
 
-  const feedPosts = useMemo(
+  const allVisiblePosts = useMemo(
     () =>
       groupMediaIntoFeedPosts(assets, dailyReports, weatherLogs, {
-        channelFilter,
-        typeFilter,
+        channelFilter: 'ALL',
         isClientViewer,
       }),
-    [assets, dailyReports, weatherLogs, channelFilter, typeFilter, isClientViewer]
+    [assets, dailyReports, weatherLogs, isClientViewer]
+  );
+
+  const feedPosts = useMemo(
+    () =>
+      channelFilter === 'ALL'
+        ? allVisiblePosts
+        : allVisiblePosts.filter((p) => p.channel === channelFilter),
+    [allVisiblePosts, channelFilter]
   );
 
   const dailyReels = useMemo(
@@ -599,8 +605,8 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     setOpenSharePostId(null);
   };
 
-  const resmiCount = feedPosts.filter((p) => p.channel === 'RESMI').length;
-  const koordCount = feedPosts.filter((p) => p.channel === 'KOORDINASI').length;
+  const resmiCount = allVisiblePosts.filter((p) => p.channel === 'RESMI').length;
+  const koordCount = allVisiblePosts.filter((p) => p.channel === 'KOORDINASI').length;
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -655,7 +661,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              { id: 'ALL', label: `Semua (${feedPosts.length})` },
+              { id: 'ALL', label: `Semua (${allVisiblePosts.length})` },
               { id: 'RESMI', label: `Reel Resmi (${resmiCount})` },
               ...(isClientViewer && koordCount === 0
                 ? []

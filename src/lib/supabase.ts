@@ -28,9 +28,6 @@ export function getSupabaseClient(): SupabaseClient {
 export function getStoredConfig(): SupabaseConfig {
   return { url: SUPABASE_URL || '', anonKey: SUPABASE_KEY || '', isConnected: Boolean(SUPABASE_URL && SUPABASE_KEY) };
 }
-export function saveStoredConfig(_config: SupabaseConfig): void {
-  // Runtime credentials are deployment environment variables, never browser localStorage.
-}
 export function getStoredUser(): UserProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_USER);
