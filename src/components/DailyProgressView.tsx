@@ -622,20 +622,36 @@ export const DailyProgressView: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('MEDIA')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
               activeTab === 'MEDIA'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                ? 'bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-white shadow-sm shadow-indigo-500/30'
+                : 'border border-indigo-400/50 bg-gradient-to-r from-indigo-50 to-fuchsia-50/70 text-indigo-700 hover:from-indigo-100 hover:to-fuchsia-100/80 dark:border-indigo-500/45 dark:from-indigo-950/70 dark:to-fuchsia-950/40 dark:text-indigo-200 dark:hover:border-indigo-400/70 dark:hover:from-indigo-900/70'
             }`}
           >
-            <Film className="h-3.5 w-3.5" />
-            <span>Feed & Reel ({projectMediaAssets.length})</span>
+            <Film
+              className={`h-3.5 w-3.5 ${
+                activeTab === 'MEDIA' ? 'text-white' : 'text-indigo-600 dark:text-fuchsia-300'
+              }`}
+            />
+            <span>Feed & Reel</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
+                activeTab === 'MEDIA'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-indigo-600/15 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200'
+              }`}
+            >
+              {projectMediaAssets.length}
+            </span>
+            {activeTab !== 'MEDIA' && projectMediaAssets.length > 0 && (
+              <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-500 dark:bg-fuchsia-400" />
+            )}
             {totalClientReelFeedback > 0 && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                   activeTab === 'MEDIA'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-purple-600 text-white'
                 }`}
                 title={`${totalClientReelFeedback} tanggapan resmi Klien di Feed & Reel`}
               >
