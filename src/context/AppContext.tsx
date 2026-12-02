@@ -2523,7 +2523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : params.jenis === 'GABUNGAN_PROYEK'
           ? 'BA-PROYEK'
           : 'BA-INV';
-      const docCode = `${prefix}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+      const docCode = `${prefix}-${getLocalDateIso().replace(/-/g, '')}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
       const issuedAt = new Date().toISOString();
       const resolvedAudience: DocumentAudiencePov =
         params.audience_pov ||
@@ -2715,7 +2715,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : newParams.jenis === 'GABUNGAN_PROYEK'
           ? 'BA-PROYEK-REV'
           : 'BA-INV-REV';
-      const newDocCode = `${prefix}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+      const newDocCode = `${prefix}-${getLocalDateIso().replace(/-/g, '')}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
       const issuedAt = new Date().toISOString();
       const oldDoc = documents.find((d) => d.db_id === docDbId || d.id === docDbId);
       const resolvedAudience: DocumentAudiencePov =

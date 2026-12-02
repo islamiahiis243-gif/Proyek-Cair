@@ -1,4 +1,5 @@
 import { CurrencyInput } from './CurrencyInput';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import React, { useState, useMemo, useCallback } from 'react';
 import {
   X,
@@ -191,7 +192,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     setReplaceReceiptNo(item.receiptNo !== 'Tanpa No. Seri' ? item.receiptNo : '');
     setReplaceStoreName(item.storeName);
     setReplaceStoreContact(item.storeContact || '');
-    setReplaceReceiptDate(item.receiptDate ? item.receiptDate.slice(0, 10) : new Date().toISOString().slice(0, 10));
+    setReplaceReceiptDate(item.receiptDate ? item.receiptDate.slice(0, 10) : getLocalDateIso());
     setReplacePhysicalTotal(item.totalPhysicalAmount > 0 ? item.totalPhysicalAmount.toString() : '');
     setReplaceFiles([]);
     setReplaceFilePreviews([]);
@@ -265,7 +266,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
           reference_no: replaceReceiptNo.trim() || 'Tanpa No. Seri',
           nama_toko: replaceStoreName.trim(),
           toko_kontak: replaceStoreContact.trim() || undefined,
-          tanggal_nota: replaceReceiptDate || new Date().toISOString().slice(0, 10),
+          tanggal_nota: replaceReceiptDate || getLocalDateIso(),
           total_nota_fisik: Number(replacePhysicalTotal) || replacingReceipt.totalPhysicalAmount,
           lampiran_nota_urls: uploadedUrls,
           receipt_scope: replacingReceipt.receiptScope || 'BELANJA_BARANG',

@@ -33,6 +33,7 @@ import { formatRupiah, formatDateTime } from '../lib/pdfGenerator';
 import { isClientProvidedRemark } from '../lib/stockMutationEngine';
 import { resolveEvalContext, evaluateBoqPos } from '../lib/boqExecutionEngine';
 import { isCashRowExcluded } from '../lib/cashflowEngine';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 
 interface DashboardViewProps {
   onOpenStockModal: (type?: 'MASUK' | 'KELUAR') => void;
@@ -765,7 +766,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span className="text-[9px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-900/60 text-sky-700 dark:text-sky-300">
                             {dailyProgressKpi.openClientRequestsCount > 0
                               ? `${dailyProgressKpi.openClientRequestsCount} Permohonan`
-                              : dailyProgressKpi.latestReportDate === new Date().toISOString().slice(0, 10)
+                              : dailyProgressKpi.latestReportDate === getLocalDateIso()
                               ? 'Sudah Lapor'
                               : 'Belum Lapor'}
                           </span>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import {
   X,
   Wallet,
@@ -46,7 +47,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
   onSuccessNotice,
   onComplete,
 }) => {
-  const [tanggal, setTanggal] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [tanggal, setTanggal] = useState<string>(() => getLocalDateIso());
   const [pic, setPic] = useState<string>(defaultPicName || '');
   const [paymentMethod, setPaymentMethod] = useState<MetodePembayaran>('TRANSFER');
   const [catatan, setCatatan] = useState<string>('');
@@ -56,7 +57,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
 
   useEffect(() => {
     if (!isOpen) return;
-    setTanggal(new Date().toISOString().slice(0, 10));
+    setTanggal(getLocalDateIso());
     setPic(defaultPicName || '');
     setPaymentMethod('TRANSFER');
     setCatatan('');

@@ -40,6 +40,7 @@ import {
   processAudioWithGemini,
   isGeminiAiAvailable
 } from '../lib/geminiService';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { formatRupiah } from '../lib/pdfGenerator';
 import { uploadReceiptFile } from '../lib/receiptStorage';
 
@@ -963,7 +964,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
           pic_penerima_penyerah: user?.name || 'Petugas Lapangan',
           harga_satuan_beli: data.pricePerUnit || (total && qty ? Math.round(total / qty) : itemToMutate.harga_satuan),
           total_nota_fisik: total,
-          tanggal: new Date().toISOString().split('T')[0],
+          tanggal: getLocalDateIso(),
           nomor_nota: invoiceNo,
           nama_toko: store,
           nama_item_aktual: itemToMutate.nama_barang,
@@ -986,7 +987,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
             kategori_keperluan: 'Material',
             untuk_apa: `Pelunasan belanja ${qty} ${unit} ${itemToMutate.nama_barang} dari ${store}`,
             pic: user?.name || 'Kasir Proyek',
-            tanggal: new Date().toISOString().split('T')[0],
+            tanggal: getLocalDateIso(),
             nomor_kuitansi: invoiceNo,
             nama_toko: store,
             source_module: 'MUTASI_BARANG',
@@ -1006,7 +1007,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
             kategori_keperluan: 'Panjar / Kasbon',
             untuk_apa: `Panjar pembelian ${qty} ${unit} ${itemToMutate.nama_barang} dari ${store}`,
             pic: user?.name || 'Petugas Lapangan',
-            tanggal: new Date().toISOString().split('T')[0],
+            tanggal: getLocalDateIso(),
             nomor_kuitansi: invoiceNo,
             nama_toko: store,
             source_module: 'MUTASI_BARANG',
@@ -1071,7 +1072,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
           pic_penerima_penyerah: user?.name || 'Mandor Lapangan',
           harga_satuan_beli: itemToMutate.harga_satuan,
           total_nota_fisik: itemToMutate.harga_satuan * qty,
-          tanggal: new Date().toISOString().split('T')[0],
+          tanggal: getLocalDateIso(),
           nama_item_aktual: itemToMutate.nama_barang,
           status_harga: 'TERCATAT',
           beban_biaya: 'PROYEK_BOQ',
@@ -1110,7 +1111,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
           kategori_keperluan: catKeperluan as any,
           untuk_apa: data.notes || `Pengeluaran ${catKeperluan} via Live AI`,
           pic: user?.name || 'Kasir Proyek',
-          tanggal: new Date().toISOString().split('T')[0],
+          tanggal: getLocalDateIso(),
           nomor_kuitansi: `KAS-AI-${Date.now().toString().slice(-6)}`,
           beban_biaya: 'KONTRAKTOR',
           status_bukti: receiptUrls.length > 0 ? 'TERLAMPIR' : 'BUKTI_MENYUSUL',

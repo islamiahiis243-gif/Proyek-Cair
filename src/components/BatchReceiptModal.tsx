@@ -1,4 +1,5 @@
 import { CurrencyInput } from './CurrencyInput';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { parseRupiahInput } from '../lib/numberFormat';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -80,7 +81,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   const [storeName, setStoreName] = useState<string>('');
   const [storeContact, setStoreContact] = useState<string>('');
   const [receiptNo, setReceiptNo] = useState<string>('');
-  const [receiptDate, setReceiptDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [receiptDate, setReceiptDate] = useState<string>(() => getLocalDateIso());
   const [physicalTotal, setPhysicalTotal] = useState<string>('');
 
   // Daftar Toko Langganan untuk Autocomplete
@@ -138,7 +139,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
       setStoreName(first.nama_toko || first.source_name || '');
       setStoreContact(first.toko_kontak || '');
       setReceiptNo(first.nomor_nota || first.nomor_surat_jalan || '');
-      setReceiptDate(first.tanggal_nota ? first.tanggal_nota.slice(0, 10) : new Date().toISOString().slice(0, 10));
+      setReceiptDate(first.tanggal_nota ? first.tanggal_nota.slice(0, 10) : getLocalDateIso());
 
       const initialIds = targetMutations.map((m) => m.id);
       setIncludedMutationIds(initialIds);
@@ -187,7 +188,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
     setStoreName(nota.storeName);
     setStoreContact(nota.storeContact || '');
     setReceiptNo(nota.receiptNo && nota.receiptNo !== 'Tanpa No. Seri' ? nota.receiptNo : '');
-    setReceiptDate(nota.receiptDate ? nota.receiptDate.slice(0, 10) : new Date().toISOString().slice(0, 10));
+    setReceiptDate(nota.receiptDate ? nota.receiptDate.slice(0, 10) : getLocalDateIso());
     setPhysicalTotal(nota.totalPhysicalAmount > 0 ? Number(nota.totalPhysicalAmount).toLocaleString('id-ID') : '');
     setSelectedFiles([]); // Nol upload baru
     setFilePreviews([]);

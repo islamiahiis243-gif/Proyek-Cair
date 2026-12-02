@@ -27,6 +27,7 @@ import {
 } from '../lib/massActionEngine';
 import { QuantityInput } from './QuantityInput';
 import { CurrencyInput } from './CurrencyInput';
+import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { formatRupiah } from '../lib/pdfGenerator';
 
 export interface MassStockMutationModalProps {
@@ -67,7 +68,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
   const [includeFullBoqIn, setIncludeFullBoqIn] = useState<boolean>(false);
 
   // Header bersama (1 Surat Jalan / 1 Bon Lapangan)
-  const [tanggal, setTanggal] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [tanggal, setTanggal] = useState<string>(() => getLocalDateIso());
   const [pic, setPic] = useState<string>(defaultPicName || '');
   const [asalBarang, setAsalBarang] = useState<AsalBarang>('KONTRAKTOR');
   const [namaToko, setNamaToko] = useState<string>('');
@@ -99,7 +100,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
       mode === 'MASUK' && needMoreCount > 0 ? selectedMaterials.length - needMoreCount : 0
     );
     setAllAlreadyFullIn(mode === 'MASUK' && selectedMaterials.length > 0 && needMoreCount === 0);
-    setTanggal(new Date().toISOString().slice(0, 10));
+    setTanggal(getLocalDateIso());
     setPic(defaultPicName || '');
     setAsalBarang(
       initial.length > 0 && initial.every((r) => r.isJatahKlienDominant) ? 'KLIEN' : 'KONTRAKTOR'
