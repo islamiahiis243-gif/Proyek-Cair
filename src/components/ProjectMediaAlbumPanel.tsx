@@ -203,27 +203,53 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     }
   }, [isRecording]);
 
-  // Signed URL cache
+  // Signed URL cache (otomatis refresh saat tab bangun dari tidur / >1 jam)
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const retriedMediaRef = useRef<Set<string>>(new Set());
+
+  const loadFreshSignedUrls = async (forceRefresh = false) => {
+    const target = assets.filter((a) => a.media_type !== 'TEXT' && Boolean(a.storage_path || a.media_url)).slice(0, 80);
+    if (target.length === 0) return;
+    const pairs = await Promise.all(
+      target.map(
+        async (a) => [a.id, await getReceiptSignedUrl(a.storage_path || a.media_url, 3600, forceRefresh)] as const
+      )
+    );
+    setSignedUrls((prev) => {
+      const next = { ...prev };
+      for (const [id, url] of pairs) {
+        if (url) next[id] = url;
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
-    let active = true;
-    const loadUrls = async () => {
-      const target = assets.filter((a) => a.media_type !== 'TEXT' && Boolean(a.media_url)).slice(0, 80);
-      const pairs = await Promise.all(
-        target.map(async (a) => [a.id, await getReceiptSignedUrl(a.media_url)] as const)
-      );
-      if (active) {
-        const next: Record<string, string> = {};
-        for (const [id, url] of pairs) next[id] = url;
-        setSignedUrls(next);
+    retriedMediaRef.current.clear();
+    if (assets.length > 0) {
+      loadFreshSignedUrls(false);
+    }
+  }, [assets]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && assets.length > 0) {
+        retriedMediaRef.current.clear();
+        loadFreshSignedUrls(false);
       }
     };
-    if (assets.length > 0) loadUrls();
-    return () => {
-      active = false;
-    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [assets]);
+
+  const handleMediaLoadError = async (media: ProjectMediaAsset) => {
+    if (retriedMediaRef.current.has(media.id)) return;
+    retriedMediaRef.current.add(media.id);
+    const fresh = await getReceiptSignedUrl(media.storage_path || media.media_url, 3600, true);
+    if (fresh) {
+      setSignedUrls((prev) => ({ ...prev, [media.id]: fresh }));
+    }
+  };
 
   const stopCameraTracks = () => {
     if (recordTimerRef.current) {
@@ -1236,7 +1262,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                     }`}
                   >
                     {visualItems.slice(0, 4).map((media, idx) => {
-                      const url = signedUrls[media.id] || media.media_url;
+                      const url = signedUrls[media.id] || '';
                       const isSpanTwo = visualItems.length === 3 && idx === 0;
                       const extraCount = idx === 3 && visualItems.length > 4 ? visualItems.length - 4 : 0;
                       return (
@@ -1252,11 +1278,16 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                               : 'h-44 sm:h-52'
                           }`}
                         >
-                          {media.media_type === 'PHOTO' ? (
+                          {!url ? (
+                            <div className="flex h-48 w-full animate-pulse items-center justify-center bg-slate-800 text-[11px] text-slate-400">
+                              Memuat media...
+                            </div>
+                          ) : media.media_type === 'PHOTO' ? (
                             <img
                               src={url}
                               alt={media.caption}
                               loading="lazy"
+                              onError={() => handleMediaLoadError(media)}
                               className="h-full w-full object-cover transition-transform duration-200 hover:scale-[1.02]"
                             />
                           ) : (
@@ -1266,6 +1297,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                 muted
                                 playsInline
                                 preload="metadata"
+                                onError={() => handleMediaLoadError(media)}
                                 className="h-full w-full object-cover"
                               />
                               <div className="absolute inset-0 flex items-center justify-center bg-black/35">

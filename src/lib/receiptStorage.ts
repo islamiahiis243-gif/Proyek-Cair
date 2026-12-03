@@ -175,17 +175,52 @@ export async function uploadReceiptFile(
   return await fileToBase64(compressedFallback);
 }
 
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
 /**
- * Dapatkan Signed URL bertempo (default 1 jam / 3600 detik) untuk berkas bukti nota pada bucket privat 'receipts'
+ * Memeriksa apakah Signed URL Supabase Storage masih valid (belum kedaluwarsa)
+ * dengan membaca klaim `exp` pada JWT query `?token=...`.
  */
-export async function getReceiptSignedUrl(rawUrlOrPath: string, expiresInSeconds = 3600): Promise<string> {
+export function isSignedUrlStillValid(rawUrl: string, minRemainingSec = 300): boolean {
+  if (!rawUrl || !rawUrl.includes('/object/sign/receipts/')) return false;
+  try {
+    const qIdx = rawUrl.indexOf('?');
+    if (qIdx === -1) return false;
+    const params = new URLSearchParams(rawUrl.slice(qIdx + 1));
+    const token = params.get('token');
+    if (!token) return false;
+    const parts = token.split('.');
+    if (parts.length < 2) return false;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const jsonStr =
+      typeof atob === 'function'
+        ? atob(b64 + pad)
+        : Buffer.from(b64 + pad, 'base64').toString('utf8');
+    const payload = JSON.parse(jsonStr);
+    if (typeof payload?.exp !== 'number') return false;
+    return payload.exp * 1000 > Date.now() + minRemainingSec * 1000;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Dapatkan Signed URL bertempo (default 1 jam / 3600 detik) untuk berkas bukti nota/media pada bucket privat 'receipts'.
+ * Otomatis membuat ulang Signed URL jika token sebelumnya sudah kedaluwarsa (mis. tab/foto dibuka lagi keesokan hari).
+ */
+export async function getReceiptSignedUrl(
+  rawUrlOrPath: string,
+  expiresInSeconds = 3600,
+  forceRefresh = false
+): Promise<string> {
   if (!rawUrlOrPath) return '';
   // Data URL / blob URL lokal tidak memerlukan signed URL
   if (rawUrlOrPath.startsWith('data:') || rawUrlOrPath.startsWith('blob:')) {
     return rawUrlOrPath;
   }
-  // Jika sudah merupakan signed URL yang masih valid
-  if (rawUrlOrPath.includes('/object/sign/receipts/')) {
+  // Jika sudah merupakan signed URL yang MASIH VALID (sisa > 5 menit) dan tidak dipaksa refresh
+  if (!forceRefresh && rawUrlOrPath.includes('/object/sign/receipts/') && isSignedUrlStillValid(rawUrlOrPath)) {
     return rawUrlOrPath;
   }
   // URL eksternal di luar Supabase receipts
@@ -218,11 +253,20 @@ export async function getReceiptSignedUrl(rawUrlOrPath: string, expiresInSeconds
     if (!storagePath) return rawUrlOrPath;
     storagePath = decodeURIComponent(storagePath);
 
+    const cached = signedUrlCache.get(storagePath);
+    if (!forceRefresh && cached && cached.expiresAt > Date.now() + 300_000) {
+      return cached.url;
+    }
+
     const { data, error } = await client.storage
       .from('receipts')
       .createSignedUrl(storagePath, expiresInSeconds);
 
     if (!error && data?.signedUrl) {
+      signedUrlCache.set(storagePath, {
+        url: data.signedUrl,
+        expiresAt: Date.now() + expiresInSeconds * 1000,
+      });
       return data.signedUrl;
     }
   } catch (err) {

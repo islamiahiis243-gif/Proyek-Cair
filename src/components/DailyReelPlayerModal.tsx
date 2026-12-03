@@ -112,20 +112,28 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
     onMarkViewedByClient(unviewedIds);
   }, [isClientViewer, currentReel?.key]);
 
+  const retriedIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     let active = true;
     setProgress(0);
-    if (!currentItem) {
-      setResolvedUrl('');
-      return;
-    }
-    getReceiptSignedUrl(currentItem.media_url).then((url) => {
+    setResolvedUrl('');
+    retriedIdRef.current = null;
+    if (!currentItem) return;
+    getReceiptSignedUrl(currentItem.storage_path || currentItem.media_url).then((url) => {
       if (active) setResolvedUrl(url || currentItem.media_url);
     });
     return () => {
       active = false;
     };
-  }, [currentItem?.id, currentItem?.media_url]);
+  }, [currentItem?.id, currentItem?.storage_path, currentItem?.media_url]);
+
+  const handleReelMediaError = async () => {
+    if (!currentItem || retriedIdRef.current === currentItem.id) return;
+    retriedIdRef.current = currentItem.id;
+    const fresh = await getReceiptSignedUrl(currentItem.storage_path || currentItem.media_url, 3600, true);
+    if (fresh) setResolvedUrl(fresh);
+  };
 
   const goNext = () => {
     if (!currentReel) return;
@@ -374,30 +382,38 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
 
         {/* Media Canvas */}
         <div className="relative flex flex-1 items-center justify-center bg-black">
-          {currentItem.media_type === 'PHOTO' && (
-            <img
-              src={resolvedUrl || currentItem.media_url}
-              alt={currentItem.caption || 'Foto progres proyek'}
-              className="max-h-full max-w-full object-contain"
-            />
-          )}
+          {currentItem.media_type === 'PHOTO' &&
+            (resolvedUrl ? (
+              <img
+                src={resolvedUrl}
+                alt={currentItem.caption || 'Foto progres proyek'}
+                onError={handleReelMediaError}
+                className="max-h-full max-w-full object-contain"
+              />
+            ) : (
+              <div className="text-xs text-slate-400">Memuat foto...</div>
+            ))}
 
-          {currentItem.media_type === 'VIDEO' && (
-            <video
-              key={currentItem.id}
-              src={resolvedUrl || currentItem.media_url}
-              autoPlay
-              playsInline
-              muted={muted}
-              controls={paused}
-              onTimeUpdate={(e) => {
-                const v = e.currentTarget;
-                if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100);
-              }}
-              onEnded={() => goNextRef.current()}
-              className="max-h-full max-w-full object-contain"
-            />
-          )}
+          {currentItem.media_type === 'VIDEO' &&
+            (resolvedUrl ? (
+              <video
+                key={currentItem.id}
+                src={resolvedUrl}
+                autoPlay
+                playsInline
+                muted={muted}
+                controls={paused}
+                onError={handleReelMediaError}
+                onTimeUpdate={(e) => {
+                  const v = e.currentTarget;
+                  if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100);
+                }}
+                onEnded={() => goNextRef.current()}
+                className="max-h-full max-w-full object-contain"
+              />
+            ) : (
+              <div className="text-xs text-slate-400">Memuat video...</div>
+            ))}
 
           {currentItem.media_type === 'PDF' && (
             <div className="mx-6 flex flex-col items-center rounded-2xl border border-slate-700 bg-slate-800/90 p-6 text-center">

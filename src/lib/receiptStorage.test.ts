@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSafeReceiptFields, buildProjectReceiptAlbum, getReceiptSignedUrl } from './receiptStorage';
+import {
+  buildSafeReceiptFields,
+  buildProjectReceiptAlbum,
+  getReceiptSignedUrl,
+  isSignedUrlStillValid,
+} from './receiptStorage';
 import { MutasiBarang, MutasiKas, ProjectReceipt } from '../types';
 
 test('buildSafeReceiptFields enforces non-null fallbacks for empty cash receipt metadata', () => {
@@ -346,4 +351,22 @@ test('getReceiptSignedUrl handles empty, data URLs, blobs, presigned, and extern
   // 5. External URL
   const external = 'https://example.com/receipt.jpg';
   assert.equal(await getReceiptSignedUrl(external), external);
+});
+
+test('isSignedUrlStillValid detects expired vs unexpired Supabase Storage JWT tokens accurately', () => {
+  const makeJwt = (expSec: number) => {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ url: 'receipts/p1/a.webp', exp: expSec })).toString('base64url');
+    return `${header}.${payload}.sig`;
+  };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const validUrl = `https://x.supabase.co/storage/v1/object/sign/receipts/p1/a.webp?token=${makeJwt(nowSec + 3600)}`;
+  const expiredUrl = `https://x.supabase.co/storage/v1/object/sign/receipts/p1/a.webp?token=${makeJwt(nowSec - 18000)}`;
+  const almostExpiredUrl = `https://x.supabase.co/storage/v1/object/sign/receipts/p1/a.webp?token=${makeJwt(nowSec + 60)}`;
+  const badTokenUrl = 'https://x.supabase.co/storage/v1/object/sign/receipts/p1/a.webp?token=not-a-jwt';
+
+  assert.equal(isSignedUrlStillValid(validUrl), true);
+  assert.equal(isSignedUrlStillValid(expiredUrl), false);
+  assert.equal(isSignedUrlStillValid(almostExpiredUrl), false);
+  assert.equal(isSignedUrlStillValid(badTokenUrl), false);
 });
