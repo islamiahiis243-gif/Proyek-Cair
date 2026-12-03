@@ -148,7 +148,6 @@ export async function uploadReceiptFile(
         });
 
       if (!error && data) {
-        // Coba buat signed URL (1 jam) terlebih dahulu karena bucket receipts adalah privat
         const { data: signedData } = await client.storage
           .from('receipts')
           .createSignedUrl(filePath, 3600);
@@ -164,15 +163,14 @@ export async function uploadReceiptFile(
         if (pubData?.publicUrl) {
           return pubData.publicUrl;
         }
+      } else if (error) {
+        throw new Error(`Gagal mengunggah bukti nota ke cloud: ${error.message}`);
       }
     }
-  } catch (err) {
-    console.warn('Gagal unggah ke storage cloud, beralih ke penyimpanan lokal terkompresi:', err);
+    throw new Error('Koneksi penyimpanan cloud Supabase belum tersedia. Periksa internet lalu coba lagi.');
+  } catch (err: any) {
+    throw new Error(err?.message || 'Gagal mengunggah bukti nota ke cloud. Periksa koneksi internet lalu coba lagi.');
   }
-
-  // Fallback ke Base64 lokal terkompresi
-  const compressedFallback = isPdf ? file : await compressReceiptImage(file, 1200, 0.7);
-  return await fileToBase64(compressedFallback);
 }
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();

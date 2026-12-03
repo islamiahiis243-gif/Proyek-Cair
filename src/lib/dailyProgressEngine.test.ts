@@ -374,10 +374,10 @@ test('10. deriveOverallStatusFromFacts menurunkan status otomatis dari fakta tan
   );
 });
 
-test('11. extractDailyWeatherLogsForDate menarik otomatis catatan hujan per tanggal atau default Cerah', () => {
+test('11. extractDailyWeatherLogsForDate menarik otomatis catatan hujan per tanggal tanpa data Cerah palsu', () => {
   const emptyDay = extractDailyWeatherLogsForDate([], '2026-12-02');
   assert.equal(emptyDay.rainEventCount, 0);
-  assert.equal(emptyDay.entries[0].kondisi, 'CERAH');
+  assert.equal(emptyDay.entries.length, 0);
 
   const rainyDay = extractDailyWeatherLogsForDate(
     [

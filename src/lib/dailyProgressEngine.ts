@@ -831,16 +831,7 @@ export function extractDailyWeatherLogsForDate(
 
   if (matched.length === 0) {
     return {
-      entries: [
-        {
-          id: `wx-auto-${targetDate}`,
-          rentang_jam: '07:00 - 17:00',
-          kondisi: 'CERAH',
-          dampak: 'NORMAL',
-          durasi_henti_menit: 0,
-          catatan: 'Tidak ada catatan hujan pada tanggal ini.',
-        },
-      ],
+      entries: [],
       totalStopMinutes: 0,
       rainEventCount: 0,
     };

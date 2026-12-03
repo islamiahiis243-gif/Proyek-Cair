@@ -905,15 +905,11 @@ export const LiveVoiceAssistantModal: React.FC = () => {
       // Unggah foto nota jika ada lampiran berkas / kamera
       let uploadedReceiptUrl: string | undefined = undefined;
       if (attachedFile) {
-        try {
-          uploadedReceiptUrl = await uploadReceiptFile(
-            attachedFile,
-            activeProject?.id || 'proyek_cair',
-            data.storeName || 'nota_ai'
-          );
-        } catch (uploadErr) {
-          console.warn('Gagal unggah foto nota ke Supabase Storage, menggunakan offline data fallback:', uploadErr);
-        }
+        uploadedReceiptUrl = await uploadReceiptFile(
+          attachedFile,
+          activeProject?.id || 'proyek_cair',
+          data.storeName || 'nota_ai'
+        );
       }
       const receiptUrls = uploadedReceiptUrl ? [uploadedReceiptUrl] : [];
 

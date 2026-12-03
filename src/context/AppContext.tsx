@@ -432,16 +432,10 @@ export function computeItemStatus(stok: number, minStok: number, hasHistory = tr
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeContext, setActiveContext] = useState<ActiveContext | null>(null);
   const [activeWorkspaceId, setActiveWorkspaceIdState] = useState(
-    () =>
-      localStorage.getItem('proyek_cair_active_workspace') ||
-      localStorage.getItem('udu_active_workspace') ||
-      ''
+    () => localStorage.getItem('proyek_cair_active_workspace') || ''
   );
   const [activeProjectId, setActiveProjectIdState] = useState(
-    () =>
-      localStorage.getItem('proyek_cair_active_project') ||
-      localStorage.getItem('udu_active_project') ||
-      ''
+    () => localStorage.getItem('proyek_cair_active_project') || ''
   );
   const [user, setUser] = useState<UserProfile>(() => getStoredUser());
   const [supabaseConfig] = useState<SupabaseConfig>(() => getStoredConfig());
@@ -534,16 +528,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Wewenang Dinamis: Menggabungkan wewenang standar peran + wewenang kustom yang diberikan CSA via RFIN-B
   const rolePermissions = useMemo<RolePermissions>(() => {
     const base = getRolePermissions(activeRole);
-    const projectCustom = activeProject?.custom_permissions;
-    let localCustom: any = null;
-    try {
-      if (typeof window !== 'undefined' && activeProject?.id) {
-        const stored = localStorage.getItem(`pc_project_custom_perms_${activeProject.id}`);
-        if (stored) localCustom = JSON.parse(stored);
-      }
-    } catch {}
-
-    const custom = projectCustom || localCustom;
+    const custom = activeProject?.custom_permissions;
     if (custom && typeof custom === 'object') {
       return {
         canRead: true,
@@ -556,25 +541,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
     return base;
-  }, [activeRole, activeProject?.id, activeProject?.custom_permissions]);
+  }, [activeRole, activeProject?.custom_permissions]);
 
   const setActiveWorkspaceId = (id: string) => {
     setActiveWorkspaceIdState(prev => {
       if (prev !== id) {
         setActiveProjectIdState('');
         localStorage.removeItem('proyek_cair_active_project');
-        localStorage.removeItem('udu_active_project');
       }
       return id;
     });
     localStorage.setItem('proyek_cair_active_workspace', id);
-    localStorage.removeItem('udu_active_workspace');
   };
 
   const setActiveProjectId = (id: string) => {
     setActiveProjectIdState(id);
     localStorage.setItem('proyek_cair_active_project', id);
-    localStorage.removeItem('udu_active_project');
   };
 
   const refreshActiveContext = async () => {

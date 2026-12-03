@@ -369,16 +369,6 @@ export const RfinBInvitationPanel: React.FC<{
         console.warn('Gagal update snapshot rfin_tokens:', snapErr);
       }
 
-      // 4. Simpan ke local storage agar context aktif langsung mengenali wewenang kustom
-      try {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(`pc_rfin_b_custom_perms_${code}`, JSON.stringify(customPermissions));
-          for (const pid of selectedProjectIds) {
-            localStorage.setItem(`pc_project_custom_perms_${pid}`, JSON.stringify(customPermissions));
-          }
-        }
-      } catch {}
-
       setIssuedCode(code);
       setNotice(`Kode RFIN-B berhasil diterbitkan untuk ${email}!`);
       setEmail('');

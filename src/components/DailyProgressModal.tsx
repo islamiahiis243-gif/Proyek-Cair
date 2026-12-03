@@ -2117,18 +2117,24 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     )}
                   </div>
                   <div className="mt-1.5 space-y-1 text-[11px] text-slate-700 dark:text-slate-300">
-                    {effectiveWeatherLogs.map((wx) => (
-                      <div key={wx.id} className="flex justify-between gap-2">
-                        <span>{wx.rentang_jam} · {WEATHER_CONDITION_LABEL[wx.kondisi]}</span>
-                        <span className="font-semibold">
-                          {wx.dampak === 'HENTI_KERJA'
-                            ? `Henti ${wx.durasi_henti_menit || 0} mnt`
-                            : wx.id.startsWith('wx-issue-')
-                            ? 'Kendala Hujan'
-                            : 'Normal'}
-                        </span>
-                      </div>
-                    ))}
+                    {effectiveWeatherLogs.length === 0 ? (
+                      <p className="text-slate-500 dark:text-slate-400">
+                        Belum ada catatan hujan/cuaca pada tanggal ini.
+                      </p>
+                    ) : (
+                      effectiveWeatherLogs.map((wx) => (
+                        <div key={wx.id} className="flex justify-between gap-2">
+                          <span>{wx.rentang_jam} · {WEATHER_CONDITION_LABEL[wx.kondisi]}</span>
+                          <span className="font-semibold">
+                            {wx.dampak === 'HENTI_KERJA'
+                              ? `Henti ${wx.durasi_henti_menit || 0} mnt`
+                              : wx.id.startsWith('wx-issue-')
+                              ? 'Kendala Hujan'
+                              : 'Normal'}
+                          </span>
+                        </div>
+                      ))
+                    )}
                   </div>
                   {quickRainOpen && !readOnly && onAddManualWeatherLog && (
                     <div className="mt-2 space-y-1.5 border-t border-sky-500/20 pt-2">

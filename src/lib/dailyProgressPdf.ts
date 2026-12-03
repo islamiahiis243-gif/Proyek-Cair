@@ -370,7 +370,7 @@ export async function generateDailyProgressPDF(
             : 'Kerja Normal',
           w.catatan || '-',
         ])
-      : [['07:00 - 17:00', 'Cerah', 'Kerja Normal', '-']];
+      : [['-', 'Belum ada catatan cuaca/hujan', '-', '-']];
 
   autoTable(doc, {
     startY: y,
