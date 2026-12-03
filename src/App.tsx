@@ -84,81 +84,86 @@ const MainApp: React.FC = () => {
           <NotificationBanner />
 
           <Suspense fallback={<ViewFallback />}>
-            {/* Landing Page & Monetisasi Modular (Dapat Diakses dari Mana Saja) */}
+            {/* Landing Page & Portal Verifikasi (Dapat Diakses dari Mode Mana Saja) */}
             {currentView === 'landing' && <LandingPageView />}
+            {currentView === 'verification' && <VerificationPortal />}
 
             {/* Mode PSA */}
-            {currentView !== 'landing' && appMode === 'PSA' && <PlatformConsole />}
+            {currentView !== 'landing' && currentView !== 'verification' && appMode === 'PSA' && <PlatformConsole />}
 
             {/* Mode CSA */}
-            {currentView !== 'landing' && appMode === 'CSA' && <CompanyConsole />}
+            {currentView !== 'landing' && currentView !== 'verification' && appMode === 'CSA' && <CompanyConsole />}
 
             {/* Mode Personal */}
-            {currentView !== 'landing' && appMode === 'PERSONAL' && (
+            {currentView !== 'landing' && currentView !== 'verification' && appMode === 'PERSONAL' && (
               <>
-                {currentView === 'dashboard' && <PersonalDashboardView />}
-                {currentView === 'rfin-a-request' && <RfinARequestView />}
-                {currentView === 'rfin-b-input' && <RfinBInputView />}
-                {currentView === 'reports' && <ReportsView />}
-                {currentView === 'verification' && <VerificationPortal />}
-                {currentView === 'settings' && <SettingsView />}
+                {currentView === 'rfin-a-request' ? (
+                  <RfinARequestView />
+                ) : currentView === 'rfin-b-input' ? (
+                  <RfinBInputView />
+                ) : currentView === 'reports' ? (
+                  <ReportsView />
+                ) : currentView === 'settings' ? (
+                  <SettingsView />
+                ) : (
+                  <PersonalDashboardView />
+                )}
               </>
             )}
 
-            {/* Mode Impersonate (Operasional 2 Modul Inti: Mutasi Barang & Mutasi Dana) */}
-            {currentView !== 'landing' && appMode === 'IMPERSONATE' && (
+            {/* Mode Impersonate (Operasional Modul Proyek — dengan Fallback Aman Anti Blank-Screen) */}
+            {currentView !== 'landing' && currentView !== 'verification' && appMode === 'IMPERSONATE' && (
               <>
-                {currentView === 'dashboard' && (
-                  <DashboardView
-                    onOpenStockModal={handleOpenStockModal}
-                    onOpenCashModal={handleOpenCashModal}
-                  />
-                )}
-                {currentView === 'rfin-b-input' && <RfinBInputView />}
-                {currentView === 'inventory' && (
+                {currentView === 'rfin-b-input' ? (
+                  <RfinBInputView />
+                ) : currentView === 'rfin-a-request' ? (
+                  <RfinARequestView />
+                ) : currentView === 'inventory' ? (
                   <InventoryView
                     onQuickMutate={(item, type) => handleOpenStockModal(type, item)}
                     canMutate={true}
                   />
-                )}
-                {currentView === 'stock-mutations' && (
+                ) : currentView === 'stock-mutations' ? (
                   <StockMutationView
                     isModalOpen={isStockModalOpen}
                     setIsModalOpen={setIsStockModalOpen}
                     preselectedItem={preselectedStockItem}
                     preselectedType={preselectedStockType}
                   />
-                )}
-                {currentView === 'cashflow' && hasFinancialAccess && (
+                ) : currentView === 'cashflow' && hasFinancialAccess ? (
                   <CashflowView
                     isModalOpen={isCashModalOpen}
                     setIsModalOpen={setIsCashModalOpen}
                     defaultType={preselectedCashType}
                   />
-                )}
-                {currentView === 'cashflow' && !hasFinancialAccess && (
+                ) : currentView === 'cashflow' && !hasFinancialAccess ? (
                   <StockMutationView
                     isModalOpen={isStockModalOpen}
                     setIsModalOpen={setIsStockModalOpen}
                     preselectedItem={preselectedStockItem}
                     preselectedType={preselectedStockType}
                   />
-                )}
-                {currentView === 'procurement' && hasFinancialAccess && (
+                ) : currentView === 'procurement' && hasFinancialAccess ? (
                   <ProcurementView />
-                )}
-                {currentView === 'procurement' && !hasFinancialAccess && (
+                ) : currentView === 'procurement' && !hasFinancialAccess ? (
                   <StockMutationView
                     isModalOpen={isStockModalOpen}
                     setIsModalOpen={setIsStockModalOpen}
                     preselectedItem={preselectedStockItem}
                     preselectedType={preselectedStockType}
                   />
+                ) : currentView === 'daily-progress' ? (
+                  <DailyProgressView />
+                ) : currentView === 'reports' ? (
+                  <ReportsView />
+                ) : currentView === 'settings' ? (
+                  <SettingsView />
+                ) : (
+                  <DashboardView
+                    onOpenStockModal={handleOpenStockModal}
+                    onOpenCashModal={handleOpenCashModal}
+                  />
                 )}
-                {currentView === 'daily-progress' && <DailyProgressView />}
-                {currentView === 'reports' && <ReportsView />}
-                {currentView === 'verification' && <VerificationPortal />}
-                {currentView === 'settings' && <SettingsView />}
               </>
             )}
           </Suspense>

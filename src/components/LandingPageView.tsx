@@ -1218,12 +1218,16 @@ export const LandingPageView: React.FC = () => {
   }, [setAppMode, setCurrentView]);
 
   const handleGoToRfinB = useCallback(() => {
+    if (appMode === 'PSA' || appMode === 'CSA') {
+      setAppMode('PERSONAL');
+    }
     setCurrentView('rfin-b-input');
-  }, [setCurrentView]);
+  }, [appMode, setAppMode, setCurrentView]);
 
   const handleGoToRfinA = useCallback(() => {
+    setAppMode('PERSONAL');
     setCurrentView('rfin-a-request');
-  }, [setCurrentView]);
+  }, [setAppMode, setCurrentView]);
 
   const handleSelectModuleView = useCallback((view: any) => {
     setAppMode('IMPERSONATE');
