@@ -196,7 +196,11 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
     return scored.slice(0, 6).map((x) => x.ci);
   }, [hasTypedSearch, trimmedQuery, existingCustomItems, answers.mutationType]);
 
-  const processed = useMemo(() => buildStockMutationPayload(answers, providerLabels), [answers, providerLabels]);
+  const processedPayloads = useMemo(
+    () => buildStockMutationPayloads(answers, providerLabels),
+    [answers, providerLabels]
+  );
+  const processed = processedPayloads[0] || buildStockMutationPayload(answers, providerLabels);
 
   // Deteksi Cerdas Harga Pembelian Terakhir untuk Membantu Clerk Lapangan
   const lastPurchaseInfo = useMemo(() => {
@@ -367,12 +371,18 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
     setStepError(null);
     try {
       const finalItems = buildStockMutationPayloads(answers, providerLabels);
+      let savedCount = 0;
       for (const item of finalItems) {
         const res = await onSubmitPayload(item.payload);
         if (!res.success) {
-          setStepError(res.message);
+          setStepError(
+            savedCount > 0
+              ? `Sebagian (${savedCount}/${finalItems.length}) tersimpan, namun baris berikutnya gagal: ${res.message}`
+              : res.message
+          );
           return;
         }
+        savedCount++;
       }
       const primarySummary = finalItems[0].summary;
       const splitLabel = finalItems.length > 1 ? ` (${finalItems.length} bidang/alokasi paralel)` : '';
@@ -1557,7 +1567,9 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                     {processed.summary.itemName}
                   </span>
                   <span className={`px-3 py-1 rounded-full text-xs font-bold ${theme.badgeClass}`}>
-                    {processed.summary.ruleBadge}
+                    {processedPayloads.length > 1
+                      ? `📦 Alokasi Paralel (${processedPayloads.length} Bidang)`
+                      : processed.summary.ruleBadge}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-6">
@@ -1593,7 +1605,7 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                       {processed.summary.detailValue}
                     </div>
                   </div>
-                  {processed.summary.extraLabel && (
+                  {processed.summary.extraLabel && processedPayloads.length <= 1 && (
                     <div>
                       <div className="text-[11px] uppercase font-bold text-slate-600 dark:text-slate-300">
                         {processed.summary.extraLabel}
@@ -1603,35 +1615,31 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                       </div>
                     </div>
                   )}
-                  {(() => {
-                    const splitPreview = buildStockMutationPayloads(answers, providerLabels);
-                    if (splitPreview.length <= 1 && !splitPreview[0]?.payload.is_non_boq) return null;
-                    return (
-                      <div className="sm:col-span-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-800 dark:bg-indigo-950/30">
-                        <div className="text-[11px] uppercase font-bold text-indigo-700 dark:text-indigo-300 mb-1.5">
-                          Rincian Alokasi Pemakaian ({splitPreview.length} Baris)
-                        </div>
-                        <div className="space-y-1">
-                          {splitPreview.map((sp, idx) => (
-                            <div
-                              key={idx}
-                              className="flex items-center justify-between gap-2 text-xs"
-                            >
-                              <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
-                                {sp.payload.is_non_boq
-                                  ? sp.summary.ruleBadge
-                                  : sp.summary.extraValue || sp.payload.tujuan_keperluan}
-                              </span>
-                              <span className="shrink-0 font-mono font-extrabold text-rose-700 dark:text-rose-300">
-                                -{sp.payload.jumlah.toLocaleString('id-ID', { maximumFractionDigits: 3 })}{' '}
-                                {sp.summary.uom}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                  {(processedPayloads.length > 1 || processedPayloads[0]?.payload.is_non_boq) && (
+                    <div className="sm:col-span-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-800 dark:bg-indigo-950/30">
+                      <div className="text-[11px] uppercase font-bold text-indigo-700 dark:text-indigo-300 mb-1.5">
+                        Rincian Alokasi Pemakaian ({processedPayloads.length} Baris)
                       </div>
-                    );
-                  })()}
+                      <div className="space-y-1">
+                        {processedPayloads.map((sp, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                              {sp.payload.is_non_boq
+                                ? `${sp.summary.ruleBadge} — ${sp.summary.extraValue || ''}`
+                                : sp.summary.extraValue || sp.payload.tujuan_keperluan}
+                            </span>
+                            <span className="shrink-0 font-mono font-extrabold text-rose-700 dark:text-rose-300">
+                              -{sp.payload.jumlah.toLocaleString('id-ID', { maximumFractionDigits: 3 })}{' '}
+                              {sp.summary.uom}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {processed.summary.hargaDisplay && !isViewer && (
                     <div>
                       <div className="text-[11px] uppercase font-bold text-slate-600 dark:text-slate-300">

@@ -4266,6 +4266,10 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                 <div className="truncate font-medium">
                                   {mut.is_custom_item
                                     ? `${mut.jenis === 'MASUK' ? 'Peruntukan Masuk: ' : 'Peruntukan Keluar: '}${mut.tujuan_keperluan || '-'}`
+                                    : activeRole === 'Viewer/Pengamat' &&
+                                      mut.is_non_boq &&
+                                      mut.non_boq_billing_type === 'BEBAN_KONTRAKTOR'
+                                    ? 'Pemakaian Penunjang Lapangan'
                                     : mut.tujuan_keperluan || '-'}
                                 </div>
                                 {(mut.is_non_boq || mut.allocation_group_id) && (

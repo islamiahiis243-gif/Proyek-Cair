@@ -981,7 +981,7 @@ export function checkBoqWarehouseSyncForDate(
   let uom = boq?.satuan || 'Unit';
 
   for (const m of stockMutations || []) {
-    if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR') continue;
+    if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR' || m.is_non_boq) continue;
     if (m.barang_id !== boqItemId) continue;
     if (extractLocalDateFromIso(m.tanggal) !== targetDate) continue;
     qtyOut += Number(m.jumlah) || 0;

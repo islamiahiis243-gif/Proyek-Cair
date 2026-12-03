@@ -362,6 +362,25 @@ export function computeProcurementNeeds(
 ): ProcurementNeedItem[] {
   const pendingQtyByBoqId = new Map<string, number>();
   const activePoNosByBoqId = new Map<string, Set<string>>();
+  const nonBoqOutByBoqId = new Map<string, number>();
+
+  for (const m of stockMutations || []) {
+    if (
+      m.is_batal ||
+      m.is_ganti ||
+      m.status_dokumen === 'BATAL' ||
+      m.status_dokumen === 'DIGANTI' ||
+      m.jenis !== 'KELUAR' ||
+      !m.is_non_boq ||
+      !m.barang_id
+    ) {
+      continue;
+    }
+    nonBoqOutByBoqId.set(
+      m.barang_id,
+      (nonBoqOutByBoqId.get(m.barang_id) || 0) + Math.max(0, Number(m.jumlah) || 0)
+    );
+  }
 
   for (const po of purchaseOrders || []) {
     if (isPoRowExcluded(po)) continue;
@@ -387,11 +406,13 @@ export function computeProcurementNeeds(
     if (qtyBoq <= 0) continue;
 
     const qtyMasukGudang = Math.max(0, Number(item.qty_masuk_total || 0));
+    const nonBoqRestockQty = Number((nonBoqOutByBoqId.get(item.id) || 0).toFixed(4));
+    const effectiveNeedQty = qtyBoq + nonBoqRestockQty;
     const qtySedangDipesanPo = Number((pendingQtyByBoqId.get(item.id) || 0).toFixed(4));
-    const sisaBoqBelumTiba = Math.max(0, Number((qtyBoq - qtyMasukGudang).toFixed(4)));
+    const sisaBoqBelumTiba = Math.max(0, Number((effectiveNeedQty - qtyMasukGudang).toFixed(4)));
     const sisaPerluDipesan = Math.max(
       0,
-      Number((qtyBoq - qtyMasukGudang - qtySedangDipesanPo).toFixed(4))
+      Number((effectiveNeedQty - qtyMasukGudang - qtySedangDipesanPo).toFixed(4))
     );
     const hargaPaguBoq = Math.max(0, Number(item.harga_satuan) || 0);
     const estimasiPaguSisaRp = Math.round(sisaPerluDipesan * hargaPaguBoq);

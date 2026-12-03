@@ -9,6 +9,8 @@ import {
   validateWizardAllocations,
 } from './stockMutationEngine';
 import { buildWbsBoqDrilldown, computeSuggestedActualPct } from './scheduleEngine';
+import { computeProcurementNeeds } from './procurementEngine';
+import { checkBoqWarehouseSyncForDate } from './dailyProgressEngine';
 import type { ItemBarang, MutasiBarang, PhysicalMaterialItem, ProjectSchedule } from '../types';
 
 const sampleMaterial: PhysicalMaterialItem = {
@@ -190,4 +192,16 @@ test('Non-BOQ withdrawals do NOT distort Kurva S progress or WBS BOQ drilldown',
 
   const sug = computeSuggestedActualPct(schedule.items[0], [boqItem], txs, '2026-12-03', schedule);
   assert.equal(sug.suggestedPct, 20);
+
+  // Procurement otomatis mendeteksi kebutuhan restock 50 ea akibat pemakaian Non-BOQ
+  const needs = computeProcurementNeeds([boqItem], [], txs);
+  assert.equal(needs.length, 1);
+  assert.equal(needs[0].sisaPerluDipesan, 50);
+  assert.equal(needs[0].status, 'PERLU_DIPESAN');
+
+  // DailyProgress BOQ sync hanya menghitung 20 ea BOQ (mengabaikan 50 ea Non-BOQ)
+  const sync = checkBoqWarehouseSyncForDate('line-1', '2026-12-03', txs, [boqItem]);
+  assert.ok(sync);
+  assert.equal(sync.status, 'SINKRON');
+  assert.equal(sync.qtyKeluarHariIni, 20);
 });
