@@ -6,6 +6,7 @@ import {
   DailyEquipmentStatus,
   DailyHseChecklist,
   DailyHseStatus,
+  DailyIssueEntry,
   DailyNextPlanItem,
   DailyOverallStatus,
   DailyProgressReport,
@@ -1067,6 +1068,15 @@ export function summarizeMultiBoqWarehouseSync(
  * berdasarkan pekerjaan, tenaga kerja, K3, kendala, dan permohonan klien
  * sehingga user lapangan tidak perlu repot mengarang paragraf setiap hari.
  */
+function truncateAtWordBoundary(text: string, maxLen = 110): string {
+  const clean = (text || '').trim().replace(/\s+/g, ' ');
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const base = lastSpace > Math.floor(maxLen * 0.55) ? sliced.slice(0, lastSpace) : sliced;
+  return `${base.replace(/[,;:\s]+$/, '')}…`;
+}
+
 export function buildAutoExecutiveSummary(params: {
   reportDate: string;
   projectName?: string;
@@ -1074,15 +1084,16 @@ export function buildAutoExecutiveSummary(params: {
   workItems: DailyWorkItem[];
   totalWorkers: number;
   issuesCount: number;
+  issues?: DailyIssueEntry[];
   hseStatus: DailyHseStatus;
   clientRequestsCount: number;
 }): string {
   const doneItems = (params.workItems || [])
     .filter((w) => w.uraian_pekerjaan.trim() && w.status === 'SELESAI')
-    .map((w) => w.uraian_pekerjaan.trim());
+    .map((w) => truncateAtWordBoundary(w.uraian_pekerjaan, 110));
   const ongoingItems = (params.workItems || [])
     .filter((w) => w.uraian_pekerjaan.trim() && w.status !== 'SELESAI')
-    .map((w) => w.uraian_pekerjaan.trim());
+    .map((w) => truncateAtWordBoundary(w.uraian_pekerjaan, 110));
 
   const parts: string[] = [];
   const statusText =
@@ -1097,16 +1108,27 @@ export function buildAutoExecutiveSummary(params: {
   );
 
   if (doneItems.length > 0) {
-    parts.push(`Pekerjaan selesai: ${doneItems.slice(0, 3).join(', ')}.`);
+    parts.push(`Pekerjaan selesai: ${doneItems.slice(0, 3).join('; ')}.`);
   }
   if (ongoingItems.length > 0) {
-    parts.push(`Pekerjaan berjalan/lanjutan: ${ongoingItems.slice(0, 3).join(', ')}.`);
+    parts.push(`Pekerjaan berjalan/lanjutan: ${ongoingItems.slice(0, 3).join('; ')}.`);
   }
   if (params.totalWorkers > 0) {
     parts.push(`Total tenaga kerja aktif ${params.totalWorkers} personel.`);
   }
   if (params.issuesCount > 0) {
-    parts.push(`Tercatat ${params.issuesCount} kendala lapangan beserta tindak lanjutnya.`);
+    const validIssues = (params.issues || []).filter((i) => i.kendala.trim());
+    const hasFollowUp = validIssues.some((i) => (i.tindakan_korektif || '').trim().length > 0);
+    const sampleNames = validIssues
+      .slice(0, 2)
+      .map((i) => truncateAtWordBoundary(i.kendala, 45))
+      .join(', ');
+    const issueLabel = sampleNames ? ` (${sampleNames})` : '';
+    parts.push(
+      hasFollowUp
+        ? `Tercatat ${params.issuesCount} kendala lapangan${issueLabel} beserta tindak lanjutnya.`
+        : `Tercatat ${params.issuesCount} kendala lapangan${issueLabel}.`
+    );
   }
   if (params.clientRequestsCount > 0) {
     parts.push(`Terdapat ${params.clientRequestsCount} permohonan dukungan kepada klien.`);

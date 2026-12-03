@@ -1487,6 +1487,8 @@ export const DailyProgressView: React.FC = () => {
             setModalOpen(false);
             setPrefillFromPost(null);
           }}
+          onAddManualWeatherLog={!isViewer ? addManualWeatherLog : undefined}
+          onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
           onSave={saveDailyProgressReport}
         />
       )}

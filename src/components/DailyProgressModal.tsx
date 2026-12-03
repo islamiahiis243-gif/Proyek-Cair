@@ -34,6 +34,8 @@ import {
   DailyOverallStatus,
   DailyPhotoAttachment,
   DailyProgressReport,
+  DailyWeatherCondition,
+  DailyWeatherImpact,
   DailyWorkBoqLink,
   DailyWorkItem,
   DailyWorkStatus,
@@ -92,6 +94,15 @@ interface DailyProgressModalProps {
   activeProjectId: string;
   actorName: string;
   onClose: () => void;
+  onAddManualWeatherLog?: (params: {
+    log_date: string;
+    start_time: string;
+    end_time: string;
+    kondisi: DailyWeatherCondition;
+    dampak: DailyWeatherImpact;
+    catatan?: string;
+  }) => Promise<{ success: boolean; message: string }>;
+  onOpenScheduleTab?: () => void;
   onSave: (
     payload: Omit<DailyProgressReport, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> & {
       id?: string;
@@ -120,6 +131,8 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   activeProjectId,
   actorName,
   onClose,
+  onAddManualWeatherLog,
+  onOpenScheduleTab,
   onSave,
 }) => {
   const todayStr = getLocalDateIso();
@@ -322,18 +335,64 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }, [reportDate, todayStr]);
 
+  const [wbsPickerScope, setWbsPickerScope] = useState<'ACTIVE' | 'ALL'>('ACTIVE');
+  const [quickRainOpen, setQuickRainOpen] = useState(false);
+  const [quickRainStart, setQuickRainStart] = useState('13:00');
+  const [quickRainEnd, setQuickRainEnd] = useState('14:30');
+  const [quickRainCond, setQuickRainCond] = useState<DailyWeatherCondition>('HUJAN_DERAS');
+  const [quickRainImpact, setQuickRainImpact] = useState<DailyWeatherImpact>('HENTI_KERJA');
+  const [quickRainSaving, setQuickRainSaving] = useState(false);
+
+  // Deteksi apakah user menyebut kendala cuaca/hujan di Kartu 3
+  const hasWeatherIssueKeyword = useMemo(
+    () =>
+      hasIssueToday &&
+      issuesLogs.some((i) => /(hujan|gerimis|badai|angin|cuaca)/i.test(i.kendala || '')),
+    [hasIssueToday, issuesLogs]
+  );
+
   // AUTO-PULL 1: Log Hujan / Cuaca dari pencatatan hujan tersendiri pada tanggal laporan
-  // (Pertahankan log cuaca tersimpan pada laporan lama bila tidak ada log hujan baru di tanggal tsb)
+  // (Pertahankan log cuaca tersimpan pada laporan lama bila tidak ada log hujan baru di tanggal tsb;
+  // dan bila user menulis kendala "Hujan" di Kartu 3 tanpa log jam hujan, JANGAN tampilkan palsu "Cerah · Normal"!)
   const autoWeatherForDate = useMemo(
     () => extractDailyWeatherLogsForDate(projectWeatherLogs, reportDate),
     [projectWeatherLogs, reportDate]
   );
-  const effectiveWeatherLogs =
-    autoWeatherForDate.rainEventCount > 0
-      ? autoWeatherForDate.entries
-      : editingReport?.weather_logs?.length
-      ? editingReport.weather_logs
-      : autoWeatherForDate.entries;
+  const effectiveWeatherLogs = useMemo(() => {
+    if (autoWeatherForDate.rainEventCount > 0) return autoWeatherForDate.entries;
+    if (editingReport?.weather_logs?.length && !hasWeatherIssueKeyword) {
+      return editingReport.weather_logs;
+    }
+    if (hasWeatherIssueKeyword) {
+      return [
+        {
+          id: `wx-issue-${reportDate}`,
+          rentang_jam: 'Jam belum dirinci',
+          kondisi: 'HUJAN_RINGAN' as DailyWeatherCondition,
+          dampak: 'NORMAL' as DailyWeatherImpact,
+          durasi_henti_menit: 0,
+          catatan: 'Tercatat kendala hujan di lapangan (lengkapi jam hujan bila ada henti kerja).',
+        },
+      ];
+    }
+    return autoWeatherForDate.entries;
+  }, [autoWeatherForDate, editingReport, hasWeatherIssueKeyword, reportDate]);
+
+  const handleSaveQuickRain = async () => {
+    if (!onAddManualWeatherLog || quickRainSaving) return;
+    setQuickRainSaving(true);
+    const res = await onAddManualWeatherLog({
+      log_date: reportDate,
+      start_time: quickRainStart,
+      end_time: quickRainEnd,
+      kondisi: quickRainCond,
+      dampak: quickRainImpact,
+      catatan: 'Dicatat langsung dari Laporan Harian',
+    });
+    setQuickRainSaving(false);
+    setFeedback({ type: res.success ? 'ok' : 'err', text: res.message });
+    if (res.success) setQuickRainOpen(false);
+  };
 
   // AUTO-PULL 2: Log Material dari Gudang pada tanggal laporan
   const dailyMaterialSummary = useMemo(
@@ -425,7 +484,8 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         overallStatus,
         workItems,
         totalWorkers: manpowerTotals.totalWorkers,
-        issuesCount: issuesLogs.filter((x) => x.kendala.trim()).length,
+        issuesCount: hasIssueToday ? issuesLogs.filter((x) => x.kendala.trim()).length : 0,
+        issues: hasIssueToday ? issuesLogs : [],
         hseStatus: hseData.status_k3,
         clientRequestsCount: clientRequests.filter((x) => x.uraian_permohonan.trim()).length,
       }),
@@ -625,15 +685,17 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   <Sparkles className="h-3 w-3" /> Lanjutan Kemarin
                 </button>
               )}
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                disabled={exportingPdf}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-              >
-                <FileDown className="h-3 w-3" />
-                {exportingPdf ? '...' : 'PDF'}
-              </button>
+              {(Boolean(editingReport) || step === TOTAL_STEPS) && (
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={exportingPdf}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                >
+                  <FileDown className="h-3 w-3" />
+                  {exportingPdf ? '...' : editingReport ? 'Unduh PDF' : 'Pratinjau PDF'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -708,65 +770,135 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 ) : null}
               </div>
 
-              {/* Smart Suggestion dari Jadwal Kurva "S" Minggu Aktif */}
-              {!readOnly && scheduleEval && scheduleEval.activeWbsThisWeek.length > 0 && (
-                <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-2.5 dark:border-blue-900/60 dark:bg-blue-950/20">
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-blue-800 dark:text-blue-200">
-                    <span>
-                      Saran Jadwal Kurva "S" — Minggu ke-{scheduleEval.currentWeek || 1} (klik untuk tambah kegiatan):
-                    </span>
-                    <span className="font-mono text-[10px]">
-                      Rencana: {scheduleEval.plannedCumPct.toFixed(1)}% · Realisasi: {scheduleEval.actualCumPct.toFixed(1)}%
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {scheduleEval.activeWbsThisWeek.slice(0, 8).map((wbs) => {
-                      const label = `${wbs.wbs_code} - ${wbs.name}`;
-                      const alreadyAdded = workItems.some((wi) =>
-                        wi.uraian_pekerjaan.toLowerCase().includes(wbs.name.toLowerCase())
+              {/* Mass-Toggle Sub-Divisi BOQ / WBS Paralel (bisa centang banyak sub-bagian sekaligus!) */}
+              {!readOnly && projectSchedule && projectSchedule.items.length > 0 && (() => {
+                const activeList = scheduleEval?.activeWbsThisWeek || [];
+                const displayList =
+                  wbsPickerScope === 'ACTIVE' && activeList.length > 0
+                    ? activeList
+                    : projectSchedule.items;
+                const isWbsChecked = (wbsName: string, wbsCode: string) =>
+                  workItems.some((wi) => {
+                    const txt = wi.uraian_pekerjaan.toLowerCase();
+                    return txt.includes(wbsName.toLowerCase()) || (wbsCode && txt.startsWith(wbsCode.toLowerCase()));
+                  });
+                const toggleWbsParallel = (wbsCode: string, wbsName: string) => {
+                  const label = `${wbsCode} - ${wbsName}`;
+                  if (isWbsChecked(wbsName, wbsCode)) {
+                    setWorkItems((prev) => {
+                      const next = prev.filter((wi) => {
+                        const txt = wi.uraian_pekerjaan.toLowerCase();
+                        return !(txt.includes(wbsName.toLowerCase()) || (wbsCode && txt.startsWith(wbsCode.toLowerCase())));
+                      });
+                      return next.length > 0
+                        ? next
+                        : [{ id: makeId('w'), area_zona: '', uraian_pekerjaan: '', realisasi_volume: 0, satuan: '', progress_persen: 0, status: 'BERJALAN' }];
+                    });
+                  } else {
+                    const emptyIdx = workItems.findIndex((wi) => !wi.uraian_pekerjaan.trim());
+                    if (emptyIdx >= 0) {
+                      setWorkItems((prev) =>
+                        prev.map((x, i) => (i === emptyIdx ? { ...x, uraian_pekerjaan: label } : x))
                       );
-                      return (
+                    } else {
+                      setWorkItems((prev) => [
+                        ...prev,
+                        {
+                          id: makeId('w'),
+                          area_zona: '',
+                          uraian_pekerjaan: label,
+                          realisasi_volume: 0,
+                          satuan: '',
+                          progress_persen: 0,
+                          status: 'BERJALAN',
+                        },
+                      ]);
+                    }
+                  }
+                };
+                const handleMassToggleVisible = () => {
+                  const toAdd = displayList.filter((wbs) => !isWbsChecked(wbs.name, wbs.wbs_code));
+                  if (toAdd.length === 0) return;
+                  setWorkItems((prev) => {
+                    const cleaned = prev.filter((wi) => wi.uraian_pekerjaan.trim() !== '');
+                    return [
+                      ...cleaned,
+                      ...toAdd.map((wbs) => ({
+                        id: makeId('w'),
+                        area_zona: '',
+                        uraian_pekerjaan: `${wbs.wbs_code} - ${wbs.name}`,
+                        realisasi_volume: 0,
+                        satuan: '',
+                        progress_persen: 0,
+                        status: 'BERJALAN' as DailyWorkStatus,
+                      })),
+                    ];
+                  });
+                };
+
+                return (
+                  <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-2.5 dark:border-blue-900/60 dark:bg-blue-950/20">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-semibold text-blue-800 dark:text-blue-200">
+                      <span>
+                        Pilih Paralel Sub-Divisi BOQ / Kurva "S" (klik untuk centang / lepas):
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {activeList.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setWbsPickerScope('ACTIVE')}
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                              wbsPickerScope === 'ACTIVE'
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-white text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            Aktif M{scheduleEval?.currentWeek || 1} ({activeList.length})
+                          </button>
+                        )}
                         <button
-                          key={wbs.id}
                           type="button"
-                          disabled={alreadyAdded}
-                          onClick={() => {
-                            const emptyIdx = workItems.findIndex((wi) => !wi.uraian_pekerjaan.trim());
-                            if (emptyIdx >= 0) {
-                              setWorkItems((prev) =>
-                                prev.map((x, i) =>
-                                  i === emptyIdx ? { ...x, uraian_pekerjaan: label } : x
-                                )
-                              );
-                            } else {
-                              setWorkItems((prev) => [
-                                ...prev,
-                                {
-                                  id: makeId('w'),
-                                  area_zona: '',
-                                  uraian_pekerjaan: label,
-                                  realisasi_volume: 0,
-                                  satuan: '',
-                                  progress_persen: 0,
-                                  status: 'BERJALAN',
-                                },
-                              ]);
-                            }
-                          }}
-                          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                            alreadyAdded
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                              : 'border-blue-200 bg-white text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-blue-950/60'
+                          onClick={() => setWbsPickerScope('ALL')}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            wbsPickerScope === 'ALL' || activeList.length === 0
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-white text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                           }`}
                         >
-                          {alreadyAdded ? '✓ ' : '+ '}
-                          {wbs.wbs_code} {wbs.name}
+                          Semua Sub-Divisi ({projectSchedule.items.length})
                         </button>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          onClick={handleMassToggleVisible}
+                          className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          Centang Semua
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                      {displayList.map((wbs) => {
+                        const checked = isWbsChecked(wbs.name, wbs.wbs_code);
+                        return (
+                          <button
+                            key={wbs.id}
+                            type="button"
+                            onClick={() => toggleWbsParallel(wbs.wbs_code, wbs.name)}
+                            className={`rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                              checked
+                                ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                : 'border-blue-200 bg-white text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-200 dark:hover:bg-blue-950/60'
+                            }`}
+                          >
+                            {checked ? '✓ ' : '+ '}
+                            {wbs.wbs_code} {wbs.name}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               <div className="space-y-2">
                 {workItems.map((w, idx) => {
@@ -1551,6 +1683,67 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         )}
                       </div>
                     ))}
+                    {/* Smart-Suggestion Domino: jika kendala menyebut Hujan/Cuaca & log hujan tgl ini masih kosong */}
+                    {hasWeatherIssueKeyword &&
+                      autoWeatherForDate.rainEventCount === 0 &&
+                      onAddManualWeatherLog && (
+                        <div className="rounded-xl border border-sky-300/70 bg-sky-50/70 p-2.5 text-[11px] dark:border-sky-800 dark:bg-sky-950/40">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-bold text-sky-900 dark:text-sky-200">
+                              <CloudRain className="h-3.5 w-3.5 text-sky-500" />
+                              Terdeteksi kendala cuaca/hujan — catat jam hujan agar sinkron ke Laporan & Kurva "S"?
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQuickRainOpen((v) => !v)}
+                              className="rounded-lg bg-sky-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-sky-700"
+                            >
+                              {quickRainOpen ? 'Tutup Form' : '+ Catat Jam Hujan'}
+                            </button>
+                          </div>
+                          {quickRainOpen && (
+                            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                              <input
+                                type="time"
+                                value={quickRainStart}
+                                onChange={(e) => setQuickRainStart(e.target.value)}
+                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              />
+                              <input
+                                type="time"
+                                value={quickRainEnd}
+                                onChange={(e) => setQuickRainEnd(e.target.value)}
+                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              />
+                              <select
+                                value={quickRainCond}
+                                onChange={(e) => setQuickRainCond(e.target.value as DailyWeatherCondition)}
+                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              >
+                                <option value="HUJAN_RINGAN">Hujan Ringan</option>
+                                <option value="HUJAN_DERAS">Hujan Deras</option>
+                                <option value="ANGIN_KENCANG">Angin Kencang</option>
+                              </select>
+                              <select
+                                value={quickRainImpact}
+                                onChange={(e) => setQuickRainImpact(e.target.value as DailyWeatherImpact)}
+                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              >
+                                <option value="HENTI_KERJA">Henti Kerja</option>
+                                <option value="NORMAL">Tetap Jalan</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={quickRainSaving}
+                                onClick={handleSaveQuickRain}
+                                className="col-span-2 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 sm:col-span-1"
+                              >
+                                {quickRainSaving ? '...' : 'Simpan'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                   </div>
                 )}
               </div>
@@ -1882,26 +2075,106 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                       })()}
                     </div>
                   </div>
+                  {/* Smart-Suggestion Sinkronisasi Kurva "S" saat ada pekerjaan dilaporkan namun Realisasi masih 0% */}
+                  {!readOnly && validWorkCount > 0 && (scheduleEval?.actualCumPct ?? 0) === 0 && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                      <span>
+                        Ada <strong>{validWorkCount} pekerjaan</strong> dilaporkan hari ini, namun Realisasi Kurva "S" masih 0,00%.
+                      </span>
+                      {onOpenScheduleTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenScheduleTab();
+                          }}
+                          className="font-bold underline hover:text-amber-950 dark:hover:text-white"
+                        >
+                          Perbarui Kurva "S" →
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* Kartu Auto-Pull: Hujan & Material Gudang */}
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
-                    <CloudRain className="h-4 w-4" />
-                    Catatan Hujan ({reportDate}) — Otomatis
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <CloudRain className="h-4 w-4" />
+                      Catatan Cuaca ({reportDate}) — Otomatis
+                    </span>
+                    {!readOnly && onAddManualWeatherLog && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickRainOpen((v) => !v)}
+                        className="rounded-md bg-sky-600/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 hover:bg-sky-600/25 dark:text-sky-300"
+                      >
+                        {quickRainOpen ? 'Tutup' : '+ Catat Hujan'}
+                      </button>
+                    )}
                   </div>
                   <div className="mt-1.5 space-y-1 text-[11px] text-slate-700 dark:text-slate-300">
                     {effectiveWeatherLogs.map((wx) => (
                       <div key={wx.id} className="flex justify-between gap-2">
                         <span>{wx.rentang_jam} · {WEATHER_CONDITION_LABEL[wx.kondisi]}</span>
                         <span className="font-semibold">
-                          {wx.dampak === 'HENTI_KERJA' ? `Henti ${wx.durasi_henti_menit || 0} mnt` : 'Normal'}
+                          {wx.dampak === 'HENTI_KERJA'
+                            ? `Henti ${wx.durasi_henti_menit || 0} mnt`
+                            : wx.id.startsWith('wx-issue-')
+                            ? 'Kendala Hujan'
+                            : 'Normal'}
                         </span>
                       </div>
                     ))}
                   </div>
+                  {quickRainOpen && !readOnly && onAddManualWeatherLog && (
+                    <div className="mt-2 space-y-1.5 border-t border-sky-500/20 pt-2">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="time"
+                          value={quickRainStart}
+                          onChange={(e) => setQuickRainStart(e.target.value)}
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        <input
+                          type="time"
+                          value={quickRainEnd}
+                          onChange={(e) => setQuickRainEnd(e.target.value)}
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={quickRainCond}
+                          onChange={(e) => setQuickRainCond(e.target.value as DailyWeatherCondition)}
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          <option value="HUJAN_RINGAN">Hujan Ringan</option>
+                          <option value="HUJAN_DERAS">Hujan Deras</option>
+                          <option value="ANGIN_KENCANG">Angin Kencang</option>
+                        </select>
+                        <select
+                          value={quickRainImpact}
+                          onChange={(e) => setQuickRainImpact(e.target.value as DailyWeatherImpact)}
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          <option value="HENTI_KERJA">Henti Kerja</option>
+                          <option value="NORMAL">Tetap Jalan</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={quickRainSaving}
+                          onClick={handleSaveQuickRain}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          {quickRainSaving ? '...' : 'Simpan'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
@@ -1914,7 +2187,12 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                       ? 'Tidak ada mutasi barang pada tanggal ini.'
                       : dailyMaterialSummary.items
                           .slice(0, 3)
-                          .map((m) => `${m.nama_barang} (${m.qty_masuk > 0 ? `+${m.qty_masuk}` : ''}${m.qty_keluar > 0 ? ` -${m.qty_keluar}` : ''} ${m.satuan})`)
+                          .map((m) => {
+                            const parts: string[] = [];
+                            if (m.qty_masuk > 0) parts.push(`Masuk ${m.qty_masuk} ${m.satuan}`);
+                            if (m.qty_keluar > 0) parts.push(`Terpakai ${m.qty_keluar} ${m.satuan}`);
+                            return `${m.nama_barang} (${parts.join(' · ')})`;
+                          })
                           .join(', ')}
                   </p>
                 </div>
