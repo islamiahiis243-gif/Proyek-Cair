@@ -82,6 +82,8 @@ export type BebanBiaya = 'PROYEK_BOQ' | 'OPERASIONAL' | 'KLIEN' | 'BONUS_KLIEN' 
 export type AsalBarang = 'KONTRAKTOR' | 'KLIEN' | 'TOKO_BEBAS' | 'BELUM_DIPASTIKAN';
 export type TujuanPengeluaran = 'PROYEK_BOQ' | 'OPERASIONAL' | 'PERMINTAAN_KLIEN' | 'BONUS_KLIEN';
 
+export type NonBoqBillingType = 'TAGIH_KLIEN' | 'BEBAN_KONTRAKTOR';
+
 export interface MutasiBarang {
   id: string;
   barang_id: string;
@@ -127,6 +129,9 @@ export interface MutasiBarang {
   receipt_id?: string;
   po_id?: string;
   po_item_id?: string;
+  is_non_boq?: boolean;
+  non_boq_billing_type?: NonBoqBillingType | null;
+  allocation_group_id?: string | null;
 }
 
 export type PoPaymentTerms =

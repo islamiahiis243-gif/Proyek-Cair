@@ -661,7 +661,7 @@ export function computeSuggestedActualPct(
   for (const m of physicalBoq) {
     const qtyBoq = Number(m.qty_boq || 0);
     const outQty = activeTx
-      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR')
+      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR' && !tx.is_non_boq)
       .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
     const inQty = activeTx
       .filter((tx) => tx.barang_id === m.id && tx.jenis === 'MASUK')
@@ -1030,7 +1030,7 @@ export function buildWbsBoqDrilldown(
       .filter((tx) => tx.barang_id === m.id && tx.jenis === 'MASUK')
       .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
     const qtyKeluar = activeTx
-      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR')
+      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR' && !tx.is_non_boq)
       .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
     const qtyPo = activePoList.reduce((s, po) => {
       const line = (po.items || []).find((li) => li.boq_item_id === m.id);

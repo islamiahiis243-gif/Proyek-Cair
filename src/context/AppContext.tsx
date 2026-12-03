@@ -879,7 +879,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (isStock) {
             physicalConsumed.set(key, (physicalConsumed.get(key) || 0) + qtyNum);
           }
-          boqItemConsumed.set(t.item_id, (boqItemConsumed.get(t.item_id) || 0) + qtyNum);
+          // Pemakaian Non-BOQ (VO / Beban Kontraktor) mengurangi stok fisik gudang,
+          // tetapi TIDAK mengotori progres pemakaian pos BOQ kontrak.
+          if (!t.is_non_boq) {
+            boqItemConsumed.set(t.item_id, (boqItemConsumed.get(t.item_id) || 0) + qtyNum);
+          }
         }
         if (t.item_id) stockHistory.add(t.item_id);
       }
@@ -905,6 +909,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         purpose: t.purpose || undefined,
         beban_biaya: (t.beban_biaya as BebanBiaya) || 'KONTRAKTOR',
         is_custom_item: Boolean(t.is_custom_item),
+        is_non_boq: Boolean(t.is_non_boq),
+        non_boq_billing_type: (t.non_boq_billing_type as 'TAGIH_KLIEN' | 'BEBAN_KONTRAKTOR' | null) || null,
+        allocation_group_id: t.allocation_group_id || null,
         created_by_name: t.created_by_name || t.created_by || 'Clerk',
         status_dokumen: (t.status_dokumen as StatusDokumenWorkflow) || (isVoid ? 'BATAL' : 'DITERBITKAN'),
         diperiksa_oleh: t.diperiksa_oleh || undefined,
@@ -1443,6 +1450,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         purpose: data.purpose || data.tujuan_keperluan,
         beban_biaya: data.beban_biaya || 'KONTRAKTOR',
         is_custom_item: Boolean(data.is_custom_item),
+        is_non_boq: Boolean(data.is_non_boq),
+        non_boq_billing_type: data.non_boq_billing_type || null,
+        allocation_group_id: data.allocation_group_id || null,
         destination_name: data.destination_name || null,
         source_name: data.source_name || data.nama_toko || null,
         recipient_name: data.recipient_name || data.pic_penerima_penyerah,
@@ -1554,6 +1564,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         purpose: newMutation.purpose || newMutation.tujuan_keperluan,
         beban_biaya: newMutation.beban_biaya || oldRow?.beban_biaya || 'KONTRAKTOR',
         is_custom_item: Boolean(newMutation.is_custom_item),
+        is_non_boq:
+          typeof newMutation.is_non_boq === 'boolean'
+            ? newMutation.is_non_boq
+            : Boolean(oldRow?.is_non_boq),
+        non_boq_billing_type:
+          newMutation.non_boq_billing_type !== undefined
+            ? newMutation.non_boq_billing_type
+            : oldRow?.non_boq_billing_type || null,
+        allocation_group_id:
+          newMutation.allocation_group_id !== undefined
+            ? newMutation.allocation_group_id
+            : oldRow?.allocation_group_id || null,
         destination_name: newMutation.destination_name || null,
         source_name: newMutation.source_name || newMutation.nama_toko || oldRow?.source_name || oldRow?.nama_toko || null,
         recipient_name: newMutation.recipient_name || newMutation.pic_penerima_penyerah,

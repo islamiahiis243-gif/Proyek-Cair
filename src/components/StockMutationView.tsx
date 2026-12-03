@@ -4268,6 +4268,27 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                     ? `${mut.jenis === 'MASUK' ? 'Peruntukan Masuk: ' : 'Peruntukan Keluar: '}${mut.tujuan_keperluan || '-'}`
                                     : mut.tujuan_keperluan || '-'}
                                 </div>
+                                {(mut.is_non_boq || mut.allocation_group_id) && (
+                                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                                    {mut.is_non_boq && mut.non_boq_billing_type === 'TAGIH_KLIEN' && (
+                                      <span className="rounded bg-purple-100 px-1.5 py-0.2 text-[9px] font-extrabold text-purple-700 dark:bg-purple-950/60 dark:text-purple-300">
+                                        Non-BOQ · Tagih Klien (VO)
+                                      </span>
+                                    )}
+                                    {mut.is_non_boq &&
+                                      mut.non_boq_billing_type === 'BEBAN_KONTRAKTOR' &&
+                                      activeRole !== 'Viewer/Pengamat' && (
+                                        <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[9px] font-extrabold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                          Non-BOQ · Beban Kontraktor
+                                        </span>
+                                      )}
+                                    {mut.allocation_group_id && (
+                                      <span className="rounded bg-indigo-100 px-1.5 py-0.2 text-[9px] font-bold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                                        Paralel
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                                 <div className="text-[10px] text-slate-600 dark:text-slate-300 font-mono mt-0.5">
                                   PIC: {mut.pic_penerima_penyerah}
                                   {mut.referensi_ganti_id && (

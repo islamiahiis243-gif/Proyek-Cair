@@ -3,6 +3,7 @@ import {
   BebanBiaya,
   JenisMutasiBarang,
   MutasiBarang,
+  NonBoqBillingType,
   PhysicalBudgetLine,
   PhysicalMaterialItem,
   TujuanPengeluaran
@@ -46,6 +47,11 @@ export interface StockWizardAnswers {
   customInPurpose: string;
   tujuanPengeluaran: TujuanPengeluaran;
   selectedBudgetLineId: string;
+  selectedAllocations?: Record<string, number>;
+  useNonBoq?: boolean;
+  nonBoqQty?: number;
+  nonBoqBillingType?: NonBoqBillingType;
+  nonBoqNote?: string;
   exitNote: string;
   pic: string;
   suratJalan: string;
@@ -551,6 +557,11 @@ export const createInitialWizardAnswers = (
     customInPurpose: '',
     tujuanPengeluaran: 'PROYEK_BOQ',
     selectedBudgetLineId: '',
+    selectedAllocations: {},
+    useNonBoq: false,
+    nonBoqQty: 0,
+    nonBoqBillingType: 'TAGIH_KLIEN',
+    nonBoqNote: '',
     exitNote: '',
     pic: picName || '',
     suratJalan: ''
@@ -570,7 +581,8 @@ export const createInitialWizardAnswers = (
       itemSource: 'BOQ',
       physicalMaterial: preselectedPm,
       asalBarang: resolvedAsal,
-      selectedBudgetLineId: matchedLine?.id || ''
+      selectedBudgetLineId: matchedLine?.id || '',
+      selectedAllocations: matchedLine ? { [matchedLine.id]: 1 } : {}
     };
   }
 
@@ -603,9 +615,9 @@ export const computeWizardSteps = (answers: StockWizardAnswers): WizardStepId[] 
       answers.itemSource === 'BOQ' && answers.tujuanPengeluaran === 'PROYEK_BOQ';
 
     if (isBoqProjectExit) {
-      // Jika material BOQ memiliki > 1 pos pekerjaan, tanyakan pos mana (Bedakan Keluar).
-      // Jika hanya 1 pos, Engine otomatis memilihkannya tanpa menambah layar.
-      if ((answers.physicalMaterial?.budget_lines.length || 0) > 1) {
+      // Selalu tampilkan kartu alokasi pos BOQ agar mendukung checklist paralel multi-bidang
+      // maupun toggle keperluan Non-BOQ (VO / Beban Kontraktor) dalam 1 alur yang ringkas.
+      if ((answers.physicalMaterial?.budget_lines.length || 0) >= 1) {
         steps.push('EXIT_BOQ_POS');
       }
     } else {
@@ -689,11 +701,11 @@ export const validateWizardStep = (
     case 'EXIT_CATEGORY':
       return null;
 
-    case 'EXIT_BOQ_POS':
-      if (!answers.selectedBudgetLineId && (answers.physicalMaterial?.budget_lines.length || 0) > 0) {
-        return 'Pilih salah satu Pos Pekerjaan BOQ terlebih dahulu.';
-      }
+    case 'EXIT_BOQ_POS': {
+      const check = validateWizardAllocations(answers);
+      if (!check.valid) return check.error || 'Periksa kembali pembagian jumlah pemakaian.';
       return null;
+    }
 
     case 'EXIT_NOTE':
       if (!answers.exitNote.trim()) {
@@ -1185,4 +1197,368 @@ export const scoreFuzzyMatch = (rawQuery: string, ...fields: string[]): number =
   }
 
   return totalScore;
+};
+
+// ============================================================================
+// ENGINE ALOKASI PARALEL MULTI-POS BOQ & PEMAKAIAN NON-BOQ (VO / PENUNJANG)
+// ============================================================================
+
+const roundQty3 = (n: number): number => Math.round((Number(n) || 0) * 1000) / 1000;
+
+/**
+ * Mengembalikan peta alokasi pos BOQ yang aktif dicentang.
+ * Menjaga kompatibilitas mundur jika hanya `selectedBudgetLineId` yang terisi.
+ */
+export const getEffectiveWizardAllocations = (
+  answers: StockWizardAnswers
+): Record<string, number> => {
+  const raw = answers.selectedAllocations || {};
+  const keys = Object.keys(raw);
+  if (keys.length > 0) return raw;
+  if (!answers.useNonBoq && answers.selectedBudgetLineId) {
+    return { [answers.selectedBudgetLineId]: roundQty3(answers.qty || 0) };
+  }
+  return {};
+};
+
+export interface WizardAllocationValidation {
+  valid: boolean;
+  checkedCount: number;
+  allocatedTotal: number;
+  remaining: number;
+  error?: string;
+}
+
+export const validateWizardAllocations = (
+  answers: StockWizardAnswers
+): WizardAllocationValidation => {
+  const targetQty = roundQty3(answers.qty || 0);
+  const allocs = getEffectiveWizardAllocations(answers);
+  const lineEntries = Object.entries(allocs);
+  const useNonBoq = Boolean(answers.useNonBoq);
+  const nonBoqQty = useNonBoq ? roundQty3(answers.nonBoqQty || 0) : 0;
+  const checkedCount = lineEntries.length + (useNonBoq ? 1 : 0);
+
+  const boqSum = lineEntries.reduce((s, [, v]) => s + Math.max(0, roundQty3(v)), 0);
+  const allocatedTotal = roundQty3(boqSum + nonBoqQty);
+  const remaining = roundQty3(targetQty - allocatedTotal);
+
+  if (checkedCount === 0) {
+    return {
+      valid: false,
+      checkedCount: 0,
+      allocatedTotal: 0,
+      remaining: targetQty,
+      error: 'Centang minimal 1 Pos Pekerjaan BOQ atau aktifkan Keperluan Lain di Luar BOQ.',
+    };
+  }
+
+  // Jika hanya 1 pos BOQ dicentang dan tidak pakai Non-BOQ, otomatis valid memakai seluruh qty
+  if (lineEntries.length === 1 && !useNonBoq) {
+    const onlyVal = roundQty3(lineEntries[0][1]);
+    if (onlyVal <= 0 || Math.abs(onlyVal - targetQty) > 0.001) {
+      return {
+        valid: false,
+        checkedCount,
+        allocatedTotal,
+        remaining,
+        error: `Jumlah pada pos terpilih harus sama dengan total keluar (${targetQty.toLocaleString('id-ID', { maximumFractionDigits: 3 })}).`,
+      };
+    }
+    return { valid: true, checkedCount, allocatedTotal: targetQty, remaining: 0 };
+  }
+
+  for (const [, q] of lineEntries) {
+    if (roundQty3(q) <= 0) {
+      return {
+        valid: false,
+        checkedCount,
+        allocatedTotal,
+        remaining,
+        error: 'Isi jumlah pemakaian (> 0) pada setiap pos BOQ yang dicentang.',
+      };
+    }
+  }
+
+  if (useNonBoq) {
+    if (nonBoqQty <= 0) {
+      return {
+        valid: false,
+        checkedCount,
+        allocatedTotal,
+        remaining,
+        error: 'Isi jumlah pemakaian (> 0) untuk keperluan di luar BOQ (Non-BOQ).',
+      };
+    }
+    if (!(answers.nonBoqNote || '').trim()) {
+      return {
+        valid: false,
+        checkedCount,
+        allocatedTotal,
+        remaining,
+        error: 'Tuliskan keterangan singkat keperluan Non-BOQ (mis. Tambah bak kontrol / dudukan genset).',
+      };
+    }
+  }
+
+  if (remaining > 0.001) {
+    return {
+      valid: false,
+      checkedCount,
+      allocatedTotal,
+      remaining,
+      error: `Masih ada sisa ${remaining.toLocaleString('id-ID', { maximumFractionDigits: 3 })} yang belum dialokasikan ke bidang pekerjaan.`,
+    };
+  }
+  if (remaining < -0.001) {
+    return {
+      valid: false,
+      checkedCount,
+      allocatedTotal,
+      remaining,
+      error: `Total alokasi (${allocatedTotal.toLocaleString('id-ID', { maximumFractionDigits: 3 })}) melebihi jumlah barang keluar (${targetQty.toLocaleString('id-ID', { maximumFractionDigits: 3 })}).`,
+    };
+  }
+
+  return { valid: true, checkedCount, allocatedTotal, remaining: 0 };
+};
+
+/**
+ * Toggle centang 1 pos BOQ secara intuitif:
+ * - Jika baru dicentang dan belum ada yang dicentang: otomatis isi seluruh qty keluar.
+ * - Jika baru dicentang dan ada sisa belum dibagi: otomatis isi sisa (atau sisa target pos).
+ * - Jika dilepas dan tersisa 1 item aktif saja: otomatis pindahkan seluruh qty ke item terakhir agar 1-klik tetap mulus.
+ */
+export const toggleWizardBoqLine = (
+  answers: StockWizardAnswers,
+  lineId: string
+): StockWizardAnswers => {
+  const targetQty = roundQty3(answers.qty || 0);
+  const current = { ...getEffectiveWizardAllocations(answers) };
+  const useNonBoq = Boolean(answers.useNonBoq);
+  const nonBoqQty = useNonBoq ? roundQty3(answers.nonBoqQty || 0) : 0;
+
+  if (Object.prototype.hasOwnProperty.call(current, lineId)) {
+    delete current[lineId];
+    const remainingIds = Object.keys(current);
+    if (remainingIds.length === 1 && !useNonBoq) {
+      current[remainingIds[0]] = targetQty;
+    } else if (remainingIds.length === 0 && useNonBoq) {
+      return {
+        ...answers,
+        selectedBudgetLineId: '',
+        selectedAllocations: {},
+        nonBoqQty: targetQty,
+      };
+    }
+    return {
+      ...answers,
+      selectedBudgetLineId: remainingIds[0] || '',
+      selectedAllocations: current,
+    };
+  }
+
+  const allocatedNow = roundQty3(
+    Object.values(current).reduce((s, v) => s + Math.max(0, roundQty3(v)), 0) + nonBoqQty
+  );
+  const remaining = Math.max(0, roundQty3(targetQty - allocatedNow));
+  const totalCheckedBefore = Object.keys(current).length + (useNonBoq ? 1 : 0);
+
+  if (totalCheckedBefore === 0) {
+    current[lineId] = targetQty;
+  } else {
+    current[lineId] = remaining;
+  }
+
+  const nextIds = Object.keys(current);
+  return {
+    ...answers,
+    selectedBudgetLineId: nextIds[0] || lineId,
+    selectedAllocations: current,
+  };
+};
+
+export const toggleWizardNonBoq = (answers: StockWizardAnswers): StockWizardAnswers => {
+  const targetQty = roundQty3(answers.qty || 0);
+  const current = { ...getEffectiveWizardAllocations(answers) };
+  const nextUse = !answers.useNonBoq;
+
+  if (!nextUse) {
+    const ids = Object.keys(current);
+    if (ids.length === 1) {
+      current[ids[0]] = targetQty;
+    }
+    return {
+      ...answers,
+      useNonBoq: false,
+      nonBoqQty: 0,
+      selectedAllocations: current,
+    };
+  }
+
+  const boqSum = roundQty3(Object.values(current).reduce((s, v) => s + Math.max(0, roundQty3(v)), 0));
+  const remaining = Math.max(0, roundQty3(targetQty - boqSum));
+  const defaultNonBoqQty = Object.keys(current).length === 0 ? targetQty : remaining;
+
+  return {
+    ...answers,
+    useNonBoq: true,
+    nonBoqQty: defaultNonBoqQty,
+    nonBoqBillingType: answers.nonBoqBillingType || 'TAGIH_KLIEN',
+    selectedAllocations: current,
+  };
+};
+
+/**
+ * Membagi otomatis total `answers.qty` ke seluruh pos BOQ (+ Non-BOQ bila aktif) yang sedang dicentang.
+ */
+export const distributeWizardAllocations = (
+  answers: StockWizardAnswers,
+  mode: 'PROPORTIONAL' | 'EQUAL'
+): StockWizardAnswers => {
+  const targetQty = roundQty3(answers.qty || 0);
+  const current = { ...getEffectiveWizardAllocations(answers) };
+  const lineIds = Object.keys(current);
+  const useNonBoq = Boolean(answers.useNonBoq);
+  const totalSlots = lineIds.length + (useNonBoq ? 1 : 0);
+  if (totalSlots === 0 || targetQty <= 0) return answers;
+
+  const pm = answers.physicalMaterial;
+  const weights: number[] = lineIds.map((id) => {
+    if (mode === 'EQUAL') return 1;
+    const bl = pm?.budget_lines.find((b) => b.id === id);
+    const sisa = Math.max(0, (bl?.qty_boq || 0) - (bl?.qty_keluar_total || 0));
+    return sisa > 0 ? sisa : Math.max(1, bl?.qty_boq || 1);
+  });
+  if (useNonBoq) {
+    const avgWeight =
+      weights.length > 0 ? weights.reduce((s, w) => s + w, 0) / weights.length : 1;
+    weights.push(mode === 'EQUAL' ? 1 : Math.max(1, avgWeight * 0.5));
+  }
+
+  const weightSum = weights.reduce((s, w) => s + w, 0) || totalSlots;
+  const distributed = weights.map((w) => roundQty3((w / weightSum) * targetQty));
+  const sumSoFar = roundQty3(distributed.reduce((s, v) => s + v, 0));
+  const diff = roundQty3(targetQty - sumSoFar);
+  if (distributed.length > 0) {
+    distributed[distributed.length - 1] = Math.max(
+      0,
+      roundQty3(distributed[distributed.length - 1] + diff)
+    );
+  }
+
+  const nextAllocs: Record<string, number> = {};
+  lineIds.forEach((id, idx) => {
+    nextAllocs[id] = distributed[idx];
+  });
+
+  return {
+    ...answers,
+    selectedAllocations: nextAllocs,
+    nonBoqQty: useNonBoq ? distributed[distributed.length - 1] : 0,
+  };
+};
+
+/**
+ * Menghasilkan 1..N payload mutasi stok dari jawaban wizard:
+ * - Jika 1 pos BOQ tunggal (atau alur MASUK / Non-EXIT_BOQ_POS): 1 payload identik dengan buildStockMutationPayload.
+ * - Jika paralel (>=2 pos BOQ dan/atau Non-BOQ): 1 payload per target dengan 1 `allocation_group_id` bersama.
+ */
+export const buildStockMutationPayloads = (
+  answers: StockWizardAnswers,
+  labels?: ProviderLabels
+): ProcessedStockSubmission[] => {
+  const isBoqExit =
+    answers.mutationType === 'KELUAR' &&
+    answers.itemSource === 'BOQ' &&
+    answers.tujuanPengeluaran === 'PROYEK_BOQ';
+
+  if (!isBoqExit) {
+    return [buildStockMutationPayload(answers, labels)];
+  }
+
+  const allocs = getEffectiveWizardAllocations(answers);
+  const boqEntries = Object.entries(allocs).filter(([, q]) => roundQty3(q) > 0);
+  const useNonBoq = Boolean(answers.useNonBoq) && roundQty3(answers.nonBoqQty || 0) > 0;
+  const totalParts = boqEntries.length + (useNonBoq ? 1 : 0);
+
+  if (totalParts === 0) {
+    return [buildStockMutationPayload(answers, labels)];
+  }
+
+  if (boqEntries.length === 1 && !useNonBoq) {
+    const [onlyLineId, onlyQty] = boqEntries[0];
+    return [
+      buildStockMutationPayload(
+        { ...answers, selectedBudgetLineId: onlyLineId, qty: roundQty3(onlyQty) },
+        labels
+      ),
+    ];
+  }
+
+  const groupId =
+    totalParts > 1
+      ? `alloc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      : null;
+  const results: ProcessedStockSubmission[] = [];
+
+  for (const [lineId, partQty] of boqEntries) {
+    const built = buildStockMutationPayload(
+      { ...answers, selectedBudgetLineId: lineId, qty: roundQty3(partQty) },
+      labels
+    );
+    results.push({
+      ...built,
+      payload: {
+        ...built.payload,
+        is_non_boq: false,
+        non_boq_billing_type: null,
+        allocation_group_id: groupId,
+      },
+    });
+  }
+
+  if (useNonBoq) {
+    const billingType: NonBoqBillingType = answers.nonBoqBillingType || 'TAGIH_KLIEN';
+    const noteText = (answers.nonBoqNote || '').trim() || 'Keperluan tambahan di luar BOQ';
+    const primaryLineId =
+      answers.selectedBudgetLineId || answers.physicalMaterial?.budget_lines[0]?.id || answers.physicalMaterial?.id || '';
+    const built = buildStockMutationPayload(
+      {
+        ...answers,
+        selectedBudgetLineId: primaryLineId,
+        qty: roundQty3(answers.nonBoqQty || 0),
+      },
+      labels
+    );
+    const billingLabel =
+      billingType === 'TAGIH_KLIEN'
+        ? 'Non-BOQ · Tagihkan ke Klien (Pekerjaan Tambah / VO)'
+        : 'Non-BOQ · Beban Kontraktor (Penunjang / Operasional)';
+    const tujuan = `[${billingType === 'TAGIH_KLIEN' ? 'Non-BOQ · Tagih Klien / VO' : 'Non-BOQ · Beban Kontraktor'}] ${noteText}`;
+
+    results.push({
+      payload: {
+        ...built.payload,
+        tujuan_keperluan: tujuan,
+        purpose: tujuan,
+        beban_biaya: billingType === 'TAGIH_KLIEN' ? 'KLIEN' : 'OPERASIONAL',
+        is_non_boq: true,
+        non_boq_billing_type: billingType,
+        allocation_group_id: groupId,
+      },
+      summary: {
+        ...built.summary,
+        ruleBadge:
+          billingType === 'TAGIH_KLIEN'
+            ? '🧾 Non-BOQ · Tagih Klien (VO)'
+            : '🛠️ Non-BOQ · Beban Kontraktor',
+        detailValue: billingLabel,
+        extraLabel: 'Keperluan Non-BOQ',
+        extraValue: noteText,
+      },
+    });
+  }
+
+  return results;
 };

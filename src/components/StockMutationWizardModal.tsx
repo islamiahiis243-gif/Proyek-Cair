@@ -25,14 +25,20 @@ import {
 import { useApp } from '../context/AppContext';
 import {
   buildStockMutationPayload,
+  buildStockMutationPayloads,
   computeWizardSteps,
   createInitialWizardAnswers,
   CustomStockOption,
+  distributeWizardAllocations,
   formatIndonesianDate,
+  getEffectiveWizardAllocations,
   getProviderMetaForMaterial,
   getStepTheme,
   scoreFuzzyMatch,
   StockWizardAnswers,
+  toggleWizardBoqLine,
+  toggleWizardNonBoq,
+  validateWizardAllocations,
   validateWizardStep,
   WizardStepId
 } from '../lib/stockMutationEngine';
@@ -245,7 +251,11 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
       asalBarang: answers.mutationType === 'MASUK' ? prov.defaultAsal : 'KONTRAKTOR',
       tokoBebasName: '',
       tujuanPengeluaran: 'PROYEK_BOQ',
-      selectedBudgetLineId: pm.budget_lines[0]?.id || ''
+      selectedBudgetLineId: pm.budget_lines[0]?.id || '',
+      selectedAllocations: pm.budget_lines[0] ? { [pm.budget_lines[0].id]: answers.qty || 1 } : {},
+      useNonBoq: false,
+      nonBoqQty: 0,
+      nonBoqNote: ''
     };
     setAnswers(nextAnswers);
     setStepError(null);
@@ -316,6 +326,22 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
       return;
     }
     setStepError(null);
+    // Saat maju dari QTY_DATE pada alur KELUAR BOQ, otomatis sinkronkan alokasi tunggal dengan qty terbaru
+    if (currentStepId === 'QTY_DATE' && answers.mutationType === 'KELUAR' && answers.itemSource === 'BOQ') {
+      const eff = getEffectiveWizardAllocations(answers);
+      const keys = Object.keys(eff);
+      if (keys.length === 1 && !answers.useNonBoq) {
+        setAnswers((prev) => ({
+          ...prev,
+          selectedAllocations: { [keys[0]]: prev.qty }
+        }));
+      } else if (keys.length === 0 && answers.useNonBoq) {
+        setAnswers((prev) => ({
+          ...prev,
+          nonBoqQty: prev.qty
+        }));
+      }
+    }
     if (safeStepIndex < steps.length - 1) {
       setStepIndex(safeStepIndex + 1);
     }
@@ -340,19 +366,23 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
     setSubmitting(true);
     setStepError(null);
     try {
-      const finalData = buildStockMutationPayload(answers, providerLabels);
-      const res = await onSubmitPayload(finalData.payload);
-      if (!res.success) {
-        setStepError(res.message);
-        return;
+      const finalItems = buildStockMutationPayloads(answers, providerLabels);
+      for (const item of finalItems) {
+        const res = await onSubmitPayload(item.payload);
+        if (!res.success) {
+          setStepError(res.message);
+          return;
+        }
       }
+      const primarySummary = finalItems[0].summary;
+      const splitLabel = finalItems.length > 1 ? ` (${finalItems.length} bidang/alokasi paralel)` : '';
       const savedSummary = `${answers.mutationType === 'MASUK' ? '+' : '-'}${answers.qty.toLocaleString('id-ID', {
         maximumFractionDigits: 3
-      })} ${finalData.summary.uom} ${finalData.summary.itemName}`;
+      })} ${primarySummary.uom} ${primarySummary.itemName}${splitLabel}`;
       setLastSavedText(savedSummary);
       setSessionSavedCount((c) => c + 1);
       onSuccessNotice(
-        `${answers.mutationType === 'MASUK' ? 'Barang masuk' : 'Barang keluar'} ${finalData.summary.itemName} (${answers.qty} ${finalData.summary.uom}) berhasil disimpan.`
+        `${answers.mutationType === 'MASUK' ? 'Barang masuk' : 'Barang keluar'} ${primarySummary.itemName} (${answers.qty} ${primarySummary.uom})${splitLabel} berhasil disimpan.`
       );
       // Tidak langsung tutup! Tampilkan kartu pilihan apakah ingin mencatat item lagi
       setIsDoneNext(true);
@@ -1156,59 +1186,314 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
           )}
 
           {/* ================================================================
-              KARTU 4a KELUAR BOQ (NILA): EXIT_BOQ_POS
+              KARTU 4a KELUAR BOQ (NILA): EXIT_BOQ_POS (CHECKLIST PARALEL + NON-BOQ)
           ================================================================ */}
-          {currentStepId === 'EXIT_BOQ_POS' && answers.physicalMaterial && (
-            <div className="space-y-5">
-              <div>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-snug">
-                  Untuk Pos Pekerjaan yang mana?
-                </h2>
-                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300 font-medium">
-                  Prinsip <b>Bedakan Keluar</b>: pilih pos pekerjaan BOQ tempat {activeName} ini dipakai.
-                </p>
-              </div>
+          {currentStepId === 'EXIT_BOQ_POS' && answers.physicalMaterial && (() => {
+            const effAlloc = getEffectiveWizardAllocations(answers);
+            const allocCheck = validateWizardAllocations(answers);
+            const fmtQ = (n: number) => n.toLocaleString('id-ID', { maximumFractionDigits: 3 });
 
-              <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
-                {answers.physicalMaterial.budget_lines.map((line) => {
-                  const selected = answers.selectedBudgetLineId === line.id;
-                  return (
+            return (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-snug">
+                    Untuk Pos Pekerjaan yang mana?
+                  </h2>
+                  <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300 font-medium">
+                    Centang 1 atau beberapa bidang secara paralel, atau aktifkan keperluan di luar BOQ.
+                  </p>
+                </div>
+
+                {/* Bar Status Alokasi Live & Tombol Bagi Otomatis */}
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    allocCheck.remaining === 0 && allocCheck.checkedCount > 0
+                      ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                      : allocCheck.remaining < 0
+                      ? 'border-rose-300 bg-rose-50/70 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
+                      : 'border-amber-300 bg-amber-50/70 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono">
+                    <span>
+                      Total Keluar: <b>{fmtQ(answers.qty)} {activeUom}</b>
+                    </span>
+                    <span>
+                      Terbagi: <b>{fmtQ(allocCheck.allocatedTotal)}</b>
+                    </span>
+                    <span className="font-bold">
+                      {allocCheck.remaining === 0 && allocCheck.checkedCount > 0
+                        ? '✓ Terbagi penuh'
+                        : allocCheck.remaining > 0
+                        ? `Sisa belum dibagi: ${fmtQ(allocCheck.remaining)} ${activeUom}`
+                        : `Lebih ${fmtQ(Math.abs(allocCheck.remaining))} ${activeUom}!`}
+                    </span>
+                  </div>
+                  {allocCheck.checkedCount >= 2 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAnswers((prev) => distributeWizardAllocations(prev, 'PROPORTIONAL'));
+                          setStepError(null);
+                        }}
+                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                      >
+                        Bagi Proporsional
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAnswers((prev) => distributeWizardAllocations(prev, 'EQUAL'));
+                          setStepError(null);
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                      >
+                        Bagi Rata
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Daftar Checklist Pos Pekerjaan BOQ */}
+                <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
+                  {answers.physicalMaterial.budget_lines.map((line) => {
+                    const checked = Object.prototype.hasOwnProperty.call(effAlloc, line.id);
+                    const lineQty = checked ? effAlloc[line.id] ?? 0 : 0;
+                    const sisaPos = Math.max(0, line.sisa_anggaran);
+                    return (
+                      <div
+                        key={line.id}
+                        className={`rounded-2xl border-2 transition-all ${
+                          checked
+                            ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/50 ring-1 ring-indigo-500'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAnswers((prev) => toggleWizardBoqLine(prev, line.id));
+                            setStepError(null);
+                          }}
+                          className="w-full text-left p-3.5 flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <span
+                              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 text-xs font-extrabold transition-colors ${
+                                checked
+                                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                                  : 'border-slate-400 bg-white dark:border-slate-500 dark:bg-slate-900'
+                              }`}
+                            >
+                              {checked ? '✓' : ''}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-mono text-sm font-extrabold text-indigo-700 dark:text-indigo-300">
+                                {line.kode_boq}
+                              </div>
+                              <div className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                {line.kategori}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 font-mono text-xs">
+                            <div className="font-bold text-slate-900 dark:text-white">
+                              Sisa: {fmtQ(sisaPos)} {activeUom}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                              Target: {fmtQ(line.qty_boq)}
+                            </div>
+                          </div>
+                        </button>
+
+                        {/* Pertanyaan Inline saat Pos Dicentang: "Pakai berapa di bidang ini?" */}
+                        {checked && (
+                          <div className="border-t border-indigo-200/80 dark:border-indigo-800/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-white/70 dark:bg-slate-900/50 rounded-b-2xl">
+                            <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                              Pakai berapa di bidang ini?
+                            </label>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                max={answers.qty}
+                                step="any"
+                                value={lineQty === 0 ? '' : lineQty}
+                                placeholder="0"
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => {
+                                  const val = Math.max(0, Number(e.target.value) || 0);
+                                  setAnswers((prev) => ({
+                                    ...prev,
+                                    selectedAllocations: {
+                                      ...getEffectiveWizardAllocations(prev),
+                                      [line.id]: val,
+                                    },
+                                  }));
+                                  setStepError(null);
+                                }}
+                                className="w-24 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-right font-mono text-xs font-extrabold text-slate-900 dark:border-indigo-700 dark:bg-slate-800 dark:text-white"
+                              />
+                              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                {activeUom}
+                              </span>
+                              {allocCheck.remaining > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const nextVal = Math.round((lineQty + allocCheck.remaining) * 1000) / 1000;
+                                    setAnswers((prev) => ({
+                                      ...prev,
+                                      selectedAllocations: {
+                                        ...getEffectiveWizardAllocations(prev),
+                                        [line.id]: nextVal,
+                                      },
+                                    }));
+                                    setStepError(null);
+                                  }}
+                                  className="rounded-lg bg-indigo-100 px-2 py-1 text-[10px] font-bold text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900/60 dark:text-indigo-200 cursor-pointer"
+                                >
+                                  + Isi sisa ({fmtQ(allocCheck.remaining)})
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Toggle Keperluan Lain di Luar BOQ (Non-BOQ: Tagih Klien / VO vs Beban Kontraktor) */}
+                  <div
+                    className={`rounded-2xl border-2 transition-all ${
+                      answers.useNonBoq
+                        ? 'border-purple-500 bg-purple-50/70 dark:bg-purple-950/40 ring-1 ring-purple-500'
+                        : 'border-dashed border-slate-300 dark:border-slate-600 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
                     <button
-                      key={line.id}
                       type="button"
                       onClick={() => {
-                        setAnswers({ ...answers, selectedBudgetLineId: line.id });
+                        setAnswers((prev) => toggleWizardNonBoq(prev));
                         setStepError(null);
                       }}
-                      className={`w-full text-left p-4 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 cursor-pointer ${
-                        selected
-                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 ring-1 ring-indigo-500'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700'
-                      }`}
+                      className="w-full text-left p-3.5 flex items-center justify-between gap-3 cursor-pointer"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="font-mono text-sm font-extrabold text-indigo-700 dark:text-indigo-300">
-                          {line.kode_boq}
-                        </div>
-                        <div className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
-                          {line.kategori}
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0 font-mono text-xs">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          Sisa: {line.sisa_anggaran.toLocaleString('id-ID', { maximumFractionDigits: 3 })}{' '}
-                          {activeUom}
-                        </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                          Target: {line.qty_boq.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        <span
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 text-xs font-extrabold transition-colors ${
+                            answers.useNonBoq
+                              ? 'border-purple-600 bg-purple-600 text-white'
+                              : 'border-slate-400 bg-white dark:border-slate-500 dark:bg-slate-900'
+                          }`}
+                        >
+                          {answers.useNonBoq ? '✓' : '+'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-extrabold text-purple-800 dark:text-purple-300">
+                            Keperluan Lain di Luar BOQ (Non-BOQ)
+                          </div>
+                          <div className="text-xs text-slate-600 dark:text-slate-300">
+                            Pekerjaan tambah (VO) ditagihkan ke klien atau penunjang/operasional beban kontraktor.
+                          </div>
                         </div>
                       </div>
                     </button>
-                  );
-                })}
+
+                    {answers.useNonBoq && (
+                      <div className="border-t border-purple-200 dark:border-purple-800/80 px-3.5 py-3 space-y-2.5 bg-white/80 dark:bg-slate-900/60 rounded-b-2xl">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                            Pakai berapa untuk Non-BOQ?
+                          </label>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={answers.qty}
+                              step="any"
+                              value={!answers.nonBoqQty ? '' : answers.nonBoqQty}
+                              placeholder="0"
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setAnswers((prev) => ({ ...prev, nonBoqQty: val }));
+                                setStepError(null);
+                              }}
+                              className="w-24 rounded-lg border border-purple-300 bg-white px-2.5 py-1 text-right font-mono text-xs font-extrabold text-slate-900 dark:border-purple-700 dark:bg-slate-800 dark:text-white"
+                            />
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              {activeUom}
+                            </span>
+                            {allocCheck.remaining > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextVal = Math.round(((answers.nonBoqQty || 0) + allocCheck.remaining) * 1000) / 1000;
+                                  setAnswers((prev) => ({ ...prev, nonBoqQty: nextVal }));
+                                  setStepError(null);
+                                }}
+                                className="rounded-lg bg-purple-100 px-2 py-1 text-[10px] font-bold text-purple-700 hover:bg-purple-200 dark:bg-purple-900/60 dark:text-purple-200 cursor-pointer"
+                              >
+                                + Isi sisa ({fmtQ(allocCheck.remaining)})
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAnswers((prev) => ({ ...prev, nonBoqBillingType: 'TAGIH_KLIEN' }))
+                            }
+                            className={`rounded-xl border px-3 py-2 text-left text-xs transition-all cursor-pointer ${
+                              (answers.nonBoqBillingType || 'TAGIH_KLIEN') === 'TAGIH_KLIEN'
+                                ? 'border-purple-600 bg-purple-600 text-white font-bold'
+                                : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            <div>Tagihkan ke Klien (VO)</div>
+                            <div className="text-[10px] opacity-85 font-normal">
+                              Pekerjaan tambah / permintaan klien
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAnswers((prev) => ({ ...prev, nonBoqBillingType: 'BEBAN_KONTRAKTOR' }))
+                            }
+                            className={`rounded-xl border px-3 py-2 text-left text-xs transition-all cursor-pointer ${
+                              answers.nonBoqBillingType === 'BEBAN_KONTRAKTOR'
+                                ? 'border-amber-600 bg-amber-600 text-white font-bold'
+                                : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            <div>Beban Kontraktor</div>
+                            <div className="text-[10px] opacity-85 font-normal">
+                              Penunjang site / operasional / rework
+                            </div>
+                          </button>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={answers.nonBoqNote || ''}
+                          onChange={(e) => {
+                            setAnswers((prev) => ({ ...prev, nonBoqNote: e.target.value }));
+                            setStepError(null);
+                          }}
+                          placeholder="Keperluan singkat (mis. Tambah bak kontrol / dudukan genset)..."
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* ================================================================
               KARTU 4b KELUAR KETERANGAN (BIRU LANGIT): EXIT_NOTE
@@ -1318,6 +1603,35 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                       </div>
                     </div>
                   )}
+                  {(() => {
+                    const splitPreview = buildStockMutationPayloads(answers, providerLabels);
+                    if (splitPreview.length <= 1 && !splitPreview[0]?.payload.is_non_boq) return null;
+                    return (
+                      <div className="sm:col-span-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-800 dark:bg-indigo-950/30">
+                        <div className="text-[11px] uppercase font-bold text-indigo-700 dark:text-indigo-300 mb-1.5">
+                          Rincian Alokasi Pemakaian ({splitPreview.length} Baris)
+                        </div>
+                        <div className="space-y-1">
+                          {splitPreview.map((sp, idx) => (
+                            <div
+                              key={idx}
+                              className="flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                                {sp.payload.is_non_boq
+                                  ? sp.summary.ruleBadge
+                                  : sp.summary.extraValue || sp.payload.tujuan_keperluan}
+                              </span>
+                              <span className="shrink-0 font-mono font-extrabold text-rose-700 dark:text-rose-300">
+                                -{sp.payload.jumlah.toLocaleString('id-ID', { maximumFractionDigits: 3 })}{' '}
+                                {sp.summary.uom}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {processed.summary.hargaDisplay && !isViewer && (
                     <div>
                       <div className="text-[11px] uppercase font-bold text-slate-600 dark:text-slate-300">
