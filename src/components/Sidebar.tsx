@@ -245,7 +245,7 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside
-      className={`flex w-full shrink-0 flex-col border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 md:min-h-[calc(100vh-53px)] md:border-b-0 md:border-r transition-all duration-300 ease-in-out ${
+      className={`flex w-full shrink-0 flex-col border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 md:sticky md:top-[53px] md:z-20 md:h-[calc(100vh-53px)] md:self-start md:overflow-y-auto md:border-b-0 md:border-r transition-all duration-300 ease-in-out ${
         isCollapsed ? 'md:w-20' : 'md:w-64'
       }`}
     >
