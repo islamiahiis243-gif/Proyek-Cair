@@ -39,7 +39,7 @@ export interface ExportColumnDef {
 }
 
 export interface ExportFilterScope {
-  providerScope: 'ALL' | 'KONTRAKTOR' | 'IMK';
+  providerScope: 'ALL' | 'KONTRAKTOR' | 'KLIEN';
   statusScope: string;
   transactionType: 'ALL' | 'MASUK' | 'KELUAR';
   onlyRemaining: boolean;
@@ -234,7 +234,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
   });
 
   // State 3: Filter Scope (FROM, WHERE)
-  const [providerScope, setProviderScope] = useState<'ALL' | 'KONTRAKTOR' | 'IMK'>('ALL');
+  const [providerScope, setProviderScope] = useState<'ALL' | 'KONTRAKTOR' | 'KLIEN'>('ALL');
   const [statusScope, setStatusScope] = useState<string>('ALL');
   const [transactionType, setTransactionType] = useState<'ALL' | 'MASUK' | 'KELUAR'>('ALL');
   const [onlyRemaining, setOnlyRemaining] = useState<boolean>(false);
@@ -380,7 +380,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
       }
     } else if (profileKey === 'KLIEN_KENDALA') {
       // PROFIL: PEMBELAAN KONTRAKTOR / KENDALA MATERIAL KLIEN
-      setProviderScope('IMK');
+      setProviderScope('KLIEN');
       setOnlyRemaining(true);
       setStatusScope('ALL');
       setIncludeFinancials(false);
@@ -767,7 +767,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
               <div className="grid grid-cols-3 gap-1.5">
                 {[
                   { id: 'KONTRAKTOR', label: 'Kontraktor Saja', sub: tenantBranding.contractorName },
-                  { id: 'IMK', label: 'Jatah Klien', sub: tenantBranding.clientName },
+                  { id: 'KLIEN', label: 'Jatah Klien', sub: tenantBranding.clientName },
                   { id: 'ALL', label: 'Semua Pihak', sub: 'Gabungan' }
                 ].map(p => (
                   <button
@@ -1219,7 +1219,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
                   ) : (
                     <>
                       <span>
-                        {providerScope === 'KONTRAKTOR' ? 'Tanggungan Kontraktor' : providerScope === 'IMK' ? 'Jatah Klien' : 'Semua Pihak'}
+                        {providerScope === 'KONTRAKTOR' ? 'Tanggungan Kontraktor' : providerScope === 'KLIEN' ? 'Jatah Klien' : 'Semua Pihak'}
                       </span>
                       <span> · </span>
                       <span>{onlyRemaining ? 'Hanya Sisa Kurang (>0)' : statusScope === 'HAS_ARRIVED' ? 'Hanya yang Masuk' : 'Semua Status'}</span>

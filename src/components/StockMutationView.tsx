@@ -419,7 +419,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   // State untuk Tab 1: Pantau Pemenuhan BOQ
   const [boqSearchQuery, setBoqSearchQuery] = useState('');
   const deferredBoqSearchQuery = useDeferredValue(boqSearchQuery);
-  const [boqProviderFilter, setBoqProviderFilter] = useState<'ALL' | 'KONTRAKTOR' | 'IMK'>('ALL');
+  const [boqProviderFilter, setBoqProviderFilter] = useState<'ALL' | 'KONTRAKTOR' | 'KLIEN'>('ALL');
   const deferredBoqProviderFilter = useDeferredValue(boqProviderFilter);
   const [boqStatusFilter, setBoqStatusFilter] = useState<'ALL' | BoqPosStatusKey | 'Belum dipenuhi' | 'Dalam pemenuhan' | 'Terpenuhi' | 'Melebihi BOQ'>('ALL');
   const deferredBoqStatusFilter = useDeferredValue(boqStatusFilter);
@@ -674,7 +674,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     const q = deferredBoqSearchQuery.trim().toLowerCase();
     const filtered = items.filter((item) => {
       const isClientItem = isClientProvidedRemark(item.keterangan, tenantBranding.clientName);
-      if (deferredBoqProviderFilter === 'IMK' && !isClientItem) return false;
+      if (deferredBoqProviderFilter === 'KLIEN' && !isClientItem) return false;
       if (deferredBoqProviderFilter === 'KONTRAKTOR' && isClientItem) return false;
       if (deferredBoqStatusFilter !== 'ALL') {
         const pm = physicalMaterials.find(
@@ -1750,7 +1750,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         const providerLabel =
           boqProviderFilter === 'KONTRAKTOR'
             ? tenantBranding.contractorName
-            : boqProviderFilter === 'IMK'
+            : boqProviderFilter === 'KLIEN'
             ? tenantBranding.clientName
             : 'Semua Penyedia';
         const statusLabel = boqStatusFilter === 'ALL' ? 'Semua Status' : boqStatusFilter;
@@ -1805,7 +1805,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
             const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
             return (disc.kontraktorTargetQty || 0) > 0;
           });
-        } else if (config.filterScope.providerScope === 'IMK') {
+        } else if (config.filterScope.providerScope === 'KLIEN') {
           materialsToExport = materialsToExport.filter(pm => {
             const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
             return (disc.imkTargetQty || 0) > 0;
@@ -1817,7 +1817,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
             const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
             if (config.filterScope.providerScope === 'KONTRAKTOR') {
               return (disc.kontraktorSisaQty || 0) > 0;
-            } else if (config.filterScope.providerScope === 'IMK') {
+            } else if (config.filterScope.providerScope === 'KLIEN') {
               return (disc.imkSisaQty || 0) > 0;
             } else {
               return Math.max(0, (pm.total_qty_boq || 0) - (pm.total_qty_masuk || 0)) > 0;
@@ -1832,7 +1832,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
             if (config.filterScope.providerScope === 'KONTRAKTOR') {
               const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
               return (disc.masukKontraktor || 0) > 0;
-            } else if (config.filterScope.providerScope === 'IMK') {
+            } else if (config.filterScope.providerScope === 'KLIEN') {
               const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
               return (disc.masukKlien || 0) > 0;
             }
@@ -1843,7 +1843,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
             if (config.filterScope.providerScope === 'KONTRAKTOR') {
               const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
               return (disc.masukKontraktor || 0) === 0;
-            } else if (config.filterScope.providerScope === 'IMK') {
+            } else if (config.filterScope.providerScope === 'KLIEN') {
               const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
               return (disc.masukKlien || 0) === 0;
             }
@@ -1858,23 +1858,23 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
             if (config.sortConfig.key === 'target_kebutuhan') {
               const discA = summarizeMaterialIncomingDiscrepancy(a, stockMutations, providerLabels);
               const discB = summarizeMaterialIncomingDiscrepancy(b, stockMutations, providerLabels);
-              const qA = config.filterScope.providerScope === 'KONTRAKTOR' ? discA.kontraktorTargetQty : config.filterScope.providerScope === 'IMK' ? discA.imkTargetQty : (a.total_qty_boq || 0);
-              const qB = config.filterScope.providerScope === 'KONTRAKTOR' ? discB.kontraktorTargetQty : config.filterScope.providerScope === 'IMK' ? discB.imkTargetQty : (b.total_qty_boq || 0);
+              const qA = config.filterScope.providerScope === 'KONTRAKTOR' ? discA.kontraktorTargetQty : config.filterScope.providerScope === 'KLIEN' ? discA.imkTargetQty : (a.total_qty_boq || 0);
+              const qB = config.filterScope.providerScope === 'KONTRAKTOR' ? discB.kontraktorTargetQty : config.filterScope.providerScope === 'KLIEN' ? discB.imkTargetQty : (b.total_qty_boq || 0);
               return (qA - qB) * dirMul;
             }
             if (config.sortConfig.key === 'sudah_masuk') {
               const discA = summarizeMaterialIncomingDiscrepancy(a, stockMutations, providerLabels);
               const discB = summarizeMaterialIncomingDiscrepancy(b, stockMutations, providerLabels);
-              const mA = config.filterScope.providerScope === 'KONTRAKTOR' ? discA.masukKontraktor : config.filterScope.providerScope === 'IMK' ? discA.masukKlien : (a.total_qty_masuk || 0);
-              const mB = config.filterScope.providerScope === 'KONTRAKTOR' ? discB.masukKontraktor : config.filterScope.providerScope === 'IMK' ? discB.masukKlien : (b.total_qty_masuk || 0);
+              const mA = config.filterScope.providerScope === 'KONTRAKTOR' ? discA.masukKontraktor : config.filterScope.providerScope === 'KLIEN' ? discA.masukKlien : (a.total_qty_masuk || 0);
+              const mB = config.filterScope.providerScope === 'KONTRAKTOR' ? discB.masukKontraktor : config.filterScope.providerScope === 'KLIEN' ? discB.masukKlien : (b.total_qty_masuk || 0);
               return (mA - mB) * dirMul;
             }
             if (config.sortConfig.key === 'saldo_gudang') return (a.stok_fisik - b.stok_fisik) * dirMul;
             if (config.sortConfig.key === 'sisa_belum_tiba') {
               const discA = summarizeMaterialIncomingDiscrepancy(a, stockMutations, providerLabels);
               const discB = summarizeMaterialIncomingDiscrepancy(b, stockMutations, providerLabels);
-              const sisaA = config.filterScope.providerScope === 'KONTRAKTOR' ? discA.kontraktorSisaQty : config.filterScope.providerScope === 'IMK' ? discA.imkSisaQty : Math.max(0, (a.total_qty_boq || 0) - (a.total_qty_masuk || 0));
-              const sisaB = config.filterScope.providerScope === 'KONTRAKTOR' ? discB.kontraktorSisaQty : config.filterScope.providerScope === 'IMK' ? discB.imkSisaQty : Math.max(0, (b.total_qty_boq || 0) - (b.total_qty_masuk || 0));
+              const sisaA = config.filterScope.providerScope === 'KONTRAKTOR' ? discA.kontraktorSisaQty : config.filterScope.providerScope === 'KLIEN' ? discA.imkSisaQty : Math.max(0, (a.total_qty_boq || 0) - (a.total_qty_masuk || 0));
+              const sisaB = config.filterScope.providerScope === 'KONTRAKTOR' ? discB.kontraktorSisaQty : config.filterScope.providerScope === 'KLIEN' ? discB.imkSisaQty : Math.max(0, (b.total_qty_boq || 0) - (b.total_qty_masuk || 0));
               return (sisaA - sisaB) * dirMul;
             }
             return 0;
@@ -1911,7 +1911,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         let itemsToExport = [...items];
         if (config.filterScope.providerScope === 'KONTRAKTOR') {
           itemsToExport = itemsToExport.filter(it => !isClientProvidedRemark(it.keterangan, tenantBranding.clientName));
-        } else if (config.filterScope.providerScope === 'IMK') {
+        } else if (config.filterScope.providerScope === 'KLIEN') {
           itemsToExport = itemsToExport.filter(it => isClientProvidedRemark(it.keterangan, tenantBranding.clientName));
         }
 
@@ -1974,7 +1974,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         let mutationsToExport = [...filteredMutations];
         if (config.filterScope.providerScope === 'KONTRAKTOR') {
           mutationsToExport = mutationsToExport.filter(m => m.owner_type === 'KONTRAKTOR' || !isClientProvidedRemark(m.source_name, tenantBranding.clientName));
-        } else if (config.filterScope.providerScope === 'IMK') {
+        } else if (config.filterScope.providerScope === 'KLIEN') {
           mutationsToExport = mutationsToExport.filter(m => m.owner_type === 'IMK' || m.owner_type === 'KLIEN' || isClientProvidedRemark(m.source_name, tenantBranding.clientName));
         }
 
@@ -2222,7 +2222,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                       onClick={() => {
                         startTransition(() => {
                           setActiveTab('BOQ_MONITOR');
-                          setBoqProviderFilter('IMK');
+                          setBoqProviderFilter('KLIEN');
                           setBoqStatusFilter('BELUM_SERAH');
                         });
                       }}
@@ -3027,9 +3027,9 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                       🏢 {tenantBranding.contractorName}
                     </button>
                     <button
-                      onClick={() => startTransition(() => setBoqProviderFilter('IMK'))}
+                      onClick={() => startTransition(() => setBoqProviderFilter('KLIEN'))}
                       className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                        boqProviderFilter === 'IMK'
+                        boqProviderFilter === 'KLIEN'
                           ? 'bg-purple-600 text-white shadow-xs'
                           : 'text-slate-700 dark:text-slate-200'
                       }`}

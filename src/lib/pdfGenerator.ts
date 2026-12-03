@@ -1712,7 +1712,7 @@ export async function generateWarehouseSummaryPDF(params: {
   stockMutations?: MutasiBarang[];
   branding?: TenantBranding;
   selectedColumns?: string[];
-  providerScope?: 'ALL' | 'KONTRAKTOR' | 'IMK';
+  providerScope?: 'ALL' | 'KONTRAKTOR' | 'KLIEN';
   orientation?: 'portrait' | 'landscape';
   role?: ImpersonateRole;
 }): Promise<DokumenLaporan> {
@@ -1781,7 +1781,7 @@ export async function generateWarehouseSummaryPDF(params: {
           if (disc?.imkTargetQty > 0) {
             extraLines.push(`Lingkup Kontraktor: ${disc.masukKontraktor}/${disc.kontraktorTargetQty} ${pm.satuan} · [Jatah Klien ${disc.imkTargetQty} ${pm.satuan} Dikecualikan]`);
           }
-        } else if (providerScope === 'IMK') {
+        } else if (providerScope === 'KLIEN') {
           if (disc?.kontraktorTargetQty > 0) {
             extraLines.push(`Jatah Pengadaan Klien: ${disc.masukKlien}/${disc.imkTargetQty} ${pm.satuan} · [Lingkup Kontraktor ${disc.kontraktorTargetQty} ${pm.satuan} Dikecualikan]`);
           }
@@ -1803,7 +1803,7 @@ export async function generateWarehouseSummaryPDF(params: {
         let qty = pm.total_qty_boq || 0;
         if (providerScope === 'KONTRAKTOR') {
           qty = disc?.kontraktorTargetQty ?? qty;
-        } else if (providerScope === 'IMK') {
+        } else if (providerScope === 'KLIEN') {
           qty = disc?.imkTargetQty ?? qty;
         }
         return qty.toLocaleString('id-ID', { maximumFractionDigits: 3 });
@@ -1819,7 +1819,7 @@ export async function generateWarehouseSummaryPDF(params: {
         if (providerScope === 'KONTRAKTOR') {
           totalTarget = disc?.kontraktorTargetQty ?? totalTarget;
           totalMasuk = disc?.masukKontraktor ?? totalMasuk;
-        } else if (providerScope === 'IMK') {
+        } else if (providerScope === 'KLIEN') {
           totalTarget = disc?.imkTargetQty ?? totalTarget;
           totalMasuk = disc?.masukKlien ?? totalMasuk;
         }
@@ -1835,7 +1835,7 @@ export async function generateWarehouseSummaryPDF(params: {
         let sisa = Math.max(0, (pm.total_qty_boq || 0) - (pm.total_qty_masuk || 0));
         if (providerScope === 'KONTRAKTOR') {
           sisa = disc?.kontraktorSisaQty ?? sisa;
-        } else if (providerScope === 'IMK') {
+        } else if (providerScope === 'KLIEN') {
           sisa = disc?.imkSisaQty ?? sisa;
         }
         return sisa.toLocaleString('id-ID', { maximumFractionDigits: 3 });
