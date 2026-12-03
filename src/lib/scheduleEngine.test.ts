@@ -12,6 +12,7 @@ import {
   evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
   expandWbsCodePrefixes,
+  extractNonBoqVoItems,
   matchBoqItemsToWbs,
   parseScheduleCsv,
   recalculateScheduleWeightsFromBoq,
@@ -492,5 +493,131 @@ test('Auto-Live warehouse curve & Hijau Semu (Out-of-Sequence) detector work acc
   const autoLive = evaluateAutoLiveCurve(schedule, [], [], '2026-11-22');
   assert.equal(autoLive.autoLiveCumPct, 50);
   assert.equal(autoLive.points.length, 4);
+  assert.equal(autoLive.points[0].autoLiveCumPct, 0); // M1 tidak bocor nilai manual minggu berjalan!
   assert.equal(autoLive.points[3].autoLiveCumPct, null); // Minggu masa depan belum diplot
+});
+
+test('Audit fixes: Non-BOQ VO extraction, Addendum unmatched WBS absorption (100%), and pre-start AHEAD tag', () => {
+  const schedule: ProjectSchedule = {
+    id: 'sch-add',
+    project_id: 'prj-1',
+    title: 'Jadwal Addendum',
+    revision: '01',
+    start_date: '2026-11-20',
+    total_weeks: 4,
+    retention_days: 30,
+    total_budget_rp: 100000000,
+    week_dates: [
+      { week: 1, label: 'M1', date: '2026-11-20' },
+      { week: 2, label: 'M2', date: '2026-11-27' },
+      { week: 3, label: 'M3', date: '2026-12-04' },
+      { week: 4, label: 'M4', date: '2026-12-11' },
+    ],
+    items: [
+      {
+        id: 'w1',
+        wbs_code: 'I.A',
+        division_code: 'I',
+        name: 'Struktur Utama',
+        budget_rp: 100000000,
+        weight_pct: 100,
+        weekly_weights: { M1: 25, M2: 25, M3: 25, M4: 25 },
+        start_week: 1,
+        end_week: 4,
+        actual_pct: 10,
+      },
+    ],
+  };
+
+  // 1. Pre-start (currentWeek === 0, tanggal sebelum start_date) tapi sudah kerja 10% -> harus AHEAD!
+  const evPre = evaluateScheduleProgress(schedule, [], [], '2026-11-15');
+  assert.equal(evPre.currentWeek, 0);
+  const oosPre = evaluateOutOfSequenceStatus(schedule, evPre);
+  assert.equal(oosPre.itemTagById['w1'], 'AHEAD');
+  assert.equal(oosPre.aheadWeightedPct, 10);
+  assert.equal(oosPre.onScheduleWeightedPct, 0);
+
+  // 2. extractNonBoqVoItems hanya ambil TAGIH_KLIEN aktif (abaikan BEBAN_KONTRAKTOR & BATAL)
+  const mat1 = makeItem({
+    id: 'm1',
+    kode_boq: 'I.A.01',
+    nama_barang: 'Semen 50kg',
+    qty_boq: 1000,
+    harga_satuan: 100000,
+  });
+  const txList: MutasiBarang[] = [
+    {
+      id: 'tx-vo-1',
+      barang_id: 'm1',
+      nama_barang: 'Semen 50kg',
+      jenis: 'KELUAR',
+      jumlah: 20,
+      satuan: 'zak',
+      tujuan_keperluan: 'Tambahan Gazebo Taman',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-11-22',
+      stok_sebelum: 50,
+      stok_sesudah: 30,
+      catatan: 'Gazebo Taman',
+      status_dokumen: 'DISETUJUI',
+      is_non_boq: true,
+      non_boq_billing_type: 'TAGIH_KLIEN',
+    },
+    {
+      id: 'tx-internal',
+      barang_id: 'm1',
+      nama_barang: 'Semen 50kg',
+      jenis: 'KELUAR',
+      jumlah: 5,
+      satuan: 'zak',
+      tujuan_keperluan: 'Rework internal',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-11-22',
+      stok_sebelum: 30,
+      stok_sesudah: 25,
+      catatan: 'Perbaikan retak internal',
+      status_dokumen: 'DISETUJUI',
+      is_non_boq: true,
+      non_boq_billing_type: 'BEBAN_KONTRAKTOR',
+    },
+    {
+      id: 'tx-batal',
+      barang_id: 'm1',
+      nama_barang: 'Semen 50kg',
+      jenis: 'KELUAR',
+      jumlah: 10,
+      satuan: 'zak',
+      tujuan_keperluan: 'Salah input',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-11-22',
+      stok_sebelum: 25,
+      stok_sesudah: 15,
+      catatan: 'Salah input',
+      status_dokumen: 'BATAL',
+      is_non_boq: true,
+      non_boq_billing_type: 'TAGIH_KLIEN',
+    },
+  ];
+  const voList = extractNonBoqVoItems(txList, [mat1]);
+  assert.equal(voList.length, 1);
+  assert.equal(voList[0].txId, 'tx-vo-1');
+  assert.equal(voList[0].estimatedValueRp, 2000000);
+
+  // 3. recalculateScheduleWeightsFromBoq menyerap item Addendum baru (ADD/VO/1) ke WBS baru & total bobot tepat 100%
+  const matAddendum = makeItem({
+    id: 'm-add',
+    kode_boq: 'ADD/VO/1',
+    nama_barang: 'Gazebo Taman (Addendum)',
+    kategori: 'ADDENDUM PEKERJAAN TAMBAH (VO)',
+    qty_boq: 1,
+    harga_satuan: 25000000,
+  });
+  const synced = recalculateScheduleWeightsFromBoq(schedule, [mat1, matAddendum], '2026-11-22');
+  assert.equal(synced.items.length, 2);
+  assert.equal(synced.total_budget_rp, 125000000);
+  const wSum = synced.items.reduce((s, it) => s + it.weight_pct, 0);
+  assert.equal(Math.round(wSum * 100) / 100, 100);
+  assert.equal(synced.items[0].weight_pct, 80);
+  assert.equal(synced.items[1].weight_pct, 20);
+  assert.equal(synced.items[1].wbs_code, 'ADD.VO.1');
 });

@@ -36,6 +36,8 @@ import {
   evaluateOutOfSequenceStatus,
   evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
+  extractNonBoqVoItems,
+  NonBoqVoSummaryItem,
   recalculateScheduleWeightsFromBoq,
 } from '../lib/scheduleEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
@@ -62,6 +64,17 @@ interface ScheduleCurvePanelProps {
   onUpdateWbsProgress: (
     updatedItems: ProjectScheduleItem[]
   ) => Promise<{ success: boolean; message: string }>;
+  onPromoteNonBoqToAddendum?: (payload: {
+    txId: string;
+    targetWbsCode?: string;
+    namaBarang: string;
+    satuan: string;
+    qtyBoq: number;
+    hargaSatuan: number;
+    kategori?: string;
+    catatanAddendum?: string;
+    autoSyncSchedule?: boolean;
+  }) => Promise<{ success: boolean; message: string; boqCode?: string }>;
   onOpenProcurement?: () => void;
   onOpenWarehouse?: () => void;
   onOpenCashflow?: () => void;
@@ -88,6 +101,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   clientName,
   onSaveSchedule,
   onUpdateWbsProgress,
+  onPromoteNonBoqToAddendum,
   onOpenProcurement,
   onOpenWarehouse,
   onOpenCashflow,
@@ -100,6 +114,14 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   const [syncingBaseline, setSyncingBaseline] = useState(false);
   const [expandedWbsId, setExpandedWbsId] = useState<string | null>(null);
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
+  const [voPanelOpen, setVoPanelOpen] = useState(false);
+  const [promotingVo, setPromotingVo] = useState<NonBoqVoSummaryItem | null>(null);
+  const [addendumWbsCode, setAddendumWbsCode] = useState('');
+  const [addendumQty, setAddendumQty] = useState('');
+  const [addendumUnitPrice, setAddendumUnitPrice] = useState('');
+  const [addendumNote, setAddendumNote] = useState('');
+  const [addendumAutoSync, setAddendumAutoSync] = useState(true);
+  const [submittingAddendum, setSubmittingAddendum] = useState(false);
 
   const todayIso = getLocalDateIso();
 
@@ -181,11 +203,16 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     return buildWbsBoqDrilldown(target.wbs_code, materials, transactions, purchaseOrders, clientName);
   }, [expandedWbsId, effectiveSchedule, materials, transactions, purchaseOrders, clientName]);
 
-  // 5. Indikasi Auto-Live Gudang (Garis Putus-Putus Ungu — khusus POV Kontraktor)
+  // 5. Daftar VO Non-BOQ (Tagih Klien — di luar 100% kontrak) & Indikasi Auto-Live Gudang (Khusus Kontraktor)
+  const nonBoqVoItems = useMemo(
+    () => extractNonBoqVoItems(transactions, materials),
+    [transactions, materials]
+  );
+
   const autoLive = useMemo(() => {
-    if (!effectiveSchedule) return null;
+    if (!effectiveSchedule || isClientViewer) return null;
     return evaluateAutoLiveCurve(effectiveSchedule, materials, transactions, todayIso);
-  }, [effectiveSchedule, materials, transactions, todayIso]);
+  }, [effectiveSchedule, isClientViewer, materials, transactions, todayIso]);
 
   // 6. Detektor "Hijau Semu" (Out-of-Sequence Progress)
   const outOfSequence = useMemo(() => {
@@ -195,6 +222,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
 
   const handleConfirmAutoLiveToOfficial = async () => {
     if (!effectiveSchedule || !canUpdateProgress) return;
+    const prevItems = localItems;
     const nextItems = localItems.map((it) => {
       const sug = suggestionsById.get(it.id);
       if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
@@ -204,8 +232,49 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     setSavingProgress(true);
     const res = await onUpdateWbsProgress(nextItems);
     setSavingProgress(false);
-    if (res.success) setHasUnsavedChanges(false);
+    if (res.success) {
+      setHasUnsavedChanges(false);
+    } else {
+      // Rollback bersih bila gagal simpan ke Supabase agar UI tetap jujur
+      setLocalItems(prevItems);
+    }
     onNotify(res.success ? 'ok' : 'err', res.message);
+  };
+
+  const openPromoteVoForm = (vo: NonBoqVoSummaryItem) => {
+    setPromotingVo(vo);
+    setAddendumWbsCode('');
+    setAddendumQty(String(vo.jumlah));
+    setAddendumUnitPrice(String(vo.unitPriceEst || 0));
+    setAddendumNote(vo.purpose || '');
+    setAddendumAutoSync(true);
+  };
+
+  const handleSubmitPromoteAddendum = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promotingVo || !onPromoteNonBoqToAddendum || submittingAddendum) return;
+    const qtyNum = Number(addendumQty);
+    const priceNum = Math.max(0, Number(addendumUnitPrice) || 0);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      onNotify('err', 'Volume Addendum harus lebih dari 0.');
+      return;
+    }
+    setSubmittingAddendum(true);
+    const res = await onPromoteNonBoqToAddendum({
+      txId: promotingVo.txId,
+      targetWbsCode: addendumWbsCode || undefined,
+      namaBarang: promotingVo.namaBarang,
+      satuan: promotingVo.satuan,
+      qtyBoq: qtyNum,
+      hargaSatuan: priceNum,
+      catatanAddendum: addendumNote,
+      autoSyncSchedule: addendumAutoSync,
+    });
+    setSubmittingAddendum(false);
+    onNotify(res.success ? 'ok' : 'err', res.message);
+    if (res.success) {
+      setPromotingVo(null);
+    }
   };
 
   const handleSyncBaselineFromBoq = async () => {
@@ -341,7 +410,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     .join(' ');
 
   // Segmen Area Deviasi (Hijau saat Realisasi >= Rencana, Merah/Oranye saat Realisasi < Rencana)
-  const deviationSegments = actualPts.slice(0, -1).map((p1, i) => {
+  // Jika garis Rencana dan Realisasi berpotongan di tengah minggu, pecah jadi 2 segitiga presisi (anti-bowtie)
+  const deviationSegments = actualPts.slice(0, -1).flatMap((p1, i) => {
     const p2 = actualPts[i + 1];
     const x1 = xFor(p1.idx);
     const x2 = xFor(p2.idx);
@@ -349,12 +419,34 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     const yPlan2 = yFor(p2.plannedCumPct);
     const yAct1 = yFor(p1.actualCumPct ?? 0);
     const yAct2 = yFor(p2.actualCumPct ?? 0);
-    const avgDev = ((p1.actualCumPct ?? 0) - p1.plannedCumPct + ((p2.actualCumPct ?? 0) - p2.plannedCumPct)) / 2;
-    return {
-      key: `${p1.week}-${p2.week}`,
-      isAhead: avgDev >= 0,
-      points: `${x1.toFixed(1)},${yPlan1.toFixed(1)} ${x2.toFixed(1)},${yPlan2.toFixed(1)} ${x2.toFixed(1)},${yAct2.toFixed(1)} ${x1.toFixed(1)},${yAct1.toFixed(1)}`,
-    };
+    const dev1 = (p1.actualCumPct ?? 0) - p1.plannedCumPct;
+    const dev2 = (p2.actualCumPct ?? 0) - p2.plannedCumPct;
+
+    if ((dev1 < 0 && dev2 > 0) || (dev1 > 0 && dev2 < 0)) {
+      const t = Math.abs(dev1) / (Math.abs(dev1) + Math.abs(dev2));
+      const xCross = x1 + (x2 - x1) * t;
+      const yCross = yPlan1 + (yPlan2 - yPlan1) * t;
+      return [
+        {
+          key: `${p1.week}-${p2.week}-a`,
+          isAhead: dev1 >= 0,
+          points: `${x1.toFixed(1)},${yPlan1.toFixed(1)} ${xCross.toFixed(1)},${yCross.toFixed(1)} ${x1.toFixed(1)},${yAct1.toFixed(1)}`,
+        },
+        {
+          key: `${p1.week}-${p2.week}-b`,
+          isAhead: dev2 >= 0,
+          points: `${xCross.toFixed(1)},${yCross.toFixed(1)} ${x2.toFixed(1)},${yPlan2.toFixed(1)} ${x2.toFixed(1)},${yAct2.toFixed(1)}`,
+        },
+      ];
+    }
+
+    return [
+      {
+        key: `${p1.week}-${p2.week}`,
+        isAhead: dev1 + dev2 >= 0,
+        points: `${x1.toFixed(1)},${yPlan1.toFixed(1)} ${x2.toFixed(1)},${yPlan2.toFixed(1)} ${x2.toFixed(1)},${yAct2.toFixed(1)} ${x1.toFixed(1)},${yAct1.toFixed(1)}`,
+      },
+    ];
   });
 
   const hoveredPoint =
@@ -644,10 +736,21 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
               <h4 className="text-xs font-bold text-slate-900 dark:text-white">
                 Grafik Kurva "S" — Rencana, Realisasi & Deviasi Kumulatif (%)
               </h4>
-              {autoLive && autoLive.nonBoqVoCount > 0 && (
-                <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:bg-purple-950/60 dark:text-purple-300">
-                  +{autoLive.nonBoqVoCount} Catatan VO Non-BOQ (di luar 100% kontrak)
-                </span>
+              {nonBoqVoItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setVoPanelOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-full bg-purple-100 px-2.5 py-0.5 text-[10px] font-bold text-purple-700 transition-colors hover:bg-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:hover:bg-purple-900/70"
+                >
+                  {voPanelOpen ? (
+                    <ChevronDown className="h-3 w-3" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3" />
+                  )}
+                  <span>
+                    +{nonBoqVoItems.length} Catatan VO Non-BOQ (di luar 100% kontrak)
+                  </span>
+                </button>
               )}
             </div>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -824,6 +927,184 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             })}
           </svg>
         </div>
+
+        {/* Panel Rincian VO Non-BOQ (Di Luar 100% Kontrak) + Aksi 1-Klik "Jadikan Addendum BOQ" */}
+        {voPanelOpen && nonBoqVoItems.length > 0 && (
+          <div className="mt-3 rounded-xl border border-purple-200 bg-purple-50/50 p-3.5 dark:border-purple-800/70 dark:bg-purple-950/25">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h5 className="text-xs font-bold text-purple-950 dark:text-purple-100">
+                  Catatan Pekerjaan Tambah / VO Non-BOQ ({nonBoqVoItems.length} transaksi)
+                </h5>
+                <p className="mt-0.5 text-[11px] text-purple-800/80 dark:text-purple-300/80">
+                  Tercatat terpisah agar tidak mengacaukan bobot 100% Kurva "S" kontrak awal.
+                  {showFinancials && canManageSchedule
+                    ? ' Jika sudah disepakati resmi sebagai Addendum, klik "Jadikan Addendum BOQ" untuk memasukkan ke BOQ-AllItem & menghitung ulang bobot 100% otomatis.'
+                    : ''}
+                </p>
+              </div>
+              {showFinancials && (
+                <div className="rounded-lg bg-white/80 px-2.5 py-1 font-mono text-[11px] font-bold text-purple-800 dark:bg-slate-900/70 dark:text-purple-300">
+                  Estimasi Total VO:{' '}
+                  {formatRupiah(nonBoqVoItems.reduce((s, v) => s + v.estimatedValueRp, 0))}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-2.5 space-y-2">
+              {nonBoqVoItems.map((vo) => {
+                const isEditingThis = promotingVo?.txId === vo.txId;
+                return (
+                  <div
+                    key={vo.txId}
+                    className="rounded-xl border border-purple-200/80 bg-white p-2.5 text-xs dark:border-purple-900/60 dark:bg-slate-900"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                            {vo.tanggal}
+                          </span>
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            {vo.namaBarang}
+                          </span>
+                          <span className="rounded bg-purple-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-purple-700 dark:bg-purple-950/60 dark:text-purple-300">
+                            {vo.jumlah} {vo.satuan}
+                          </span>
+                          {showFinancials && vo.estimatedValueRp > 0 && (
+                            <span className="font-mono text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                              ≈ {formatRupiah(vo.estimatedValueRp)}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                          Keperluan VO: {vo.purpose}
+                        </p>
+                      </div>
+
+                      {showFinancials && canManageSchedule && onPromoteNonBoqToAddendum && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isEditingThis ? setPromotingVo(null) : openPromoteVoForm(vo)
+                          }
+                          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                            isEditingThis
+                              ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              : 'bg-purple-600 text-white hover:bg-purple-700'
+                          }`}
+                        >
+                          {isEditingThis ? 'Tutup Form' : 'Jadikan Addendum BOQ'}
+                        </button>
+                      )}
+                    </div>
+
+                    {isEditingThis && (
+                      <form
+                        onSubmit={handleSubmitPromoteAddendum}
+                        className="mt-2.5 space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/30"
+                      >
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <label className="block text-[11px]">
+                            <span className="font-semibold text-slate-700 dark:text-slate-300">
+                              Masuk ke Sub-Divisi WBS
+                            </span>
+                            <select
+                              value={addendumWbsCode}
+                              onChange={(e) => setAddendumWbsCode(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                            >
+                              <option value="">Buat Pos Addendum Baru (ADD/VO)</option>
+                              {localItems.map((wbs) => (
+                                <option key={wbs.id} value={wbs.wbs_code}>
+                                  {wbs.wbs_code} — {wbs.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="block text-[11px]">
+                            <span className="font-semibold text-slate-700 dark:text-slate-300">
+                              Volume Addendum ({vo.satuan})
+                            </span>
+                            <input
+                              type="number"
+                              min={0.01}
+                              step="any"
+                              required
+                              value={addendumQty}
+                              onChange={(e) => setAddendumQty(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                            />
+                          </label>
+
+                          <label className="block text-[11px]">
+                            <span className="font-semibold text-slate-700 dark:text-slate-300">
+                              Harga Satuan Addendum (Rp)
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              required
+                              value={addendumUnitPrice}
+                              onChange={(e) => setAddendumUnitPrice(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                            />
+                          </label>
+                        </div>
+
+                        <label className="block text-[11px]">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">
+                            Catatan / Nomor Addendum (Opsional)
+                          </span>
+                          <input
+                            type="text"
+                            value={addendumNote}
+                            onChange={(e) => setAddendumNote(e.target.value)}
+                            placeholder="Contoh: Addendum #1 disetujui klien tgl ..."
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          />
+                        </label>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={addendumAutoSync}
+                              onChange={(e) => setAddendumAutoSync(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded accent-indigo-600"
+                            />
+                            <span>Otomatis selaraskan bobot Kurva "S" kembali tepat 100%</span>
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setPromotingVo(null)}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={submittingAddendum}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>
+                                {submittingAddendum ? 'Memproses...' : 'Resmikan ke BOQ-AllItem'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Peringatan Dini Material 2 Minggu Ke Depan (Khusus Kontraktor) */}

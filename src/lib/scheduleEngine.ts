@@ -1143,21 +1143,85 @@ export function evaluateBoqBaselineDrift(
  */
 export function recalculateScheduleWeightsFromBoq(
   schedule: ProjectSchedule,
-  materials: ItemBarang[]
+  materials: ItemBarang[],
+  asOfDate: string = getLocalDateIso()
 ): Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> {
-  const updatedBudgets = schedule.items.map((it) => {
+  const matchedMaterialIds = new Set<string>();
+  const existingBudgets = schedule.items.map((it) => {
     const matched = matchBoqItemsToWbs(it.wbs_code, materials);
+    for (const m of matched) matchedMaterialIds.add(m.id);
     const matchedSum = Math.round(
       matched.reduce((s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)), 0)
     );
     return matchedSum > 0 ? matchedSum : Math.max(0, Number(it.budget_rp || 0));
   });
 
-  const newTotalBudget = updatedBudgets.reduce((s, b) => s + b, 0);
+  // Deteksi item BOQ baru (misal Addendum VO) yang belum tercakup WBS mana pun agar tidak hilang saat sinkronisasi
+  const totalWeeks = Math.max(1, schedule.total_weeks || schedule.week_dates.length || 12);
+  const startDate = schedule.week_dates[0]?.date || schedule.start_date;
+  const rawElapsed = diffDaysIso(startDate, asOfDate);
+  const currentWeek = rawElapsed < 0 ? 1 : Math.min(totalWeeks, Math.floor(rawElapsed / 7) + 1);
+
+  const addendumGroups = new Map<
+    string,
+    { wbsCode: string; divisionCode: string; name: string; budgetRp: number }
+  >();
+  for (const m of materials) {
+    if (matchedMaterialIds.has(m.id)) continue;
+    const itemBudget = Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0));
+    if (itemBudget <= 0) continue;
+    const rawCode = (m.kode_boq || '').trim();
+    const parts = normalizeWbsTokens(rawCode);
+    const wbsCode =
+      parts.length >= 3
+        ? parts.slice(0, 3).join('.')
+        : parts.length >= 2
+        ? parts.slice(0, 2).join('.')
+        : parts[0] || 'ADD.VO';
+    const key = wbsCode.toUpperCase();
+    const existing = addendumGroups.get(key);
+    if (existing) {
+      existing.budgetRp += itemBudget;
+    } else {
+      addendumGroups.set(key, {
+        wbsCode,
+        divisionCode: (m.kategori || 'ADDENDUM VO').trim(),
+        name: m.kategori && m.kategori !== 'UMUM' ? m.kategori : m.nama_barang,
+        budgetRp: itemBudget,
+      });
+    }
+  }
+
+  const combinedItems: Array<{ item: ProjectScheduleItem; budget: number }> = schedule.items.map(
+    (it, idx) => ({ item: it, budget: existingBudgets[idx] })
+  );
+
+  let addIdx = 1;
+  for (const grp of addendumGroups.values()) {
+    const startW = Math.max(1, Math.min(totalWeeks, currentWeek));
+    const endW = totalWeeks;
+    combinedItems.push({
+      item: {
+        id: `addendum-wbs-${Date.now()}-${addIdx++}`,
+        wbs_code: grp.wbsCode,
+        division_code: grp.divisionCode,
+        name: grp.name,
+        budget_rp: Math.round(grp.budgetRp),
+        weight_pct: 0,
+        weekly_weights: {},
+        start_week: startW,
+        end_week: endW,
+        is_time_based: detectIsTimeBased(grp.wbsCode, grp.name, grp.divisionCode),
+        actual_pct: 0,
+      },
+      budget: Math.round(grp.budgetRp),
+    });
+  }
+
+  const newTotalBudget = combinedItems.reduce((s, x) => s + x.budget, 0);
   const safeTotal = newTotalBudget > 0 ? newTotalBudget : 1;
 
-  const newItems: ProjectScheduleItem[] = schedule.items.map((it, idx) => {
-    const newBudget = updatedBudgets[idx];
+  const newItems: ProjectScheduleItem[] = combinedItems.map(({ item: it, budget: newBudget }) => {
     const newWeight = round2((newBudget / safeTotal) * 100);
     const oldWeightSum = Object.values(it.weekly_weights || {}).reduce((s, v) => s + Number(v || 0), 0);
     const scale = oldWeightSum > 0 ? newWeight / oldWeightSum : 0;
@@ -1346,6 +1410,59 @@ export interface AutoLiveScheduleSummary {
   nonBoqVoCount: number;
 }
 
+export interface NonBoqVoSummaryItem {
+  txId: string;
+  tanggal: string;
+  barangId: string;
+  namaBarang: string;
+  jumlah: number;
+  satuan: string;
+  purpose: string;
+  unitPriceEst: number;
+  estimatedValueRp: number;
+}
+
+/**
+ * Mengekstrak daftar transaksi pemakaian Non-BOQ yang sifatnya Pekerjaan Tambah (VO / Tagih Klien).
+ * Aman untuk POV Klien maupun Kontraktor karena selalu mengabaikan transaksi BEBAN_KONTRAKTOR dan dokumen batal.
+ */
+export function extractNonBoqVoItems(
+  transactions: MutasiBarang[],
+  materials: ItemBarang[]
+): NonBoqVoSummaryItem[] {
+  const matById = new Map<string, ItemBarang>();
+  for (const m of materials || []) matById.set(m.id, m);
+
+  return (transactions || [])
+    .filter(
+      (tx) =>
+        !EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase()) &&
+        tx.jenis === 'KELUAR' &&
+        Boolean(tx.is_non_boq) &&
+        tx.non_boq_billing_type === 'TAGIH_KLIEN'
+    )
+    .map((tx) => {
+      const mat = matById.get(tx.barang_id);
+      const qty = Math.max(0, Number(tx.jumlah || 0));
+      const unitPriceEst = Math.max(
+        0,
+        Number(tx.harga_satuan_beli || 0) || Number(mat?.harga_satuan || 0)
+      );
+      return {
+        txId: tx.id,
+        tanggal: (tx.tanggal || '').slice(0, 10) || '-',
+        barangId: tx.barang_id || '',
+        namaBarang: tx.nama_barang || mat?.nama_barang || 'Material Non-BOQ',
+        jumlah: round2(qty),
+        satuan: tx.satuan || mat?.satuan || 'Unit',
+        purpose: (tx.tujuan_keperluan || tx.purpose || tx.catatan || 'Pekerjaan Tambah (VO)').trim(),
+        unitPriceEst: Math.round(unitPriceEst),
+        estimatedValueRp: Math.round(qty * unitPriceEst),
+      };
+    })
+    .sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+}
+
 export function evaluateAutoLiveCurve(
   schedule: ProjectSchedule,
   materials: ItemBarang[],
@@ -1360,7 +1477,7 @@ export function evaluateAutoLiveCurve(
     (tx) => tx.jenis === 'KELUAR' && tx.is_non_boq && tx.non_boq_billing_type === 'TAGIH_KLIEN'
   ).length;
 
-  const computeWeightedAtDate = (cutoffIso: string): number => {
+  const computeWeightedAtDate = (cutoffIso: string, isCurrentPoint: boolean): number => {
     const txUntil = activeTx.filter((tx) => {
       const d = (tx.tanggal || '').slice(0, 10);
       return !d || d <= cutoffIso;
@@ -1371,13 +1488,15 @@ export function evaluateAutoLiveCurve(
       const effectivePct =
         sug.basis === 'GUDANG_KELUAR' || sug.basis === 'HARI_KALENDER'
           ? sug.suggestedPct
-          : Number(item.actual_pct || 0);
+          : isCurrentPoint
+          ? Number(item.actual_pct || 0)
+          : 0;
       total += (Math.max(0, Math.min(100, effectivePct)) / 100) * Number(item.weight_pct || 0);
     }
     return Math.min(100, round2(total));
   };
 
-  const autoLiveCumPct = computeWeightedAtDate(asOfDate);
+  const autoLiveCumPct = computeWeightedAtDate(asOfDate, true);
   const startDate = schedule.week_dates[0]?.date || schedule.start_date;
   const totalWeeks = Math.max(1, schedule.total_weeks || schedule.week_dates.length || 12);
   const rawElapsed = diffDaysIso(startDate, asOfDate);
@@ -1391,7 +1510,8 @@ export function evaluateAutoLiveCurve(
     return {
       week: w.week,
       label: w.label,
-      autoLiveCumPct: w.week === currentWeek ? autoLiveCumPct : computeWeightedAtDate(cutoff),
+      autoLiveCumPct:
+        w.week === currentWeek ? autoLiveCumPct : computeWeightedAtDate(cutoff, false),
     };
   });
 
@@ -1430,8 +1550,8 @@ export function evaluateOutOfSequenceStatus(
     const actual = Math.max(0, Math.min(100, Number(item.actual_pct || 0)));
     const weighted = (actual / 100) * Number(item.weight_pct || 0);
 
-    if (curWeek > 0 && item.start_week > curWeek) {
-      // Jadwalnya baru di minggu mendatang
+    if (item.start_week > curWeek) {
+      // Jadwalnya baru di minggu mendatang (termasuk saat proyek masih Pra-Mulai / curWeek === 0)
       aheadWeighted += weighted;
       if (actual > 0) {
         aheadItems.push(item);

@@ -47,6 +47,7 @@ import {
   summarizeDailyProgressMetrics,
   validateDailyProgressTransition,
 } from '../lib/dailyProgressEngine';
+import { recalculateScheduleWeightsFromBoq } from '../lib/scheduleEngine';
 import {
   getStoredConfig,
   getStoredUser,
@@ -247,6 +248,17 @@ interface AppContextType {
   updateScheduleWbsProgress: (
     updatedItems: ProjectScheduleItem[]
   ) => Promise<{ success: boolean; message: string }>;
+  promoteNonBoqToAddendum: (payload: {
+    txId: string;
+    targetWbsCode?: string;
+    namaBarang: string;
+    satuan: string;
+    qtyBoq: number;
+    hargaSatuan: number;
+    kategori?: string;
+    catatanAddendum?: string;
+    autoSyncSchedule?: boolean;
+  }) => Promise<{ success: boolean; message: string; boqCode?: string }>;
   dailyProgressKpi: DailyProgressKpiSummary;
   startRainWeatherLog: (params?: {
     kondisi?: DailyWeatherCondition;
@@ -3632,6 +3644,155 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeRole, projectSchedule, user]
   );
 
+  const promoteNonBoqToAddendum = useCallback(
+    async (payload: {
+      txId: string;
+      targetWbsCode?: string;
+      namaBarang: string;
+      satuan: string;
+      qtyBoq: number;
+      hargaSatuan: number;
+      kategori?: string;
+      catatanAddendum?: string;
+      autoSyncSchedule?: boolean;
+    }): Promise<{ success: boolean; message: string; boqCode?: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '') || !canViewFinancials) {
+        return {
+          success: false,
+          message: 'Hanya peran Kontraktor berakses finansial yang dapat meresmikan Addendum BOQ.',
+        };
+      }
+      if (!activeProjectId) {
+        return { success: false, message: 'Pilih proyek aktif terlebih dahulu.' };
+      }
+      const nama = (payload.namaBarang || '').trim();
+      const satuan = (payload.satuan || 'Unit').trim();
+      const qtyBoq = Number(payload.qtyBoq || 0);
+      const hargaSatuan = Math.max(0, Number(payload.hargaSatuan || 0));
+      if (!nama || qtyBoq <= 0) {
+        return { success: false, message: 'Nama pekerjaan/item dan volume Addendum (> 0) wajib diisi.' };
+      }
+
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      try {
+        const existingAddendumCount = items.filter((it) =>
+          /ADD/i.test(it.kode_boq || '')
+        ).length;
+        const seq = existingAddendumCount + 1;
+        const cleanWbs = (payload.targetWbsCode || '').trim();
+        const boqCode = cleanWbs ? `${cleanWbs}/ADD-${seq}` : `ADD/VO/${seq}`;
+        const maxSourceRow = items.reduce(
+          (mx, it) => Math.max(mx, Number((it as any).source_row || 0)),
+          items.length
+        );
+        const kategori = (
+          payload.kategori ||
+          (cleanWbs ? `ADDENDUM ${cleanWbs}` : 'ADDENDUM PEKERJAAN TAMBAH (VO)')
+        ).trim();
+        const remarks = `Addendum Resmi dari VO Non-BOQ${
+          payload.catatanAddendum?.trim() ? ` — ${payload.catatanAddendum.trim()}` : ''
+        }`;
+
+        const { data: insertedBoq, error: insertErr } = await client
+          .from('boq_items')
+          .insert({
+            workspace_id: activeWorkspaceId || null,
+            project_id: activeProjectId,
+            boq_code: boqCode,
+            description: nama,
+            category: kategori,
+            quantity: qtyBoq,
+            uom: satuan,
+            unit_rate: hargaSatuan,
+            remarks,
+            source_sheet: 'Addendum VO',
+            source_row: maxSourceRow + 1,
+            is_stock_item: true,
+            is_active: true,
+          })
+          .select('id, boq_code')
+          .single();
+
+        if (insertErr || !insertedBoq) throw insertErr || new Error('Gagal membuat baris Addendum BOQ.');
+
+        const origTx = stockMutations.find((t) => t.id === payload.txId);
+        const nextNotes = [origTx?.catatan || '', `[Addendum BOQ: ${boqCode}]`]
+          .filter(Boolean)
+          .join(' · ');
+
+        const { error: txErr } = await client
+          .from('inventory_transactions')
+          .update({
+            item_id: insertedBoq.id,
+            is_non_boq: false,
+            non_boq_billing_type: null,
+            notes: nextNotes,
+          })
+          .eq('id', payload.txId)
+          .eq('project_id', activeProjectId);
+
+        if (txErr) throw txErr;
+
+        let scheduleSyncedMsg = '';
+        if (payload.autoSyncSchedule !== false && projectSchedule) {
+          const newMappedItem: ItemBarang = {
+            id: insertedBoq.id,
+            kode_boq: boqCode,
+            nama_barang: nama,
+            kategori,
+            satuan,
+            qty_boq: qtyBoq,
+            is_stock_item: true,
+            has_stock_history: true,
+            qty_tambahan_disetujui: 0,
+            target_kebutuhan_total: qtyBoq,
+            qty_masuk_total: 0,
+            qty_keluar_total: 0,
+            qty_pemenuhan_sisa: qtyBoq,
+            progress_pemenuhan: 0,
+            status_pemenuhan: 'Belum dipenuhi',
+            harga_satuan: hargaSatuan,
+            stok_saat_ini: 0,
+            stok_minimum: 0,
+            status: 'Tidak Tersedia',
+            keterangan: remarks,
+          };
+          const syncedDraft = recalculateScheduleWeightsFromBoq(projectSchedule, [
+            ...items,
+            newMappedItem,
+          ]);
+          const { error: schedErr } = await client
+            .from('project_schedules')
+            .update({
+              revision: syncedDraft.revision,
+              total_budget_rp: syncedDraft.total_budget_rp,
+              items: syncedDraft.items,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', projectSchedule.id);
+          if (!schedErr) {
+            scheduleSyncedMsg = ` & bobot Kurva "S" otomatis diselaraskan 100% (Rev. ${syncedDraft.revision})`;
+          }
+        }
+
+        await refreshData();
+        return {
+          success: true,
+          boqCode,
+          message: `VO berhasil diresmikan menjadi Addendum BOQ (${boqCode})${scheduleSyncedMsg}.`,
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          message: err?.message || 'Gagal meresmikan VO Non-BOQ menjadi Addendum BOQ.',
+        };
+      }
+    },
+    [activeRole, canViewFinancials, activeProjectId, activeWorkspaceId, items, stockMutations, projectSchedule]
+  );
+
   const addProjectMediaAsset = useCallback(
     async (params: {
       media_date: string;
@@ -3887,6 +4048,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         markMediaViewedByClient,
         saveProjectSchedule,
         updateScheduleWbsProgress,
+        promoteNonBoqToAddendum,
         dailyProgressKpi,
         pendingDailyProgressApprovalCount,
         saveDailyProgressReport,

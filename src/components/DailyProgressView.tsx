@@ -67,6 +67,7 @@ export const DailyProgressView: React.FC = () => {
     markMediaViewedByClient,
     saveProjectSchedule,
     updateScheduleWbsProgress,
+    promoteNonBoqToAddendum,
     dailyProgressKpi,
     saveDailyProgressReport,
     advanceDailyProgressWorkflow,
@@ -1317,6 +1318,9 @@ export const DailyProgressView: React.FC = () => {
           clientName={tenantBranding.clientName}
           onSaveSchedule={saveProjectSchedule}
           onUpdateWbsProgress={updateScheduleWbsProgress}
+          onPromoteNonBoqToAddendum={
+            !isViewer && Boolean(canViewFinancials) ? promoteNonBoqToAddendum : undefined
+          }
           onOpenProcurement={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('procurement') : undefined}
           onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
           onOpenCashflow={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('cashflow') : undefined}
