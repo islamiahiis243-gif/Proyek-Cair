@@ -20,8 +20,9 @@ import { getSupabaseClient } from './supabase';
 
 export const MEDIA_LIMITS = {
   MAX_PDF_BYTES: 3 * 1024 * 1024, // 3 MB
-  MAX_VIDEO_BYTES: Math.round(1.5 * 1024 * 1024), // 1.5 MB
-  MAX_VIDEO_DURATION_SEC: 15, // 15 detik
+  MAX_VIDEO_BYTES: 3 * 1024 * 1024, // 3 MB (lolos instan & batas akhir cloud)
+  MAX_VIDEO_RAW_BYTES: 25 * 1024 * 1024, // 25 MB (video mentah galeri -> kompresi otomatis 480p)
+  MAX_VIDEO_DURATION_SEC: 20, // 20 detik
   MAX_PHOTO_RAW_BYTES: 15 * 1024 * 1024, // 15 MB sebelum dikompresi
   MAX_BATCH_PHOTOS: 10, // Maks 10 foto sekaligus per unggahan
   PHOTO_MAX_DIM: 1280,
@@ -195,13 +196,14 @@ export function detectMediaTypeFromFile(file: { type?: string; name?: string }):
 
 export function validateMediaFileForUpload(
   file: { size: number; type?: string; name?: string },
-  durationSec?: number | null
-): { valid: boolean; mediaType?: ProjectMediaType; error?: string } {
+  durationSec?: number | null,
+  options?: { allowAutoCompress?: boolean }
+): { valid: boolean; mediaType?: ProjectMediaType; needsCompression?: boolean; error?: string } {
   const mediaType = detectMediaTypeFromFile(file);
   if (!mediaType) {
     return {
       valid: false,
-      error: 'Format berkas tidak didukung. Gunakan Foto (JPG/PNG/WebP), PDF, atau Video singkat (MP4/WebM).',
+      error: 'Format berkas tidak didukung. Gunakan Foto (JPG/PNG/WebP), PDF, atau Video singkat (MP4/WebM/MOV).',
     };
   }
 
@@ -214,18 +216,32 @@ export function validateMediaFileForUpload(
   }
 
   if (mediaType === 'VIDEO') {
-    if (file.size > MEDIA_LIMITS.MAX_VIDEO_BYTES) {
-      return {
-        valid: false,
-        mediaType,
-        error: `Ukuran video (${formatBytesCompact(file.size)}) melebihi batas hemat kuota (maks. 1,5 MB). Gunakan tombol Rekam Video Mikro (360p, 15 dtk).`,
-      };
-    }
     if (typeof durationSec === 'number' && durationSec > MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC + 1) {
       return {
         valid: false,
         mediaType,
         error: `Durasi video (${Math.round(durationSec)} dtk) melebihi batas maksimal ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik.`,
+      };
+    }
+    if (options?.allowAutoCompress) {
+      if (file.size > MEDIA_LIMITS.MAX_VIDEO_RAW_BYTES) {
+        return {
+          valid: false,
+          mediaType,
+          error: `Ukuran video mentah (${formatBytesCompact(file.size)}) terlalu besar (maks. 25 MB). Potong menjadi klip singkat ≤ ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik atau gunakan "Rekam Video Langsung".`,
+        };
+      }
+      return {
+        valid: true,
+        mediaType,
+        needsCompression: file.size > MEDIA_LIMITS.MAX_VIDEO_BYTES,
+      };
+    }
+    if (file.size > MEDIA_LIMITS.MAX_VIDEO_BYTES) {
+      return {
+        valid: false,
+        mediaType,
+        error: `Ukuran video (${formatBytesCompact(file.size)}) melebihi batas hemat kuota (maks. 3 MB). Gunakan kompresi otomatis atau "Rekam Video Langsung".`,
       };
     }
   }
@@ -238,7 +254,192 @@ export function validateMediaFileForUpload(
     };
   }
 
-  return { valid: true, mediaType };
+  return { valid: true, mediaType, needsCompression: false };
+}
+
+/**
+ * Mengompresi video pendek (3 MB – 25 MB, maks 20 dtk) langsung di browser ke 480p hemat kuota
+ * menggunakan <video> + <canvas> + MediaRecorder tanpa biaya server.
+ */
+export async function compressShortVideoInBrowser(
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<{ file: File; durationSec: number | null; originalBytes: number; compressedBytes: number }> {
+  if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
+    throw new Error(
+      'Peramban ini belum mendukung kompresi video otomatis. Silakan unggah video ≤ 3 MB atau gunakan "Rekam Video Langsung".'
+    );
+  }
+
+  const srcUrl = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.src = srcUrl;
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('Gagal membaca metadata video.')), 8000);
+      video.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('Format video tidak dapat diputar oleh peramban ini untuk dikompresi.'));
+      };
+    });
+
+    const durSec = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+    if (durSec && durSec > MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC + 1) {
+      throw new Error(
+        `Durasi video (${Math.round(durSec)} dtk) melebihi batas maksimal ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik.`
+      );
+    }
+
+    const srcW = video.videoWidth || 640;
+    const srcH = video.videoHeight || 480;
+    const maxLongSide = 640;
+    const scale = Math.min(1, maxLongSide / Math.max(srcW, srcH));
+    // Pastikan dimensi genap agar kompatibel dengan encoder video
+    const targetW = Math.max(240, Math.round((srcW * scale) / 2) * 2);
+    const targetH = Math.max(240, Math.round((srcH * scale) / 2) * 2);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || typeof canvas.captureStream !== 'function') {
+      throw new Error(
+        'Peramban ini belum mendukung kompresi video otomatis. Silakan unggah video ≤ 3 MB atau gunakan "Rekam Video Langsung".'
+      );
+    }
+
+    const canvasStream = canvas.captureStream(24);
+    const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+
+    // Coba pertahankan audio asli jika didukung browser (non-blocking)
+    try {
+      const vidAny = video as any;
+      const vidStream: MediaStream | null =
+        typeof vidAny.captureStream === 'function'
+          ? vidAny.captureStream()
+          : typeof vidAny.mozCaptureStream === 'function'
+          ? vidAny.mozCaptureStream()
+          : null;
+      if (vidStream) {
+        vidStream.getAudioTracks().forEach((tr) => combinedTracks.push(tr));
+      }
+    } catch {
+      // Lanjut tanpa audio jika browser membatasi captureStream pada elemen video
+    }
+
+    const outStream = new MediaStream(combinedTracks);
+    const mimeCandidates = [
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp8',
+      'video/webm',
+      'video/mp4',
+    ];
+    const chosenMime =
+      typeof MediaRecorder.isTypeSupported === 'function'
+        ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || ''
+        : '';
+
+    const recorderOpts: MediaRecorderOptions = {
+      videoBitsPerSecond: 650000,
+      audioBitsPerSecond: 48000,
+    };
+    if (chosenMime) recorderOpts.mimeType = chosenMime;
+
+    const recorder = new MediaRecorder(outStream, recorderOpts);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) chunks.push(ev.data);
+    };
+
+    const compressedFile = await new Promise<File>((resolve, reject) => {
+      let rafId = 0;
+      let stopped = false;
+
+      const finish = () => {
+        if (stopped) return;
+        stopped = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (recorder.state === 'recording') {
+          recorder.stop();
+        }
+      };
+
+      const maxWaitMs = Math.round(((durSec || MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC) + 6) * 1000);
+      const safetyTimer = window.setTimeout(finish, maxWaitMs);
+
+      recorder.onstop = () => {
+        window.clearTimeout(safetyTimer);
+        outStream.getTracks().forEach((t) => t.stop());
+        const rawType = chosenMime || recorder.mimeType || 'video/webm';
+        const baseMime = rawType.split(';')[0].trim().toLowerCase() || 'video/webm';
+        const ext = baseMime.includes('mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(chunks, { type: baseMime });
+        if (blob.size === 0) {
+          reject(new Error('Hasil kompresi video kosong. Coba gunakan "Rekam Video Langsung".'));
+          return;
+        }
+        const outFile = new File([blob], `video_ringkas_${Date.now()}.${ext}`, { type: baseMime });
+        onProgress?.(100);
+        resolve(outFile);
+      };
+
+      recorder.onerror = () => {
+        window.clearTimeout(safetyTimer);
+        outStream.getTracks().forEach((t) => t.stop());
+        reject(new Error('Gagal mengompresi video di peramban.'));
+      };
+
+      video.onended = finish;
+
+      const renderFrame = () => {
+        if (stopped || video.paused || video.ended) return;
+        ctx.drawImage(video, 0, 0, targetW, targetH);
+        if (durSec && durSec > 0) {
+          onProgress?.(Math.min(99, Math.round((video.currentTime / durSec) * 100)));
+        }
+        rafId = requestAnimationFrame(renderFrame);
+      };
+
+      recorder.start(400);
+      video
+        .play()
+        .then(() => {
+          onProgress?.(5);
+          rafId = requestAnimationFrame(renderFrame);
+        })
+        .catch(() => {
+          window.clearTimeout(safetyTimer);
+          finish();
+          reject(new Error('Peramban memblokir pemutaran otomatis untuk kompresi video.'));
+        });
+    });
+
+    if (compressedFile.size > MEDIA_LIMITS.MAX_VIDEO_BYTES) {
+      throw new Error(
+        `Setelah dikompresi, ukuran video masih ${formatBytesCompact(compressedFile.size)} (maks. 3 MB). Coba potong durasi sedikit lebih singkat.`
+      );
+    }
+
+    return {
+      file: compressedFile,
+      durationSec: durSec ? Math.round(durSec) : null,
+      originalBytes: file.size,
+      compressedBytes: compressedFile.size,
+    };
+  } finally {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(srcUrl);
+  }
 }
 
 export function computeProjectMediaQuota(

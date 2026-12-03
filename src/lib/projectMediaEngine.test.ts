@@ -20,12 +20,31 @@ test('detectMediaTypeFromFile & validateMediaFileForUpload enforce strict free-t
   assert.equal(detectMediaTypeFromFile({ type: 'video/webm', name: 'klip.webm' }), 'VIDEO');
   assert.equal(detectMediaTypeFromFile({ type: 'application/zip', name: 'arsip.zip' }), null);
 
-  assert.equal(validateMediaFileForUpload({ size: 2.5 * 1024 * 1024, type: 'video/mp4', name: 'hd.mp4' }, 10).valid, false);
+  // Batas akhir cloud 3 MB & durasi 20 detik
+  assert.equal(validateMediaFileForUpload({ size: 4 * 1024 * 1024, type: 'video/mp4', name: 'hd.mp4' }, 10).valid, false);
   assert.equal(validateMediaFileForUpload({ size: 800 * 1024, type: 'video/webm', name: 'lama.webm' }, 25).valid, false);
 
-  const okVideo = validateMediaFileForUpload({ size: 950 * 1024, type: 'video/webm', name: 'mikro.webm' }, 12);
+  const okVideo = validateMediaFileForUpload({ size: 2.5 * 1024 * 1024, type: 'video/mp4', name: 'pendek.mp4' }, 18);
   assert.equal(okVideo.valid, true);
   assert.equal(okVideo.mediaType, 'VIDEO');
+  assert.equal(okVideo.needsCompression, false);
+
+  // Mode Hibrida Auto-Kompresi (3 MB – 25 MB -> valid + needsCompression: true; > 25 MB -> ditolak)
+  const autoComp = validateMediaFileForUpload(
+    { size: 12 * 1024 * 1024, type: 'video/quicktime', name: 'kamera_hp.mov' },
+    15,
+    { allowAutoCompress: true }
+  );
+  assert.equal(autoComp.valid, true);
+  assert.equal(autoComp.mediaType, 'VIDEO');
+  assert.equal(autoComp.needsCompression, true);
+
+  const tooBigRaw = validateMediaFileForUpload(
+    { size: 30 * 1024 * 1024, type: 'video/mp4', name: 'terlalu_besar.mp4' },
+    15,
+    { allowAutoCompress: true }
+  );
+  assert.equal(tooBigRaw.valid, false);
 
   assert.equal(validateMediaFileForUpload({ size: 4 * 1024 * 1024, type: 'application/pdf', name: 'besar.pdf' }).valid, false);
   assert.equal(validateMediaFileForUpload({ size: 1.2 * 1024 * 1024, type: 'application/pdf', name: 'ptw.pdf' }).valid, true);

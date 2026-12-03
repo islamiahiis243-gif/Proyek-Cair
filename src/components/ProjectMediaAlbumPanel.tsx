@@ -49,6 +49,7 @@ import {
   REACTION_META,
   buildWhatsAppShareText,
   compressPhotosBatch,
+  compressShortVideoInBrowser,
   computeProjectMediaQuota,
   formatBytesCompact,
   formatRelativeTimeId,
@@ -181,6 +182,9 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState('');
+  const [videoCompressing, setVideoCompressing] = useState(false);
+  const [videoCompressPct, setVideoCompressPct] = useState(0);
+  const [videoCompressionNote, setVideoCompressionNote] = useState('');
 
   // Interaksi inline ala Facebook per postingan
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
@@ -382,6 +386,9 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     setComposerTool('NONE');
     setUploadError('');
     setUploadProgressText('');
+    setVideoCompressing(false);
+    setVideoCompressPct(0);
+    setVideoCompressionNote('');
     setUploadModalOpen(false);
   };
 
@@ -488,9 +495,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     e.target.value = '';
     if (!file) return;
     setUploadError('');
+    setVideoCompressionNote('');
     setComposerTool('NONE');
 
-    const initialCheck = validateMediaFileForUpload(file);
+    const initialCheck = validateMediaFileForUpload(file, null, { allowAutoCompress: true });
     if (!initialCheck.valid || !initialCheck.mediaType) {
       const errMsg = initialCheck.error || 'Berkas tidak valid.';
       setUploadError(errMsg);
@@ -500,14 +508,12 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
       return;
     }
 
-    const nextObjectUrl = initialCheck.mediaType === 'PDF' ? '' : URL.createObjectURL(file);
-    let measuredDur: number | null = null;
-
-    if (initialCheck.mediaType === 'VIDEO' && nextObjectUrl) {
-      measuredDur = await readVideoDurationSec(nextObjectUrl);
-      const durCheck = validateMediaFileForUpload(file, measuredDur);
+    if (initialCheck.mediaType === 'VIDEO') {
+      const tempUrl = URL.createObjectURL(file);
+      const measuredDur = await readVideoDurationSec(tempUrl);
+      const durCheck = validateMediaFileForUpload(file, measuredDur, { allowAutoCompress: true });
       if (!durCheck.valid) {
-        URL.revokeObjectURL(nextObjectUrl);
+        URL.revokeObjectURL(tempUrl);
         const errMsg = durCheck.error || 'Durasi video melebihi batas maksimal.';
         setUploadError(errMsg);
         onNotify('err', errMsg);
@@ -515,14 +521,63 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         setQaStep(1);
         return;
       }
+
+      if (durCheck.needsCompression) {
+        // Video 3 MB – 25 MB -> kompresi otomatis 480p di browser dengan progres bar
+        URL.revokeObjectURL(tempUrl);
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        setStagedPhotos([]);
+        setSelectedFile(null);
+        setSelectedType('VIDEO');
+        setSelectedDuration(measuredDur);
+        setPreviewUrl('');
+        setVideoCompressing(true);
+        setVideoCompressPct(0);
+        setQaStep(2);
+        setUploadModalOpen(true);
+
+        try {
+          const result = await compressShortVideoInBrowser(file, (pct) => setVideoCompressPct(pct));
+          const savedPct = Math.max(
+            0,
+            Math.round(((result.originalBytes - result.compressedBytes) / Math.max(1, result.originalBytes)) * 100)
+          );
+          setSelectedFile(result.file);
+          setSelectedDuration(result.durationSec ?? measuredDur);
+          setPreviewUrl(URL.createObjectURL(result.file));
+          setVideoCompressionNote(
+            `Terkompresi otomatis 480p: ${formatBytesCompact(result.originalBytes)} → ${formatBytesCompact(result.compressedBytes)} (hemat ${savedPct}%)`
+          );
+        } catch (err: any) {
+          const errMsg = err?.message || 'Gagal mengompresi video secara otomatis.';
+          setUploadError(errMsg);
+          onNotify('err', errMsg);
+          setQaStep(1);
+        } finally {
+          setVideoCompressing(false);
+        }
+        return;
+      }
+
+      // Video <= 3 MB -> lolos instan tanpa kompresi!
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setStagedPhotos([]);
+      setSelectedFile(file);
+      setSelectedType('VIDEO');
+      setSelectedDuration(measuredDur);
+      setPreviewUrl(tempUrl);
+      setQaStep(2);
+      setUploadModalOpen(true);
+      return;
     }
 
+    // PDF
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setStagedPhotos([]);
     setSelectedFile(file);
     setSelectedType(initialCheck.mediaType);
-    setSelectedDuration(measuredDur);
-    setPreviewUrl(nextObjectUrl);
+    setSelectedDuration(null);
+    setPreviewUrl('');
     setQaStep(2);
     setUploadModalOpen(true);
   };
@@ -955,7 +1010,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
             {composerTool === 'VIDEO' && (
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/25">
                 <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                  <span>Pilih Cara Bagikan Video (Maks. 1,5 MB · 15 Detik)</span>
+                  <span>Bagikan Video Pendek (Maks. 20 Detik · Hemat Kuota Otomatis)</span>
                   <button
                     type="button"
                     onClick={() => setComposerTool('NONE')}
@@ -974,7 +1029,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                     <div>
                       <div>Rekam Video Langsung</div>
                       <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                        Hemat kuota 360p (maks. 15 dtk)
+                        Hemat kuota 360p (maks. 20 dtk)
                       </div>
                     </div>
                   </button>
@@ -983,7 +1038,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                     <div>
                       <div>Pilih Video dari Galeri</div>
                       <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                        MP4 / WebM / MOV (maks. 1,5 MB)
+                        ≤ 3 MB instan · 3–25 MB dikompresi 480p otomatis
                       </div>
                     </div>
                     <input
@@ -1984,10 +2039,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           </div>
                           <div className="flex-1">
                             <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Rekam Video Mikro Langsung (360p · Maks 15 Detik)
+                              Rekam Video Mikro Langsung (360p · Maks 20 Detik)
                             </div>
                             <p className="text-[11px] text-slate-500">
-                              Ukuran sangat hemat (~700 KB) siap tayang di Feed & Reel.
+                              Ukuran sangat hemat (~800 KB) siap tayang di Feed & Reel.
                             </p>
                           </div>
                           <ArrowRight className="h-4 w-4 text-indigo-500" />
@@ -1999,10 +2054,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           </div>
                           <div className="flex-1">
                             <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Pilih Video dari Galeri / Perangkat (MP4 / WebM / MOV)
+                              Pilih Video Pendek dari Galeri (MP4 / WebM / MOV · Maks 20 Detik)
                             </div>
                             <p className="text-[11px] text-slate-500">
-                              Video singkat maks. 1,5 MB & 15 detik siap tayang di Feed & Reel.
+                              ≤ 3 MB langsung unggah · 3–25 MB otomatis dikompresi ringan 480p di browser.
                             </p>
                           </div>
                           <Upload className="h-4 w-4 text-emerald-500" />
@@ -2148,8 +2203,36 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                       </div>
                     )}
 
-                    {previewUrl && selectedType === 'VIDEO' && (
-                      <video src={previewUrl} controls playsInline className="max-h-40 w-full rounded-xl bg-black" />
+                    {videoCompressing && selectedType === 'VIDEO' && (
+                      <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 dark:border-indigo-800 dark:bg-indigo-950/40">
+                        <div className="flex items-center justify-between text-xs font-bold text-indigo-800 dark:text-indigo-200">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                            Mengompresi video ke 480p agar hemat kuota...
+                          </span>
+                          <span className="font-mono">{videoCompressPct}%</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-indigo-200/70 dark:bg-indigo-900/70">
+                          <div
+                            className="h-full rounded-full bg-indigo-600 transition-all duration-200 dark:bg-indigo-400"
+                            style={{ width: `${Math.max(5, videoCompressPct)}%` }}
+                          />
+                        </div>
+                        <p className="text-[10px] text-indigo-700/80 dark:text-indigo-300/80">
+                          Proses berjalan di perangkat Anda secara real-time (~sesuai durasi klip). Mohon tunggu sebentar.
+                        </p>
+                      </div>
+                    )}
+
+                    {previewUrl && selectedType === 'VIDEO' && !videoCompressing && (
+                      <div className="space-y-1.5">
+                        <video src={previewUrl} controls playsInline className="max-h-40 w-full rounded-xl bg-black" />
+                        {videoCompressionNote && (
+                          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                            ✓ {videoCompressionNote}
+                          </div>
+                        )}
+                      </div>
                     )}
                     {selectedFile && selectedType === 'PDF' && (
                       <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60">
@@ -2293,12 +2376,14 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                 {qaStep === 2 && (
                   <button
                     type="submit"
-                    disabled={uploading}
+                    disabled={uploading || videoCompressing || (selectedType === 'VIDEO' && !selectedFile)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <Upload className="h-3.5 w-3.5" />
                     <span>
-                      {uploading
+                      {videoCompressing
+                        ? `Mengompresi (${videoCompressPct}%)...`
+                        : uploading
                         ? 'Menerbitkan...'
                         : stagedPhotos.length > 1
                         ? `Terbitkan ${stagedPhotos.length} Foto`
