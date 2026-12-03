@@ -4,9 +4,11 @@ import {
   buildScheduleFromBoq,
   buildWbsBoqDrilldown,
   computeSuggestedActualPct,
+  evaluateAutoLiveCurve,
   evaluateBoqBaselineDrift,
   evaluateEarnedValueMetrics,
   evaluateLookAheadMaterialAlerts,
+  evaluateOutOfSequenceStatus,
   evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
   expandWbsCodePrefixes,
@@ -418,4 +420,77 @@ test('BOQ-SCurve 4 integrations: drilldown, baseline drift & recalc, Earned Valu
   const guard = evaluateProgressMaterialGuardrail(schedule.items[0], sug);
   assert.equal(guard.hasWarning, true);
   assert.ok(guard.gapPct >= 50);
+});
+
+test('Auto-Live warehouse curve & Hijau Semu (Out-of-Sequence) detector work accurately', () => {
+  // Minggu 2 (2026-11-20): WBS-1 (wajib M1, bobot 20%) masih 0% (OVERDUE),
+  // tapi WBS-2 (jadwal M4, bobot 50%) dikerjakan duluan 100% -> total 50% > rencana ~20% (+30% = Hijau Semu!)
+  const schedule: ProjectSchedule = {
+    id: 'sch-fg',
+    project_id: 'prj-1',
+    title: 'Jadwal Hijau Semu',
+    revision: '01',
+    start_date: '2026-11-13',
+    total_weeks: 4,
+    retention_days: 30,
+    total_budget_rp: 100000000,
+    week_dates: [
+      { week: 1, label: 'M1', date: '2026-11-13' },
+      { week: 2, label: 'M2', date: '2026-11-20' },
+      { week: 3, label: 'M3', date: '2026-11-27' },
+      { week: 4, label: 'M4', date: '2026-12-04' },
+    ],
+    items: [
+      {
+        id: 'w-overdue',
+        wbs_code: 'I.A',
+        division_code: 'I',
+        name: 'Pondasi (Wajib M1)',
+        budget_rp: 20000000,
+        weight_pct: 20,
+        weekly_weights: { M1: 20 },
+        start_week: 1,
+        end_week: 1,
+        actual_pct: 0,
+      },
+      {
+        id: 'w-mid',
+        wbs_code: 'I.B',
+        division_code: 'I',
+        name: 'Dinding (M2-M3)',
+        budget_rp: 30000000,
+        weight_pct: 30,
+        weekly_weights: { M2: 15, M3: 15 },
+        start_week: 2,
+        end_week: 3,
+        actual_pct: 0,
+      },
+      {
+        id: 'w-ahead',
+        wbs_code: 'I.H',
+        division_code: 'I',
+        name: 'Pabrikasi Atap (Jadwal M4)',
+        budget_rp: 50000000,
+        weight_pct: 50,
+        weekly_weights: { M4: 50 },
+        start_week: 4,
+        end_week: 4,
+        actual_pct: 100,
+      },
+    ],
+  };
+
+  const ev = evaluateScheduleProgress(schedule, [], [], '2026-11-22');
+  const oos = evaluateOutOfSequenceStatus(schedule, ev);
+  assert.equal(oos.isFalseGreen, true);
+  assert.equal(oos.onScheduleWeightedPct, 0);
+  assert.equal(oos.aheadWeightedPct, 50);
+  assert.equal(oos.itemTagById['w-overdue'], 'OVERDUE');
+  assert.equal(oos.itemTagById['w-ahead'], 'AHEAD');
+  assert.ok(oos.bannerMessage.includes('Hijau Semu'));
+
+  const autoLive = evaluateAutoLiveCurve(schedule, [], [], '2026-11-22');
+  assert.equal(autoLive.autoLiveCumPct, 50);
+  assert.equal(autoLive.points.length, 4);
+  assert.equal(autoLive.points[3].autoLiveCumPct, null); // Minggu masa depan belum diplot
 });

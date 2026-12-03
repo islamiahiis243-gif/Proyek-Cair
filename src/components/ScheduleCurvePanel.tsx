@@ -29,9 +29,11 @@ import type {
 import {
   buildWbsBoqDrilldown,
   computeSuggestedActualPct,
+  evaluateAutoLiveCurve,
   evaluateBoqBaselineDrift,
   evaluateEarnedValueMetrics,
   evaluateLookAheadMaterialAlerts,
+  evaluateOutOfSequenceStatus,
   evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
   recalculateScheduleWeightsFromBoq,
@@ -179,6 +181,33 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     return buildWbsBoqDrilldown(target.wbs_code, materials, transactions, purchaseOrders, clientName);
   }, [expandedWbsId, effectiveSchedule, materials, transactions, purchaseOrders, clientName]);
 
+  // 5. Indikasi Auto-Live Gudang (Garis Putus-Putus Ungu — khusus POV Kontraktor)
+  const autoLive = useMemo(() => {
+    if (!effectiveSchedule) return null;
+    return evaluateAutoLiveCurve(effectiveSchedule, materials, transactions, todayIso);
+  }, [effectiveSchedule, materials, transactions, todayIso]);
+
+  // 6. Detektor "Hijau Semu" (Out-of-Sequence Progress)
+  const outOfSequence = useMemo(() => {
+    if (!effectiveSchedule || !evaluation) return null;
+    return evaluateOutOfSequenceStatus(effectiveSchedule, evaluation);
+  }, [effectiveSchedule, evaluation]);
+
+  const handleConfirmAutoLiveToOfficial = async () => {
+    if (!effectiveSchedule || !canUpdateProgress) return;
+    const nextItems = localItems.map((it) => {
+      const sug = suggestionsById.get(it.id);
+      if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
+      return { ...it, actual_pct: sug.suggestedPct };
+    });
+    setLocalItems(nextItems);
+    setSavingProgress(true);
+    const res = await onUpdateWbsProgress(nextItems);
+    setSavingProgress(false);
+    if (res.success) setHasUnsavedChanges(false);
+    onNotify(res.success ? 'ok' : 'err', res.message);
+  };
+
   const handleSyncBaselineFromBoq = async () => {
     if (!effectiveSchedule || syncingBaseline) return;
     setSyncingBaseline(true);
@@ -298,8 +327,42 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     )
     .join(' ');
 
+  // Kurva Indikasi Auto-Live Gudang (Garis Putus-Putus Ungu — khusus POV Kontraktor)
+  const autoLivePts = !isClientViewer && autoLive
+    ? autoLive.points
+        .map((p, idx) => ({ ...p, idx }))
+        .filter((p) => p.autoLiveCumPct !== null)
+    : [];
+  const autoLivePath = autoLivePts
+    .map(
+      (p, i) =>
+        `${i === 0 ? 'M' : 'L'} ${xFor(p.idx).toFixed(1)} ${yFor(p.autoLiveCumPct ?? 0).toFixed(1)}`
+    )
+    .join(' ');
+
+  // Segmen Area Deviasi (Hijau saat Realisasi >= Rencana, Merah/Oranye saat Realisasi < Rencana)
+  const deviationSegments = actualPts.slice(0, -1).map((p1, i) => {
+    const p2 = actualPts[i + 1];
+    const x1 = xFor(p1.idx);
+    const x2 = xFor(p2.idx);
+    const yPlan1 = yFor(p1.plannedCumPct);
+    const yPlan2 = yFor(p2.plannedCumPct);
+    const yAct1 = yFor(p1.actualCumPct ?? 0);
+    const yAct2 = yFor(p2.actualCumPct ?? 0);
+    const avgDev = ((p1.actualCumPct ?? 0) - p1.plannedCumPct + ((p2.actualCumPct ?? 0) - p2.plannedCumPct)) / 2;
+    return {
+      key: `${p1.week}-${p2.week}`,
+      isAhead: avgDev >= 0,
+      points: `${x1.toFixed(1)},${yPlan1.toFixed(1)} ${x2.toFixed(1)},${yPlan2.toFixed(1)} ${x2.toFixed(1)},${yAct2.toFixed(1)} ${x1.toFixed(1)},${yAct1.toFixed(1)}`,
+    };
+  });
+
   const hoveredPoint =
     hoveredWeek !== null ? pts.find((p) => p.week === hoveredWeek) || null : null;
+  const hoveredAutoLive =
+    hoveredWeek !== null && autoLive
+      ? autoLive.points.find((p) => p.week === hoveredWeek)?.autoLiveCumPct ?? null
+      : null;
 
   return (
     <div className="space-y-4">
@@ -534,32 +597,108 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       )}
 
-      {/* Grafik Kurva "S" SVG Responsif */}
+      {/* Detektor "Hijau Semu" & Pemecah Progres (Tepat Jadwal vs Dikerjakan Duluan) */}
+      {outOfSequence && (outOfSequence.isFalseGreen || outOfSequence.aheadItems.length > 0) && (
+        <div
+          className={`rounded-2xl border px-4 py-3 text-xs ${
+            outOfSequence.isFalseGreen
+              ? 'border-amber-300 bg-amber-50/80 text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100'
+              : 'border-indigo-200 bg-indigo-50/60 text-indigo-950 dark:border-indigo-800/70 dark:bg-indigo-950/25 dark:text-indigo-100'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  outOfSequence.isFalseGreen
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-indigo-600 dark:text-indigo-400'
+                }`}
+              />
+              <div>
+                <div className="font-bold">
+                  {outOfSequence.isFalseGreen
+                    ? 'Peringatan Hijau Semu (Out-of-Sequence Progress)'
+                    : 'Info Urutan Pekerjaan (Ada Pos Dikerjakan Duluan)'}
+                </div>
+                <p className="mt-0.5 text-[11px] opacity-90">{outOfSequence.bannerMessage}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+              <span className="rounded-lg bg-white/80 px-2.5 py-1 font-bold text-emerald-700 dark:bg-slate-900/70 dark:text-emerald-300">
+                Tepat Jadwal: {outOfSequence.onScheduleWeightedPct.toFixed(1)}%
+              </span>
+              <span className="rounded-lg bg-white/80 px-2.5 py-1 font-bold text-purple-700 dark:bg-slate-900/70 dark:text-purple-300">
+                Dikerjakan Duluan: +{outOfSequence.aheadWeightedPct.toFixed(1)}%
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Grafik Kurva "S" SVG Responsif (3 Garis + Area Deviasi) */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-              Grafik Kurva "S" — Rencana vs Realisasi Kumulatif (%)
-            </h4>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                Grafik Kurva "S" — Rencana, Realisasi & Deviasi Kumulatif (%)
+              </h4>
+              {autoLive && autoLive.nonBoqVoCount > 0 && (
+                <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:bg-purple-950/60 dark:text-purple-300">
+                  +{autoLive.nonBoqVoCount} Catatan VO Non-BOQ (di luar 100% kontrak)
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
               {hoveredPoint
-                ? `${hoveredPoint.label} (${hoveredPoint.date}): Rencana ${hoveredPoint.plannedCumPct.toFixed(2)}%${
-                    hoveredPoint.actualCumPct !== null
-                      ? ` · Realisasi ${hoveredPoint.actualCumPct.toFixed(2)}%`
-                      : ''
-                  }`
-                : 'Arahkan kursor ke titik minggu untuk melihat detail persentase.'}
+                ? (() => {
+                    const dev =
+                      hoveredPoint.actualCumPct !== null
+                        ? hoveredPoint.actualCumPct - hoveredPoint.plannedCumPct
+                        : null;
+                    return `${hoveredPoint.label} (${hoveredPoint.date}): Rencana ${hoveredPoint.plannedCumPct.toFixed(2)}%${
+                      hoveredPoint.actualCumPct !== null
+                        ? ` · Realisasi ${hoveredPoint.actualCumPct.toFixed(2)}% · Deviasi ${dev !== null && dev >= 0 ? '+' : ''}${dev?.toFixed(2)}%`
+                        : ''
+                    }${
+                      !isClientViewer && hoveredAutoLive !== null
+                        ? ` · Auto-Live Gudang ${hoveredAutoLive.toFixed(2)}%`
+                        : ''
+                    }`;
+                  })()
+                : 'Arahkan kursor ke titik minggu untuk melihat rincian Rencana, Realisasi, & Deviasi.'}
             </p>
           </div>
-          <div className="flex items-center gap-3 text-[11px] font-semibold">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
             <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
               <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
               Rencana (Kurva S)
             </span>
             <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-              Realisasi Aktual
+              Realisasi Resmi
             </span>
+            {!isClientViewer && autoLive && (
+              <span className="inline-flex items-center gap-1.5 text-purple-600 dark:text-purple-400">
+                <span className="h-0.5 w-4 border-t-2 border-dashed border-purple-500" />
+                Auto-Live Gudang ({autoLive.autoLiveCumPct.toFixed(1)}%)
+              </span>
+            )}
+            {!isClientViewer &&
+              canUpdateProgress &&
+              autoLive &&
+              Math.abs(autoLive.autoLiveCumPct - evaluation.actualCumPct) >= 0.5 && (
+                <button
+                  type="button"
+                  disabled={savingProgress}
+                  onClick={handleConfirmAutoLiveToOfficial}
+                  className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-purple-700 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Konfirmasi Auto-Live ke Resmi</span>
+                </button>
+              )}
           </div>
         </div>
 
@@ -597,6 +736,30 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 className="stroke-amber-400/70"
                 strokeDasharray="4 3"
                 strokeWidth={1.5}
+              />
+            )}
+
+            {/* Area Arsiran Deviasi (Hijau = Lebih Cepat, Merah/Oranye = Tertinggal) */}
+            {deviationSegments.map((seg) => (
+              <polygon
+                key={seg.key}
+                points={seg.points}
+                className={
+                  seg.isAhead
+                    ? 'fill-emerald-500/15 dark:fill-emerald-400/15'
+                    : 'fill-rose-500/15 dark:fill-rose-400/15'
+                }
+              />
+            ))}
+
+            {/* Kurva Indikasi Auto-Live Gudang (Putus-Putus Ungu — Khusus Kontraktor) */}
+            {autoLivePath && (
+              <path
+                d={autoLivePath}
+                fill="none"
+                className="stroke-purple-500 dark:stroke-purple-400"
+                strokeWidth={2}
+                strokeDasharray="5 4"
               />
             )}
 
@@ -781,6 +944,16 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                           {isScheduledNow && (
                             <span className="rounded bg-blue-100 px-1.5 py-0.2 text-[9px] font-bold text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
                               Aktif M{evaluation.currentWeek}
+                            </span>
+                          )}
+                          {outOfSequence?.itemTagById[it.id] === 'AHEAD' && (
+                            <span className="rounded bg-purple-100 px-1.5 py-0.2 text-[9px] font-bold text-purple-700 dark:bg-purple-950/60 dark:text-purple-300">
+                              Dikerjakan Duluan (Jadwal M{it.start_week})
+                            </span>
+                          )}
+                          {outOfSequence?.itemTagById[it.id] === 'OVERDUE' && (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.2 text-[9px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                              Tertinggal Jadwal (Wajib M{it.start_week}–M{it.end_week})
                             </span>
                           )}
                           {matchedBoqCount > 0 && (

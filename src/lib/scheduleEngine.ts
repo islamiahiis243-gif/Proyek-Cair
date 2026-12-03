@@ -1329,3 +1329,157 @@ export function evaluateProgressMaterialGuardrail(
 
   return { hasWarning: false, gapPct: 0, message: '' };
 }
+
+// ============================================================================
+// 5. Indikasi Auto-Live Gudang (Garis Putus-Putus Ungu) & Detektor "Hijau Semu"
+// ============================================================================
+
+export interface AutoLiveCurvePoint {
+  week: number;
+  label: string;
+  autoLiveCumPct: number | null;
+}
+
+export interface AutoLiveScheduleSummary {
+  autoLiveCumPct: number;
+  points: AutoLiveCurvePoint[];
+  nonBoqVoCount: number;
+}
+
+export function evaluateAutoLiveCurve(
+  schedule: ProjectSchedule,
+  materials: ItemBarang[],
+  transactions: MutasiBarang[],
+  asOfDate: string = getLocalDateIso()
+): AutoLiveScheduleSummary {
+  const activeTx = (transactions || []).filter(
+    (tx) => !EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase())
+  );
+
+  const nonBoqVoCount = activeTx.filter(
+    (tx) => tx.jenis === 'KELUAR' && tx.is_non_boq && tx.non_boq_billing_type === 'TAGIH_KLIEN'
+  ).length;
+
+  const computeWeightedAtDate = (cutoffIso: string): number => {
+    const txUntil = activeTx.filter((tx) => {
+      const d = (tx.tanggal || '').slice(0, 10);
+      return !d || d <= cutoffIso;
+    });
+    let total = 0;
+    for (const item of schedule.items) {
+      const sug = computeSuggestedActualPct(item, materials, txUntil, cutoffIso, schedule);
+      const effectivePct =
+        sug.basis === 'GUDANG_KELUAR' || sug.basis === 'HARI_KALENDER'
+          ? sug.suggestedPct
+          : Number(item.actual_pct || 0);
+      total += (Math.max(0, Math.min(100, effectivePct)) / 100) * Number(item.weight_pct || 0);
+    }
+    return Math.min(100, round2(total));
+  };
+
+  const autoLiveCumPct = computeWeightedAtDate(asOfDate);
+  const startDate = schedule.week_dates[0]?.date || schedule.start_date;
+  const totalWeeks = Math.max(1, schedule.total_weeks || schedule.week_dates.length || 12);
+  const rawElapsed = diffDaysIso(startDate, asOfDate);
+  const currentWeek = rawElapsed < 0 ? 0 : Math.min(totalWeeks, Math.floor(rawElapsed / 7) + 1);
+
+  const points: AutoLiveCurvePoint[] = (schedule.week_dates || []).map((w) => {
+    if (w.week > currentWeek) {
+      return { week: w.week, label: w.label, autoLiveCumPct: null };
+    }
+    const cutoff = w.week === currentWeek ? asOfDate : addDaysToIso(w.date, 6);
+    return {
+      week: w.week,
+      label: w.label,
+      autoLiveCumPct: w.week === currentWeek ? autoLiveCumPct : computeWeightedAtDate(cutoff),
+    };
+  });
+
+  return { autoLiveCumPct, points, nonBoqVoCount };
+}
+
+export type WbsSequenceTag = 'AHEAD' | 'OVERDUE' | 'ON_TRACK';
+
+export interface OutOfSequenceSummary {
+  onScheduleWeightedPct: number;
+  aheadWeightedPct: number;
+  overdueItems: ProjectScheduleItem[];
+  aheadItems: ProjectScheduleItem[];
+  isFalseGreen: boolean;
+  bannerMessage: string;
+  itemTagById: Record<string, WbsSequenceTag>;
+}
+
+/**
+ * Detektor "Hijau Semu" (Out-of-Sequence Progress):
+ * Memisahkan kontribusi progres dari pos yang memang terjadwal s.d. minggu ini (Tepat Jadwal)
+ * vs pos yang jadwalnya baru di minggu mendatang (Dikerjakan Duluan), serta menandai pos wajib yang tertinggal.
+ */
+export function evaluateOutOfSequenceStatus(
+  schedule: ProjectSchedule,
+  evaluation: ScheduleEvaluation
+): OutOfSequenceSummary {
+  const curWeek = evaluation.currentWeek;
+  let onScheduleWeighted = 0;
+  let aheadWeighted = 0;
+  const overdueItems: ProjectScheduleItem[] = [];
+  const aheadItems: ProjectScheduleItem[] = [];
+  const itemTagById: Record<string, WbsSequenceTag> = {};
+
+  for (const item of schedule.items) {
+    const actual = Math.max(0, Math.min(100, Number(item.actual_pct || 0)));
+    const weighted = (actual / 100) * Number(item.weight_pct || 0);
+
+    if (curWeek > 0 && item.start_week > curWeek) {
+      // Jadwalnya baru di minggu mendatang
+      aheadWeighted += weighted;
+      if (actual > 0) {
+        aheadItems.push(item);
+        itemTagById[item.id] = 'AHEAD';
+      } else {
+        itemTagById[item.id] = 'ON_TRACK';
+      }
+    } else {
+      onScheduleWeighted += weighted;
+      // Cek apakah pos yang sudah jatuh tempo tertinggal signifikan
+      if (curWeek > 0 && item.end_week < curWeek && actual < 95) {
+        overdueItems.push(item);
+        itemTagById[item.id] = 'OVERDUE';
+      } else if (curWeek > 0 && item.start_week <= curWeek && item.end_week >= curWeek) {
+        const span = Math.max(1, item.end_week - item.start_week + 1);
+        const weeksPassed = curWeek - item.start_week + 1;
+        const expectedMin = Math.min(100, (weeksPassed / span) * 100);
+        if (expectedMin >= 40 && actual < expectedMin - 25) {
+          overdueItems.push(item);
+          itemTagById[item.id] = 'OVERDUE';
+        } else {
+          itemTagById[item.id] = 'ON_TRACK';
+        }
+      } else {
+        itemTagById[item.id] = 'ON_TRACK';
+      }
+    }
+  }
+
+  const onScheduleWeightedPct = round2(onScheduleWeighted);
+  const aheadWeightedPct = round2(aheadWeighted);
+  const isFalseGreen =
+    evaluation.deviationPct >= 0 && overdueItems.length > 0 && aheadWeightedPct > 0;
+
+  let bannerMessage = '';
+  if (isFalseGreen) {
+    bannerMessage = `Hijau Semu (+${evaluation.deviationPct.toFixed(1)}% total, tapi ${overdueItems.length} pos wajib M1–M${curWeek} masih tertinggal karena tertutup progres pekerjaan yang dikerjakan duluan).`;
+  } else if (aheadItems.length > 0) {
+    bannerMessage = `${aheadItems.length} pos dikerjakan mendahului jadwal (+${aheadWeightedPct.toFixed(1)}% bobot dari jadwal minggu mendatang).`;
+  }
+
+  return {
+    onScheduleWeightedPct,
+    aheadWeightedPct,
+    overdueItems,
+    aheadItems,
+    isFalseGreen,
+    bannerMessage,
+    itemTagById,
+  };
+}
