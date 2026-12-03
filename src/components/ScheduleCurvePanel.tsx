@@ -112,7 +112,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savingProgress, setSavingProgress] = useState(false);
   const [syncingBaseline, setSyncingBaseline] = useState(false);
-  const [expandedWbsId, setExpandedWbsId] = useState<string | null>(null);
+  const [expandedWbsIds, setExpandedWbsIds] = useState<Set<string>>(new Set());
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
   const [voPanelOpen, setVoPanelOpen] = useState(false);
   const [promotingVo, setPromotingVo] = useState<NonBoqVoSummaryItem | null>(null);
@@ -195,13 +195,52 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     return count;
   }, [guardrailsById]);
 
-  // 4. Drill-Down Item BOQ-AllItem untuk baris WBS yang sedang dibuka
-  const expandedDrilldownRows = useMemo(() => {
-    if (!expandedWbsId || !effectiveSchedule) return [];
-    const target = effectiveSchedule.items.find((it) => it.id === expandedWbsId);
-    if (!target) return [];
-    return buildWbsBoqDrilldown(target.wbs_code, materials, transactions, purchaseOrders, clientName);
-  }, [expandedWbsId, effectiveSchedule, materials, transactions, purchaseOrders, clientName]);
+  // 4. Drill-Down Item BOQ-AllItem (Material + Jasa/Upah/Alat) untuk seluruh baris WBS
+  const drilldownByWbsId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof buildWbsBoqDrilldown>>();
+    if (!effectiveSchedule) return map;
+    const curWeek = evaluation?.currentWeek || 0;
+    for (const it of effectiveSchedule.items) {
+      map.set(
+        it.id,
+        buildWbsBoqDrilldown(it.wbs_code, materials, transactions, purchaseOrders, clientName, {
+          actualPct: it.actual_pct,
+          startWeek: it.start_week,
+          endWeek: it.end_week,
+          currentWeek: curWeek,
+        })
+      );
+    }
+    return map;
+  }, [effectiveSchedule, evaluation, materials, transactions, purchaseOrders, clientName]);
+
+  const expandableWbsIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const [id, rows] of drilldownByWbsId.entries()) {
+      if (rows.length > 0) ids.push(id);
+    }
+    return ids;
+  }, [drilldownByWbsId]);
+
+  const allExpandableOpen =
+    expandableWbsIds.length > 0 && expandableWbsIds.every((id) => expandedWbsIds.has(id));
+
+  const toggleExpandWbs = (id: string) => {
+    setExpandedWbsIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleExpandAllWbs = () => {
+    if (allExpandableOpen) {
+      setExpandedWbsIds(new Set());
+    } else {
+      setExpandedWbsIds(new Set(expandableWbsIds));
+    }
+  };
 
   // 5. Daftar VO Non-BOQ (Tagih Klien — di luar 100% kontrak) & Indikasi Auto-Live Gudang (Khusus Kontraktor)
   const nonBoqVoItems = useMemo(
@@ -1172,17 +1211,33 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 : 'Mode pantau: klik baris WBS untuk rincian item BOQ-AllItem. Pembaruan resmi Kurva "S" dilakukan oleh Pengawas / PM.'}
             </p>
           </div>
-          {canUpdateProgress && hasUnsavedChanges && (
-            <button
-              type="button"
-              disabled={savingProgress}
-              onClick={handleSaveProgress}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-            >
-              <Save className="h-3.5 w-3.5" />
-              <span>{savingProgress ? 'Menyimpan...' : 'Simpan Realisasi Kurva "S"'}</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {expandableWbsIds.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleExpandAllWbs}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {allExpandableOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                <span>{allExpandableOpen ? 'Tutup Semua Rincian' : 'Buka Semua Item BOQ'}</span>
+              </button>
+            )}
+            {canUpdateProgress && hasUnsavedChanges && (
+              <button
+                type="button"
+                disabled={savingProgress}
+                onClick={handleSaveProgress}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{savingProgress ? 'Menyimpan...' : 'Simpan Realisasi Kurva "S"'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -1200,25 +1255,60 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
               {localItems.map((it) => {
                 const sug = suggestionsById.get(it.id);
                 const guardrail = guardrailsById.get(it.id);
-                const isExpanded = expandedWbsId === it.id;
-                const matchedBoqCount = sug?.matchedBoqCount || 0;
+                const wbsDrilldownRows = drilldownByWbsId.get(it.id) || [];
+                const matchedBoqCount = wbsDrilldownRows.length;
+                const isExpanded = matchedBoqCount > 0 && expandedWbsIds.has(it.id);
                 const weightedContrib = ((it.actual_pct || 0) / 100) * (it.weight_pct || 0);
                 const isScheduledNow =
                   evaluation.currentWeek >= it.start_week && evaluation.currentWeek <= it.end_week;
 
+                // Ringkasan cepat untuk panel expand (Material vs Jasa/Upah & statusnya)
+                const matCount = wbsDrilldownRows.filter((r) => r.item_kind === 'MATERIAL').length;
+                const jasaCount = wbsDrilldownRows.filter((r) => r.item_kind === 'JASA').length;
+                const belumMasukCount = wbsDrilldownRows.filter(
+                  (r) =>
+                    r.smart_status === 'BELUM_PO' ||
+                    r.smart_status === 'MENUNGGU_KIRIM' ||
+                    r.smart_status === 'JATAH_KLIEN'
+                ).length;
+                const terpakaiCount = wbsDrilldownRows.filter(
+                  (r) => r.smart_status === 'SEDANG_DIPAKAI' || r.smart_status === 'JASA_BERJALAN'
+                ).length;
+                const tuntasCount = wbsDrilldownRows.filter(
+                  (r) => r.smart_status === 'TERPAKAI_PENUH' || r.smart_status === 'JASA_SELESAI'
+                ).length;
+
                 return (
                   <React.Fragment key={it.id}>
                     <tr
-                      className={`${
+                      onClick={() => {
+                        if (matchedBoqCount > 0) toggleExpandWbs(it.id);
+                      }}
+                      className={`${matchedBoqCount > 0 ? 'cursor-pointer' : ''} transition-colors ${
                         isExpanded
-                          ? 'bg-indigo-50/40 dark:bg-indigo-950/20'
+                          ? 'bg-indigo-50/50 dark:bg-indigo-950/25'
                           : isScheduledNow
-                          ? 'bg-blue-50/30 dark:bg-blue-950/15'
-                          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                          ? 'bg-blue-50/30 hover:bg-blue-50/60 dark:bg-blue-950/15 dark:hover:bg-blue-950/30'
+                          : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
                       }`}
                     >
                       <td className="px-3.5 py-2.5 align-top">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {matchedBoqCount > 0 && (
+                            <span
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded-md transition-colors ${
+                                isExpanded
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                            </span>
+                          )}
                           <span className="font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300">
                             {it.wbs_code}
                           </span>
@@ -1240,19 +1330,24 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                           {matchedBoqCount > 0 && (
                             <button
                               type="button"
-                              onClick={() => setExpandedWbsId((curr) => (curr === it.id ? null : it.id))}
-                              className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleExpandWbs(it.id);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
                                 isExpanded
                                   ? 'bg-indigo-600 text-white'
                                   : 'bg-slate-100 text-slate-600 hover:bg-indigo-100 hover:text-indigo-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300'
                               }`}
                             >
-                              {isExpanded ? (
-                                <ChevronDown className="h-3 w-3" />
-                              ) : (
-                                <ChevronRight className="h-3 w-3" />
-                              )}
-                              <span>{matchedBoqCount} item BOQ</span>
+                              <span>
+                                {matchedBoqCount} item BOQ
+                                {jasaCount > 0 && matCount > 0
+                                  ? ` (${matCount} Mat · ${jasaCount} Jasa)`
+                                  : jasaCount > 0
+                                  ? ' (Jasa/Upah)'
+                                  : ''}
+                              </span>
                             </button>
                           )}
                         </div>
@@ -1266,7 +1361,10 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                               Math.abs((it.actual_pct || 0) - sug.suggestedPct) >= 0.5 && (
                                 <button
                                   type="button"
-                                  onClick={() => handleChangeActual(it.id, sug.suggestedPct)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleChangeActual(it.id, sug.suggestedPct);
+                                  }}
                                   className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-bold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300"
                                 >
                                   Pakai {sug.suggestedPct}%
@@ -1282,7 +1380,10 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                             {onOpenWarehouse && (
                               <button
                                 type="button"
-                                onClick={onOpenWarehouse}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenWarehouse();
+                                }}
                                 className="font-bold underline hover:text-amber-950 dark:hover:text-white"
                               >
                                 Cek Gudang →
@@ -1331,7 +1432,12 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                         </div>
                       </td>
 
-                      <td className="px-3.5 py-2.5 text-right align-top">
+                      <td
+                        className="px-3.5 py-2.5 text-right align-top"
+                        onClick={(e) => {
+                          if (canUpdateProgress) e.stopPropagation();
+                        }}
+                      >
                         {canUpdateProgress ? (
                           <div className="flex flex-col items-end gap-1">
                             <div className="flex items-center gap-2">
@@ -1372,19 +1478,46 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                       </td>
                     </tr>
 
-                    {/* Sub-Panel Drill-Down 1-Klik: Daftar Item BOQ-AllItem milik WBS ini */}
+                    {/* Sub-Panel Drill-Down 1-Klik: Daftar Lengkap Item BOQ-AllItem (Material & Jasa/Upah) */}
                     {isExpanded && (
                       <tr className="bg-slate-50/90 dark:bg-slate-950/60">
                         <td colSpan={showFinancials ? 5 : 4} className="px-4 py-3">
                           <div className="rounded-xl border border-indigo-200/80 bg-white p-3 dark:border-indigo-900/60 dark:bg-slate-900">
                             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-800 dark:text-indigo-300">
-                                <Package className="h-3.5 w-3.5" />
-                                Rincian BOQ-AllItem untuk {it.wbs_code} ({expandedDrilldownRows.length} item)
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-800 dark:text-indigo-300">
+                                  <Package className="h-3.5 w-3.5" />
+                                  Rincian BOQ-AllItem {it.wbs_code} ({wbsDrilldownRows.length} pos)
+                                </span>
+                                {matCount > 0 && (
+                                  <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[9px] font-bold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                                    {matCount} Material
+                                  </span>
+                                )}
+                                {jasaCount > 0 && (
+                                  <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[9px] font-bold text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                                    {jasaCount} Jasa/Upah
+                                  </span>
+                                )}
+                                {belumMasukCount > 0 && (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                    {belumMasukCount} Belum Masuk
+                                  </span>
+                                )}
+                                {terpakaiCount > 0 && (
+                                  <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[9px] font-bold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                                    {terpakaiCount} Berjalan
+                                  </span>
+                                )}
+                                {tuntasCount > 0 && (
+                                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                    {tuntasCount} Tuntas
+                                  </span>
+                                )}
+                              </div>
                               {!isClientViewer && (
-                                <div className="flex items-center gap-1.5">
-                                  {onOpenWarehouse && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {onOpenWarehouse && matCount > 0 && (
                                     <button
                                       type="button"
                                       onClick={onOpenWarehouse}
@@ -1393,7 +1526,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                       Buka Mutasi Barang →
                                     </button>
                                   )}
-                                  {onOpenProcurement && (
+                                  {onOpenProcurement && matCount > 0 && (
                                     <button
                                       type="button"
                                       onClick={onOpenProcurement}
@@ -1402,15 +1535,24 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                       Buka Pengadaan & PO →
                                     </button>
                                   )}
+                                  {showFinancials && onOpenCashflow && jasaCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={onOpenCashflow}
+                                      className="rounded-lg bg-violet-50 px-2 py-1 text-[10px] font-bold text-violet-700 hover:bg-violet-100 dark:bg-violet-950/50 dark:text-violet-300"
+                                    >
+                                      Buka Mutasi Kas / Upah →
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </div>
 
-                            <div className="max-h-64 overflow-y-auto">
+                            <div className="max-h-72 overflow-y-auto">
                               <table className="w-full text-left text-[11px]">
                                 <thead className="border-b border-slate-200 text-[10px] font-bold text-slate-500 dark:border-slate-800 dark:text-slate-400">
                                   <tr>
-                                    <th className="py-1.5 pr-2">Kode & Nama Item BOQ</th>
+                                    <th className="py-1.5 pr-2">Kode, Jenis & Nama Item BOQ</th>
                                     <th className="px-2 py-1.5 text-right">Vol. BOQ</th>
                                     {showFinancials && <th className="px-2 py-1.5 text-right">PO</th>}
                                     <th className="px-2 py-1.5 text-right">Masuk / Pakai</th>
@@ -1419,68 +1561,102 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                                  {expandedDrilldownRows.map((row) => (
-                                    <tr key={row.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                                      <td className="py-1.5 pr-2">
-                                        <span className="font-mono text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                                          {row.kode_boq}
-                                        </span>{' '}
-                                        <span className="font-semibold text-slate-900 dark:text-white">
-                                          {row.nama_barang}
-                                        </span>
-                                      </td>
-                                      <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                                        {row.qty_boq} {row.satuan}
-                                      </td>
-                                      {showFinancials && (
-                                        <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-600 dark:text-slate-400">
-                                          {row.is_stock_item ? row.qty_po : '—'}
+                                  {wbsDrilldownRows.map((row) => {
+                                    const statusBadgeTone =
+                                      row.smart_status === 'TERPAKAI_PENUH' ||
+                                      row.smart_status === 'JASA_SELESAI'
+                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                        : row.smart_status === 'JASA_TERTINGGAL'
+                                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                        : row.smart_status === 'BELUM_PO'
+                                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                        : row.smart_status === 'SIAP_PAKAI'
+                                        ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300'
+                                        : row.smart_status === 'JASA_BELUM_MULAI'
+                                        ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                        : 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300';
+
+                                    const canRunAction =
+                                      !isClientViewer &&
+                                      row.smart_action_target !== 'NONE' &&
+                                      (row.smart_action_target === 'WAREHOUSE'
+                                        ? Boolean(onOpenWarehouse)
+                                        : row.smart_action_target === 'PROCUREMENT'
+                                        ? Boolean(onOpenProcurement)
+                                        : row.smart_action_target === 'CASHFLOW'
+                                        ? showFinancials && Boolean(onOpenCashflow)
+                                        : false);
+
+                                    return (
+                                      <tr
+                                        key={row.id}
+                                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                                      >
+                                        <td className="py-1.5 pr-2">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span
+                                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                                row.item_kind === 'JASA'
+                                                  ? 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300'
+                                                  : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                                              }`}
+                                            >
+                                              {row.item_kind === 'JASA' ? 'Jasa/Upah' : 'Material'}
+                                            </span>
+                                            <span className="font-mono text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                              {row.kode_boq}
+                                            </span>
+                                            <span className="font-semibold text-slate-900 dark:text-white">
+                                              {row.nama_barang}
+                                            </span>
+                                          </div>
                                         </td>
-                                      )}
-                                      <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                                        {row.is_stock_item
-                                          ? `${row.qty_masuk} / ${row.qty_keluar}`
-                                          : 'Jasa'}
-                                      </td>
-                                      {showFinancials && (
                                         <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                                          {formatRupiah(row.budget_rp)}
+                                          {row.qty_boq} {row.satuan}
                                         </td>
-                                      )}
-                                      <td className="whitespace-nowrap pl-2 py-1.5 text-right">
-                                        <div className="inline-flex items-center gap-1.5">
-                                          <span
-                                            className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${
-                                              row.smart_status === 'TERPAKAI_PENUH'
-                                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                                : row.smart_status === 'BELUM_PO'
-                                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                                                : 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
-                                            }`}
-                                          >
-                                            {row.smart_status_label}
-                                          </span>
-                                          {!isClientViewer &&
-                                            row.smart_action_target !== 'NONE' &&
-                                            (row.smart_action_target === 'WAREHOUSE'
-                                              ? Boolean(onOpenWarehouse)
-                                              : Boolean(onOpenProcurement)) && (
+                                        {showFinancials && (
+                                          <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-600 dark:text-slate-400">
+                                            {row.is_stock_item ? row.qty_po : '—'}
+                                          </td>
+                                        )}
+                                        <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
+                                          {row.is_stock_item
+                                            ? `${row.qty_masuk} / ${row.qty_keluar}`
+                                            : `Progres ${row.usage_pct.toFixed(0)}%`}
+                                        </td>
+                                        {showFinancials && (
+                                          <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
+                                            {formatRupiah(row.budget_rp)}
+                                          </td>
+                                        )}
+                                        <td className="whitespace-nowrap pl-2 py-1.5 text-right">
+                                          <div className="inline-flex items-center gap-1.5">
+                                            <span
+                                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${statusBadgeTone}`}
+                                            >
+                                              {row.smart_status_label}
+                                            </span>
+                                            {canRunAction && (
                                               <button
                                                 type="button"
-                                                onClick={() =>
-                                                  row.smart_action_target === 'PROCUREMENT'
-                                                    ? onOpenProcurement?.()
-                                                    : onOpenWarehouse?.()
-                                                }
+                                                onClick={() => {
+                                                  if (row.smart_action_target === 'PROCUREMENT')
+                                                    onOpenProcurement?.();
+                                                  else if (row.smart_action_target === 'WAREHOUSE')
+                                                    onOpenWarehouse?.();
+                                                  else if (row.smart_action_target === 'CASHFLOW')
+                                                    onOpenCashflow?.();
+                                                }}
                                                 className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-indigo-700"
                                               >
                                                 {row.smart_action_label}
                                               </button>
                                             )}
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  ))}
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
                                 </tbody>
                               </table>
                             </div>

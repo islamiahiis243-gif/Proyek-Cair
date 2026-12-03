@@ -229,6 +229,10 @@ interface AppContextType {
   }) => Promise<{ success: boolean; message: string; asset?: ProjectMediaAsset }>;
   promoteMediaToOfficial: (assetId: string) => Promise<{ success: boolean; message: string }>;
   deleteProjectMediaAsset: (assetId: string) => Promise<{ success: boolean; message: string }>;
+  linkMediaToDailyReport: (
+    mediaIds: string[],
+    dailyReportId: string | null
+  ) => Promise<{ success: boolean; message: string }>;
   reactProjectMedia: (
     mediaId: string,
     params: {
@@ -3902,6 +3906,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeRole, projectMediaAssets]
   );
 
+  const linkMediaToDailyReport = useCallback(
+    async (
+      mediaIds: string[],
+      dailyReportId: string | null
+    ): Promise<{ success: boolean; message: string }> => {
+      if (/viewer|pengamat|observer/i.test(activeRole || '')) {
+        return { success: false, message: 'Peran Klien/Pengamat tidak dapat menautkan media ke laporan harian.' };
+      }
+      if (!activeProjectId || !mediaIds || mediaIds.length === 0) {
+        return { success: false, message: 'Tidak ada media yang dipilih untuk ditautkan.' };
+      }
+      const client = getSupabaseClient();
+      if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
+
+      try {
+        const { error } = await client
+          .from('project_media_assets')
+          .update({
+            daily_report_id: dailyReportId,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('project_id', activeProjectId)
+          .in('id', mediaIds);
+        if (error) throw error;
+        await refreshData();
+        return {
+          success: true,
+          message: dailyReportId
+            ? `${mediaIds.length} media berhasil ditautkan ke Laporan Harian.`
+            : `Tautan Laporan Harian pada ${mediaIds.length} media berhasil dilepas.`,
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          message: err?.message || 'Gagal memperbarui tautan media ke Laporan Harian.',
+        };
+      }
+    },
+    [activeRole, activeProjectId]
+  );
+
   const deleteProjectMediaAsset = useCallback(
     async (assetId: string): Promise<{ success: boolean; message: string }> => {
       if (/viewer|pengamat|observer/i.test(activeRole || '')) {
@@ -4044,6 +4089,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addProjectMediaAsset,
         promoteMediaToOfficial,
         deleteProjectMediaAsset,
+        linkMediaToDailyReport,
         reactProjectMedia,
         markMediaViewedByClient,
         saveProjectSchedule,

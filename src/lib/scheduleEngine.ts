@@ -980,6 +980,10 @@ export type WbsBoqSmartStatus =
   | 'SEDANG_DIPAKAI'
   | 'TERPAKAI_PENUH'
   | 'JASA_NON_STOK'
+  | 'JASA_BELUM_MULAI'
+  | 'JASA_TERTINGGAL'
+  | 'JASA_BERJALAN'
+  | 'JASA_SELESAI'
   | 'JATAH_KLIEN';
 
 export interface WbsBoqDrilldownRow {
@@ -991,6 +995,7 @@ export interface WbsBoqDrilldownRow {
   harga_satuan: number;
   budget_rp: number;
   is_stock_item: boolean;
+  item_kind: 'MATERIAL' | 'JASA';
   is_client_supplied: boolean;
   qty_po: number;
   qty_masuk: number;
@@ -999,7 +1004,7 @@ export interface WbsBoqDrilldownRow {
   smart_status: WbsBoqSmartStatus;
   smart_status_label: string;
   smart_action_label: string;
-  smart_action_target: 'PROCUREMENT' | 'WAREHOUSE' | 'NONE';
+  smart_action_target: 'PROCUREMENT' | 'WAREHOUSE' | 'CASHFLOW' | 'NONE';
 }
 
 export function buildWbsBoqDrilldown(
@@ -1007,7 +1012,8 @@ export function buildWbsBoqDrilldown(
   materials: ItemBarang[],
   transactions: MutasiBarang[],
   purchaseOrders: PurchaseOrder[],
-  clientName?: string
+  clientName?: string,
+  wbsContext?: { actualPct?: number; startWeek?: number; endWeek?: number; currentWeek?: number }
 ): WbsBoqDrilldownRow[] {
   const matched = matchBoqItemsToWbs(wbsCode, materials);
   if (matched.length === 0) return [];
@@ -1018,6 +1024,10 @@ export function buildWbsBoqDrilldown(
   const activePoList = purchaseOrders.filter(
     (po) => !EXCLUDED_TX_STATUSES.has(String(po.status_dokumen || '').toUpperCase())
   );
+
+  const wbsActual = Math.max(0, Math.min(100, Number(wbsContext?.actualPct || 0)));
+  const wbsStart = Number(wbsContext?.startWeek || 0);
+  const curWeek = Number(wbsContext?.currentWeek || 0);
 
   return matched.map((m) => {
     const qtyBoq = Math.max(0, Number(m.qty_boq || 0));
@@ -1037,41 +1047,62 @@ export function buildWbsBoqDrilldown(
       return s + Number(line?.qty_pesan || 0);
     }, 0);
 
-    const usagePct = qtyBoq > 0 ? Math.min(100, round2((qtyKeluar / qtyBoq) * 100)) : 0;
+    const usagePct = isStockItem
+      ? qtyBoq > 0
+        ? Math.min(100, round2((qtyKeluar / qtyBoq) * 100))
+        : 0
+      : round2(wbsActual);
 
     let smartStatus: WbsBoqSmartStatus = 'BELUM_PO';
-    let smartStatusLabel = 'Belum di-PO';
+    let smartStatusLabel = 'Belum di-PO & Belum Masuk';
     let smartActionLabel = 'Buat PO';
-    let smartActionTarget: 'PROCUREMENT' | 'WAREHOUSE' | 'NONE' = 'PROCUREMENT';
+    let smartActionTarget: 'PROCUREMENT' | 'WAREHOUSE' | 'CASHFLOW' | 'NONE' = 'PROCUREMENT';
 
     if (!isStockItem) {
-      smartStatus = 'JASA_NON_STOK';
-      smartStatusLabel = 'Jasa / Non-Stok';
-      smartActionLabel = 'Pantau di Jadwal';
-      smartActionTarget = 'NONE';
+      if (wbsActual >= 100) {
+        smartStatus = 'JASA_SELESAI';
+        smartStatusLabel = 'Selesai / Tuntas (100%)';
+        smartActionLabel = 'Tuntas';
+        smartActionTarget = 'NONE';
+      } else if (wbsActual > 0) {
+        smartStatus = 'JASA_BERJALAN';
+        smartStatusLabel = `Sedang Dikerjakan (${wbsActual.toFixed(0)}%)`;
+        smartActionLabel = 'Catat Bayar Upah';
+        smartActionTarget = 'CASHFLOW';
+      } else if (curWeek > 0 && wbsStart > 0 && curWeek >= wbsStart) {
+        smartStatus = 'JASA_TERTINGGAL';
+        smartStatusLabel = 'Tertinggal Jadwal (0%)';
+        smartActionLabel = 'Catat Bayar Upah';
+        smartActionTarget = 'CASHFLOW';
+      } else {
+        smartStatus = 'JASA_BELUM_MULAI';
+        smartStatusLabel = 'Belum Mulai (0%)';
+        smartActionLabel = 'Pantau di Jadwal';
+        smartActionTarget = 'NONE';
+      }
     } else if (qtyBoq > 0 && qtyKeluar >= qtyBoq - 0.001) {
       smartStatus = 'TERPAKAI_PENUH';
-      smartStatusLabel = 'Terpakai Penuh';
+      smartStatusLabel = 'Terpakai Penuh (100%)';
       smartActionLabel = 'Tuntas';
       smartActionTarget = 'NONE';
     } else if (qtyKeluar > 0) {
       smartStatus = 'SEDANG_DIPAKAI';
-      smartStatusLabel = `Terpakai ${usagePct.toFixed(0)}%`;
+      smartStatusLabel = `Terpakai Sebagian (${usagePct.toFixed(0)}%)`;
       smartActionLabel = qtyMasuk > qtyKeluar ? 'Keluarkan / Pakai' : isClientSupplied ? 'Catat Terima' : 'Tambah PO';
       smartActionTarget = qtyMasuk > qtyKeluar || isClientSupplied ? 'WAREHOUSE' : 'PROCUREMENT';
     } else if (qtyMasuk > 0) {
       smartStatus = 'SIAP_PAKAI';
-      smartStatusLabel = 'Siap di Gudang';
+      smartStatusLabel = 'Di Gudang — Belum Dipakai';
       smartActionLabel = 'Keluarkan / Pakai';
       smartActionTarget = 'WAREHOUSE';
     } else if (isClientSupplied) {
       smartStatus = 'JATAH_KLIEN';
-      smartStatusLabel = 'Jatah Klien';
+      smartStatusLabel = 'Belum Masuk (Jatah Klien)';
       smartActionLabel = 'Catat Terima';
       smartActionTarget = 'WAREHOUSE';
     } else if (qtyPo > 0) {
       smartStatus = 'MENUNGGU_KIRIM';
-      smartStatusLabel = 'Menunggu Kirim PO';
+      smartStatusLabel = 'Sudah PO — Menunggu Kirim';
       smartActionLabel = 'Catat Masuk';
       smartActionTarget = 'WAREHOUSE';
     }
@@ -1085,6 +1116,7 @@ export function buildWbsBoqDrilldown(
       harga_satuan: hargaSatuan,
       budget_rp: budgetRp,
       is_stock_item: isStockItem,
+      item_kind: isStockItem ? 'MATERIAL' : 'JASA',
       is_client_supplied: isClientSupplied,
       qty_po: round2(qtyPo),
       qty_masuk: round2(qtyMasuk),

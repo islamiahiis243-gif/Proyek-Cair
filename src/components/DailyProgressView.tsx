@@ -63,6 +63,7 @@ export const DailyProgressView: React.FC = () => {
     addProjectMediaAsset,
     promoteMediaToOfficial,
     deleteProjectMediaAsset,
+    linkMediaToDailyReport,
     reactProjectMedia,
     markMediaViewedByClient,
     saveProjectSchedule,
@@ -1347,6 +1348,7 @@ export const DailyProgressView: React.FC = () => {
           onAddAsset={addProjectMediaAsset}
           onPromoteToOfficial={promoteMediaToOfficial}
           onDeleteAsset={deleteProjectMediaAsset}
+          onLinkMediaToReport={!isViewer ? linkMediaToDailyReport : undefined}
           onReactMedia={reactProjectMedia}
           onOpenReelByKey={handleOpenReelByKey}
           onOpenDailyReportById={(reportId) => {

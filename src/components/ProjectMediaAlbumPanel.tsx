@@ -15,6 +15,7 @@ import {
   Film,
   HardDrive,
   Image as ImageIcon,
+  Link2,
   MessageSquare,
   Pin,
   Play,
@@ -24,6 +25,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Unlink,
   Upload,
   UserPlus,
   Video,
@@ -97,6 +99,10 @@ interface ProjectMediaAlbumPanelProps {
   }) => Promise<{ success: boolean; message: string }>;
   onPromoteToOfficial: (assetId: string) => Promise<{ success: boolean; message: string }>;
   onDeleteAsset: (assetId: string) => Promise<{ success: boolean; message: string }>;
+  onLinkMediaToReport?: (
+    mediaIds: string[],
+    dailyReportId: string | null
+  ) => Promise<{ success: boolean; message: string }>;
   onReactMedia: (
     mediaId: string,
     params: {
@@ -142,6 +148,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   onAddAsset,
   onPromoteToOfficial,
   onDeleteAsset,
+  onLinkMediaToReport,
   onReactMedia,
   onOpenReelByKey,
   onOpenDailyReportById,
@@ -181,7 +188,32 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   const [replyTargets, setReplyTargets] = useState<Record<string, { id: string; authorName: string } | null>>({});
   const [feedbackTagDrafts, setFeedbackTagDrafts] = useState<Record<string, ClientFeedbackTag>>({});
   const [openSharePostId, setOpenSharePostId] = useState<string | null>(null);
+  const [linkingPostId, setLinkingPostId] = useState<string | null>(null);
+  const [savingLinkPostId, setSavingLinkPostId] = useState<string | null>(null);
   const [reactingPostId, setReactingPostId] = useState<string | null>(null);
+
+  const activeDailyReports = useMemo(
+    () =>
+      (dailyReports || [])
+        .filter((r) => !r.is_batal && r.status_dokumen !== 'BATAL' && r.status_dokumen !== 'DIGANTI')
+        .sort((a, b) => b.report_date.localeCompare(a.report_date)),
+    [dailyReports]
+  );
+
+  const handleLinkPostToReport = async (
+    postId: string,
+    mediaIds: string[],
+    targetReportId: string | null
+  ) => {
+    if (!onLinkMediaToReport || mediaIds.length === 0) return;
+    setSavingLinkPostId(postId);
+    const res = await onLinkMediaToReport(mediaIds, targetReportId);
+    setSavingLinkPostId(null);
+    onNotify(res.success ? 'ok' : 'err', res.message);
+    if (res.success) {
+      setLinkingPostId(null);
+    }
+  };
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const [deleteTargetPost, setDeleteTargetPost] = useState<ProjectFeedPost | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -1200,50 +1232,167 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
 
                 {/* Banner Koneksi 2-Arah ke Laporan Progres Harian (Bukti Visual Resmi) */}
                 {post.channel === 'RESMI' && (
-                  <div className="mx-4 mb-2.5">
+                  <div className="mx-4 mb-2.5 space-y-2">
                     {post.linkedReportId && post.reportNo ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenDailyReportById(post.linkedReportId!)}
-                        className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-left text-[11px] transition-colors hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/25"
-                      >
-                        <span className="inline-flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
-                          <ClipboardCheck className="h-3.5 w-3.5" />
-                          <span>
-                            Bukti Visual Laporan {post.reportNo}
-                            {post.reportStatus ? ` · ${post.reportStatus}` : ''}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onOpenDailyReportById(post.linkedReportId!)}
+                          className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-left text-[11px] transition-colors hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/25"
+                        >
+                          <span className="inline-flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
+                            <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              Bukti Visual Laporan {post.reportNo}
+                              {post.reportStatus ? ` · ${post.reportStatus}` : ''}
+                            </span>
                           </span>
-                        </span>
-                        <span className="font-mono text-[10px] font-bold text-blue-700 dark:text-blue-300">
-                          {typeof post.actualCumPct === 'number'
-                            ? `Kurva S: ${post.actualCumPct.toFixed(1)}%`
-                            : 'Lihat Laporan →'}
-                        </span>
-                      </button>
+                          <span className="font-mono text-[10px] font-bold text-blue-700 dark:text-blue-300">
+                            {typeof post.actualCumPct === 'number'
+                              ? `Kurva S: ${post.actualCumPct.toFixed(1)}%`
+                              : 'Lihat Laporan →'}
+                          </span>
+                        </button>
+                        {canUpload && onLinkMediaToReport && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLinkingPostId((curr) => (curr === post.postId ? null : post.postId))
+                            }
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                            title="Ubah atau lepas tautan Laporan Harian"
+                          >
+                            <Link2 className="h-3.5 w-3.5" />
+                            <span>Ubah</span>
+                          </button>
+                        )}
+                      </div>
                     ) : canUpload ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onCreateReportFromPost(
-                            post.date,
-                            post.photos.map((p) => ({
-                              id: p.id,
-                              url: signedUrls[p.id] || p.media_url,
-                              caption: p.caption || p.file_name || 'Bukti Visual Progres',
-                              area: p.area_zona,
-                              taken_at: p.created_at,
-                            }))
-                          )
-                        }
-                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 py-2 text-left text-[11px] font-bold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:bg-blue-950/25 dark:text-blue-300"
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <FilePlus2 className="h-3.5 w-3.5" />
-                          <span>Belum ada Laporan Harian tanggal {post.date} — Buat dari Postingan Ini</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 py-2 text-[11px] dark:border-blue-800 dark:bg-blue-950/25">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-blue-800 dark:text-blue-200">
+                          <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>Belum tertaut ke Laporan Harian ({post.date})</span>
                         </span>
-                        <span>+ Buat</span>
-                      </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {onLinkMediaToReport && activeDailyReports.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLinkingPostId((curr) => (curr === post.postId ? null : post.postId))
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                            >
+                              <Link2 className="h-3 w-3" />
+                              <span>Tautkan ke Laporan</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onCreateReportFromPost(
+                                post.date,
+                                post.photos.map((p) => ({
+                                  id: p.id,
+                                  url: signedUrls[p.id] || p.media_url,
+                                  caption: p.caption || p.file_name || 'Bukti Visual Progres',
+                                  area: p.area_zona,
+                                  taken_at: p.created_at,
+                                }))
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
+                          >
+                            <span>+ Buat Baru</span>
+                          </button>
+                        </div>
+                      </div>
                     ) : null}
+
+                    {/* Pemilih Laporan Harian yang Sudah Ada (seperti Album Nota) */}
+                    {linkingPostId === post.postId && canUpload && onLinkMediaToReport && (
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs dark:border-indigo-800/80 dark:bg-indigo-950/35">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <span className="font-bold text-indigo-950 dark:text-indigo-100">
+                            Pilih Laporan Harian untuk ditautkan ({post.items.length} media):
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setLinkingPostId(null)}
+                            className="rounded-md p-1 text-slate-500 hover:bg-white/70 dark:text-slate-400 dark:hover:bg-slate-800"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        {activeDailyReports.length === 0 ? (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Belum ada Laporan Harian aktif. Klik "+ Buat Baru" untuk membuat laporan baru.
+                          </p>
+                        ) : (
+                          <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                            {activeDailyReports.map((rep) => {
+                              const isCurrent = post.linkedReportId === rep.id;
+                              return (
+                                <button
+                                  key={rep.id}
+                                  type="button"
+                                  disabled={savingLinkPostId === post.postId}
+                                  onClick={() =>
+                                    handleLinkPostToReport(
+                                      post.postId,
+                                      post.items.map((a) => a.id),
+                                      rep.id
+                                    )
+                                  }
+                                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] transition-colors disabled:opacity-50 ${
+                                    isCurrent
+                                      ? 'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200'
+                                      : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-600'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                                      <span className="font-mono">{rep.report_no}</span>
+                                      <span className="text-slate-400">·</span>
+                                      <span>{rep.report_date}</span>
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                        {rep.status_dokumen}
+                                      </span>
+                                    </div>
+                                    {rep.executive_summary && (
+                                      <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">
+                                        {rep.executive_summary}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 font-bold text-indigo-600 dark:text-indigo-400">
+                                    {isCurrent ? 'Tertaut ✓' : 'Pilih →'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {post.linkedReportId && (
+                          <div className="mt-2 flex justify-end border-t border-indigo-200/70 pt-2 dark:border-indigo-800/60">
+                            <button
+                              type="button"
+                              disabled={savingLinkPostId === post.postId}
+                              onClick={() =>
+                                handleLinkPostToReport(
+                                  post.postId,
+                                  post.items.map((a) => a.id),
+                                  null
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-950/50 dark:text-rose-300"
+                            >
+                              <Unlink className="h-3 w-3" />
+                              <span>Lepas Tautan Laporan</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 

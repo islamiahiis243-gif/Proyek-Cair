@@ -621,3 +621,59 @@ test('Audit fixes: Non-BOQ VO extraction, Addendum unmatched WBS absorption (100
   assert.equal(synced.items[1].weight_pct, 20);
   assert.equal(synced.items[1].wbs_code, 'ADD.VO.1');
 });
+
+test('WBS BOQ drilldown distinguishes Material and Jasa/Upah statuses accurately', () => {
+  const materials: ItemBarang[] = [
+    makeItem({
+      id: 'm-belum',
+      kode_boq: 'I.A.01',
+      nama_barang: 'Kayu Kaso',
+      qty_boq: 10,
+      harga_satuan: 50000,
+      is_stock_item: true,
+    }),
+    makeItem({
+      id: 'm-jasa',
+      kode_boq: 'I.A.02',
+      nama_barang: 'Upah Pemasangan Bowplank',
+      qty_boq: 1,
+      satuan: 'ls',
+      harga_satuan: 1500000,
+      is_stock_item: false,
+    }),
+  ];
+
+  // Jasa saat jadwal sudah aktif (M2 >= startWeek 1) tapi progres 0% -> JASA_TERTINGGAL
+  const rowsOverdue = buildWbsBoqDrilldown('I.A', materials, [], [], undefined, {
+    actualPct: 0,
+    startWeek: 1,
+    endWeek: 2,
+    currentWeek: 2,
+  });
+  assert.equal(rowsOverdue.length, 2);
+  assert.equal(rowsOverdue[0].item_kind, 'MATERIAL');
+  assert.equal(rowsOverdue[0].smart_status, 'BELUM_PO');
+  assert.equal(rowsOverdue[1].item_kind, 'JASA');
+  assert.equal(rowsOverdue[1].smart_status, 'JASA_TERTINGGAL');
+  assert.equal(rowsOverdue[1].smart_action_target, 'CASHFLOW');
+
+  // Jasa saat progres berjalan 60% -> JASA_BERJALAN
+  const rowsActive = buildWbsBoqDrilldown('I.A', materials, [], [], undefined, {
+    actualPct: 60,
+    startWeek: 1,
+    endWeek: 2,
+    currentWeek: 2,
+  });
+  assert.equal(rowsActive[1].smart_status, 'JASA_BERJALAN');
+  assert.equal(rowsActive[1].usage_pct, 60);
+
+  // Jasa saat progres 100% -> JASA_SELESAI
+  const rowsDone = buildWbsBoqDrilldown('I.A', materials, [], [], undefined, {
+    actualPct: 100,
+    startWeek: 1,
+    endWeek: 2,
+    currentWeek: 2,
+  });
+  assert.equal(rowsDone[1].smart_status, 'JASA_SELESAI');
+  assert.equal(rowsDone[1].smart_action_target, 'NONE');
+});

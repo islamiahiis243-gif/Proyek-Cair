@@ -236,6 +236,37 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     editingReport?.photo_attachments || prefillPhotos || []
   );
   const [signedPhotoUrls, setSignedPhotoUrls] = useState<Record<string, string>>({});
+  const [showAlbumPicker, setShowAlbumPicker] = useState(false);
+  const [albumSignedUrls, setAlbumSignedUrls] = useState<Record<string, string>>({});
+
+  const selectableAlbumPhotos = useMemo(
+    () =>
+      (projectMediaAssets || [])
+        .filter((a) => a.media_type === 'PHOTO' && (a.reel_channel || 'RESMI') === 'RESMI')
+        .sort((a, b) => (b.media_date || '').localeCompare(a.media_date || '')),
+    [projectMediaAssets]
+  );
+
+  useEffect(() => {
+    if (!showAlbumPicker || selectableAlbumPhotos.length === 0) return;
+    let active = true;
+    (async () => {
+      const updates: Record<string, string> = {};
+      await Promise.all(
+        selectableAlbumPhotos.slice(0, 30).map(async (a) => {
+          if (albumSignedUrls[a.id]) return;
+          const resolved = await getReceiptSignedUrl(a.media_url);
+          if (resolved) updates[a.id] = resolved;
+        })
+      );
+      if (active && Object.keys(updates).length > 0) {
+        setAlbumSignedUrls((prev) => ({ ...prev, ...updates }));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [showAlbumPicker, selectableAlbumPhotos]);
 
   useEffect(() => {
     let active = true;
@@ -1303,6 +1334,20 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         </button>
                       );
                     })()}
+                    {selectableAlbumPhotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAlbumPicker((prev) => !prev)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-purple-300 bg-purple-50 px-2.5 py-1.5 text-[11px] font-bold text-purple-700 hover:bg-purple-100 dark:border-purple-700 dark:bg-purple-950/50 dark:text-purple-300"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>
+                          {showAlbumPicker
+                            ? 'Tutup Album Feed/Reel'
+                            : `Pilih dari Album Feed/Reel (${selectableAlbumPhotos.length})`}
+                        </span>
+                      </button>
+                    )}
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700">
                       <Upload className="h-3.5 w-3.5" />
                       {uploadingPhoto ? 'Mengunggah...' : 'Unggah / Ambil Foto'}
@@ -1317,6 +1362,68 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     </label>
                   </div>
                 </div>
+                {showAlbumPicker && selectableAlbumPhotos.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-purple-200 bg-purple-50/50 p-3 dark:border-purple-800/70 dark:bg-purple-950/25">
+                    <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-purple-950 dark:text-purple-100">
+                        Klik foto dari Album Feed/Reel untuk menautkan atau melepas (tanpa upload ulang):
+                      </span>
+                      <span className="font-mono text-[10px] text-purple-700 dark:text-purple-300">
+                        {photoAttachments.length} terlampir
+                      </span>
+                    </div>
+                    <div className="grid max-h-52 grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4">
+                      {selectableAlbumPhotos.slice(0, 30).map((a) => {
+                        const isPicked = photoAttachments.some(
+                          (ph) => ph.id === a.id || ph.url === a.media_url
+                        );
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => {
+                              if (isPicked) {
+                                setPhotoAttachments((prev) =>
+                                  prev.filter((ph) => ph.id !== a.id && ph.url !== a.media_url)
+                                );
+                              } else {
+                                setPhotoAttachments((prev) => [
+                                  ...prev,
+                                  {
+                                    id: a.id,
+                                    url: a.media_url,
+                                    caption: a.caption || a.file_name || 'Foto Album Proyek',
+                                    area: a.area_zona,
+                                    taken_at: a.created_at,
+                                  },
+                                ]);
+                              }
+                            }}
+                            className={`group relative overflow-hidden rounded-lg border-2 text-left transition-all ${
+                              isPicked
+                                ? 'border-emerald-500 ring-2 ring-emerald-400/50'
+                                : 'border-slate-200 hover:border-purple-400 dark:border-slate-700'
+                            }`}
+                          >
+                            <img
+                              src={albumSignedUrls[a.id] || a.media_url}
+                              alt={a.caption || 'Foto Album'}
+                              className="h-20 w-full object-cover"
+                            />
+                            <div className="bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                              <div className="truncate">{a.media_date}</div>
+                            </div>
+                            {isPicked && (
+                              <span className="absolute right-1 top-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow">
+                                ✓
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 {photoAttachments.length > 0 && (
                   <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
                     {photoAttachments.map((ph, idx) => (
