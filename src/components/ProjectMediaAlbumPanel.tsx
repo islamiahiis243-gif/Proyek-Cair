@@ -566,7 +566,15 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         setUploadModalOpen(true);
 
         try {
-          const result = await compressShortVideoInBrowser(file, (pct) => setVideoCompressPct(pct));
+          const result = await compressShortVideoInBrowser(file, (pct) => setVideoCompressPct(pct), {
+            watermark: {
+              projectName,
+              contractorName,
+              mediaDate,
+              areaZona: areaZona.trim() || undefined,
+              channel: reelChannel,
+            },
+          });
           const savedPct = Math.max(
             0,
             Math.round(((result.originalBytes - result.compressedBytes) / Math.max(1, result.originalBytes)) * 100)
@@ -647,7 +655,17 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
       const result = await compressShortVideoInBrowser(
         targetFile,
         (pct) => setVideoCompressPct(pct),
-        { startSec, endSec }
+        {
+          startSec,
+          endSec,
+          watermark: {
+            projectName,
+            contractorName,
+            mediaDate,
+            areaZona: areaZona.trim() || undefined,
+            channel: reelChannel,
+          },
+        }
       );
       const savedPct = Math.max(
         0,

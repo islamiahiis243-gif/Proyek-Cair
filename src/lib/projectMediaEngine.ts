@@ -275,7 +275,7 @@ export function validateMediaFileForUpload(
 export async function compressShortVideoInBrowser(
   file: File,
   onProgress?: (pct: number) => void,
-  trimOptions?: { startSec?: number; endSec?: number }
+  trimOptions?: { startSec?: number; endSec?: number; watermark?: PhotoWatermarkOptions }
 ): Promise<{ file: File; durationSec: number | null; originalBytes: number; compressedBytes: number }> {
   if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
     throw new Error(
@@ -355,6 +355,7 @@ export async function compressShortVideoInBrowser(
 
     const canvasStream = canvas.captureStream(24);
     const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+    const watermarkLogo = trimOptions?.watermark ? await loadProyekCairWatermarkLogo() : null;
 
     // Coba pertahankan audio asli jika didukung browser (non-blocking)
     try {
@@ -444,6 +445,9 @@ export async function compressShortVideoInBrowser(
           return;
         }
         ctx.drawImage(video, 0, 0, targetW, targetH);
+        if (trimOptions?.watermark) {
+          drawPhotoWatermark(ctx, targetW, targetH, trimOptions.watermark, watermarkLogo);
+        }
         const elapsed = Math.max(0, video.currentTime - safeStart);
         onProgress?.(Math.min(99, Math.round((elapsed / clipDuration) * 100)));
         rafId = requestAnimationFrame(renderFrame);
@@ -779,7 +783,11 @@ function loadProyekCairWatermarkLogo(): Promise<HTMLImageElement | null> {
         const fallback = new Image();
         fallback.crossOrigin = 'anonymous';
         fallback.onload = () => resolve(fallback);
-        fallback.onerror = () => resolve(null);
+        fallback.onerror = () => {
+          // Jangan cache null permanen agar unggahan berikutnya mencoba muat ulang saat online
+          cachedWatermarkLogoPromise = null;
+          resolve(null);
+        };
         fallback.src = '/words_light.png';
       };
       img.src = '/watermark_proyek_cair.png';
@@ -788,9 +796,26 @@ function loadProyekCairWatermarkLogo(): Promise<HTMLImageElement | null> {
   return cachedWatermarkLogoPromise;
 }
 
+function truncateCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (!text) return '';
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? `${text.slice(0, lo)}…` : '';
+}
+
 /**
  * Menggambar watermark proyek + logo resmi "Proyek Cair" (/watermark_proyek_cair.png)
- * secara elegan, mudah terbaca, dan tidak mengganggu objek utama foto.
+ * secara elegan, proporsional (anti-tabrak teks vs logo di foto potret/lanskap/video),
+ * dan akurat pada tanggal/jam.
  */
 function drawPhotoWatermark(
   ctx: CanvasRenderingContext2D,
@@ -799,63 +824,95 @@ function drawPhotoWatermark(
   opts?: PhotoWatermarkOptions,
   logoImg?: HTMLImageElement | null
 ) {
-  const barH = Math.max(52, Math.round(height * 0.095));
+  const minSide = Math.min(width, height);
+  const barH = Math.max(44, Math.min(96, Math.round(height * 0.1)));
   const yTop = height - barH;
 
-  // Gradasi bawah lembut (90%+ objek foto tetap bersih total)
+  // Gradasi bawah lembut (90%+ objek media tetap bersih total)
+  ctx.save();
   const grad = ctx.createLinearGradient(0, yTop - barH * 0.45, 0, height);
   grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-  grad.addColorStop(0.45, 'rgba(15, 23, 42, 0.56)');
-  grad.addColorStop(1, 'rgba(15, 23, 42, 0.86)');
+  grad.addColorStop(0.45, 'rgba(15, 23, 42, 0.58)');
+  grad.addColorStop(1, 'rgba(15, 23, 42, 0.88)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, yTop - barH * 0.45, width, barH * 1.45);
 
-  const padX = Math.max(14, Math.round(width * 0.022));
-  const titleSize = Math.max(12, Math.min(19, Math.round(width * 0.0165)));
-  const subSize = Math.max(10, Math.min(14, Math.round(width * 0.012)));
+  const padX = Math.max(12, Math.round(width * 0.024));
+  const titleSize = Math.max(11, Math.min(18, Math.round(minSide * 0.021)));
+  const subSize = Math.max(9, Math.min(13, Math.round(minSide * 0.0155)));
 
-  // KIRI: Info Proyek, Kontraktor, Tanggal, Jam & Area
+  // Hitung dimensi logo kanan secara aman (dibatasi lebar DAN tinggi barH agar tidak keluar gradasi)
+  let reservedLogoW = Math.max(88, Math.min(180, Math.round(width * 0.24)));
+  let drawLogoW = 0;
+  let drawLogoH = 0;
+  if (logoImg && logoImg.width > 0 && logoImg.height > 0) {
+    const aspect = logoImg.width / logoImg.height;
+    const maxLogoH = Math.max(22, Math.round(barH * 0.7));
+    const maxLogoW = Math.max(76, Math.min(195, Math.round(width * 0.24)));
+    drawLogoW = Math.min(maxLogoW, Math.round(maxLogoH * aspect));
+    drawLogoH = Math.round(drawLogoW / aspect);
+    reservedLogoW = drawLogoW;
+  }
+
+  // Lebar maksimum teks kiri sehingga DIJAMIN tidak pernah menabrak logo kanan
+  const maxTextW = Math.max(80, width - padX * 3 - reservedLogoW);
+
+  // KIRI: Info Proyek, Kontraktor, Tanggal (hanya tampilkan jam jika tanggal = hari ini!), & Area
   const now = new Date();
+  const todayLocalIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
-  const dateLabel = opts?.mediaDate || '';
-  const line1 = [opts?.projectName || 'Proyek Konstruksi', opts?.contractorName].filter(Boolean).join(' · ');
-  const line2Parts = [
-    dateLabel ? `${dateLabel} ${hh}:${mm}` : `${hh}:${mm}`,
+  const dateLabel = (opts?.mediaDate || '').trim();
+  const dateTimeDisplay =
+    !dateLabel || dateLabel === todayLocalIso
+      ? `${dateLabel || todayLocalIso} ${hh}:${mm}`
+      : dateLabel;
+
+  const line1Raw = [opts?.projectName || 'Proyek Konstruksi', opts?.contractorName]
+    .filter(Boolean)
+    .join(' · ');
+  const line2Raw = [
+    dateTimeDisplay,
     opts?.areaZona,
     opts?.channel === 'KOORDINASI' ? 'Koordinasi' : 'Progres Resmi',
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+  ctx.shadowBlur = 4;
   ctx.textBaseline = 'bottom';
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.97)';
   ctx.font = `700 ${titleSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  ctx.fillText(line1.slice(0, 56), padX, height - Math.round(barH * 0.44));
+  const line1 = truncateCanvasText(ctx, line1Raw, maxTextW);
+  ctx.fillText(line1, padX, height - Math.round(barH * 0.45), maxTextW);
 
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.92)';
   ctx.font = `500 ${subSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
-  ctx.fillText(line2Parts.join(' · ').slice(0, 66), padX, height - Math.round(barH * 0.14));
+  const line2 = truncateCanvasText(ctx, line2Raw, maxTextW);
+  ctx.fillText(line2, padX, height - Math.round(barH * 0.14), maxTextW);
 
-  // KANAN: Logo Resmi Proyek Cair (words_light / watermark_proyek_cair.png)
-  if (logoImg && logoImg.width > 0 && logoImg.height > 0) {
-    const targetLogoW = Math.max(108, Math.min(220, Math.round(width * 0.175)));
-    const targetLogoH = Math.round((logoImg.height / logoImg.width) * targetLogoW);
-    const logoX = width - padX - targetLogoW;
-    const logoY = height - targetLogoH - Math.round(barH * 0.18);
-    ctx.save();
-    ctx.globalAlpha = 0.94;
-    ctx.drawImage(logoImg, logoX, logoY, targetLogoW, targetLogoH);
-    ctx.restore();
+  // KANAN: Logo Resmi Proyek Cair (terpusat vertikal di dalam barH)
+  ctx.shadowBlur = 0;
+  if (logoImg && drawLogoW > 0 && drawLogoH > 0) {
+    const logoX = width - padX - drawLogoW;
+    const logoY = yTop + Math.round((barH - drawLogoH) / 2);
+    ctx.globalAlpha = 0.95;
+    ctx.drawImage(logoImg, logoX, logoY, drawLogoW, drawLogoH);
   } else {
-    // Fallback teks jika offline tanpa cache logo
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffffff';
     ctx.font = `800 ${titleSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
-    ctx.fillText('Proyek Cair', width - padX, height - Math.round(barH * 0.42));
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
-    ctx.font = `500 ${Math.max(9, subSize - 1)}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.fillText('Proyek Cair', width - padX, height - Math.round(barH * 0.44));
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.92)';
+    ctx.font = `500 ${Math.max(8, subSize - 1)}px system-ui, -apple-system, Segoe UI, sans-serif`;
     ctx.fillText('proyek-cair.vercel.app', width - padX, height - Math.round(barH * 0.14));
   }
+  ctx.restore();
 }
 
 /**
@@ -875,7 +932,9 @@ export async function compressAndWatermarkPhoto(
     cleanup: () => void;
   }> => {
     if (typeof createImageBitmap === 'function') {
-      const bmp = await createImageBitmap(file);
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() =>
+        createImageBitmap(file)
+      );
       return { source: bmp, width: bmp.width, height: bmp.height, cleanup: () => bmp.close() };
     }
     return new Promise((resolve, reject) => {
