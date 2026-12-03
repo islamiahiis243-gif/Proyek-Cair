@@ -758,10 +758,19 @@ export async function uploadProjectMediaFile(
   }
 
   let uploadBlob: Blob = fileOrBlob;
-  let mimeType =
+  const rawMime = (
     options?.mimeType ||
     fileOrBlob.type ||
-    (mediaType === 'PDF' ? 'application/pdf' : mediaType === 'VIDEO' ? 'video/webm' : 'image/webp');
+    (mediaType === 'PDF' ? 'application/pdf' : mediaType === 'VIDEO' ? 'video/webm' : 'image/webp')
+  )
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  // Normalisasi MIME video (Safari/iPhone quicktime/m4v -> video/mp4) agar cocok dengan allowed_mime_types bucket
+  let mimeType =
+    mediaType === 'VIDEO' && (rawMime === 'video/quicktime' || rawMime === 'video/x-m4v' || !rawMime.startsWith('video/'))
+      ? 'video/mp4'
+      : rawMime;
   let ext =
     options?.ext ||
     (mediaType === 'PDF'
@@ -787,6 +796,7 @@ export async function uploadProjectMediaFile(
   const storagePath = `${cleanProjectId}/media_${mediaType.toLowerCase()}_${timestamp}_${rand}.${ext}`;
 
   const client = getSupabaseClient();
+  let lastStorageErr = '';
   if (client) {
     const { data, error } = await client.storage
       .from('receipts')
@@ -806,10 +816,16 @@ export async function uploadProjectMediaFile(
       if (pub?.publicUrl) {
         return { mediaUrl: pub.publicUrl, storagePath, fileSizeBytes, mimeType };
       }
+    } else if (error?.message) {
+      lastStorageErr = error.message;
     }
   }
 
-  throw new Error('Gagal mengunggah berkas ke penyimpanan cloud. Periksa koneksi internet Anda lalu coba lagi.');
+  throw new Error(
+    lastStorageErr
+      ? `Gagal mengunggah berkas ke cloud: ${lastStorageErr}`
+      : 'Gagal mengunggah berkas ke penyimpanan cloud. Periksa koneksi internet Anda lalu coba lagi.'
+  );
 }
 
 /**

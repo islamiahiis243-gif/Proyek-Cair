@@ -176,7 +176,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   const [feelingActivity, setFeelingActivity] = useState<string>('');
   const [taggedPeople, setTaggedPeople] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
-  const [composerTool, setComposerTool] = useState<'NONE' | 'FEELING' | 'TAG'>('NONE');
+  const [composerTool, setComposerTool] = useState<'NONE' | 'VIDEO' | 'FEELING' | 'TAG'>('NONE');
   const [publishingStatus, setPublishingStatus] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -425,8 +425,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
 
   const handleSelectMultiPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = Array.from(e.target.files || []);
+    e.target.value = '';
     if (fileList.length === 0) return;
     setUploadError('');
+    setComposerTool('NONE');
     const limited = fileList.slice(0, MEDIA_LIMITS.MAX_BATCH_PHOTOS);
     if (fileList.length > MEDIA_LIMITS.MAX_BATCH_PHOTOS) {
       setUploadError(`Maksimal ${MEDIA_LIMITS.MAX_BATCH_PHOTOS} foto per postingan; 10 foto pertama dipilih.`);
@@ -445,7 +447,9 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
       }
     }
     if (validStaged.length === 0) {
-      setUploadError('Tidak ada berkas foto yang valid (maks. 15 MB per foto mentah).');
+      const errMsg = 'Tidak ada berkas foto yang valid (maks. 15 MB per foto mentah).';
+      setUploadError(errMsg);
+      onNotify('err', errMsg);
       return;
     }
     stagedPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
@@ -456,67 +460,148 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     setUploadModalOpen(true);
   };
 
-  const handleSelectSingleDocOrVideo = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const readVideoDurationSec = (blobUrl: string): Promise<number | null> =>
+    new Promise((resolve) => {
+      const vid = document.createElement('video');
+      vid.preload = 'metadata';
+      const done = (val: number | null) => {
+        vid.onloadedmetadata = null;
+        vid.onerror = null;
+        resolve(val);
+      };
+      const timer = window.setTimeout(() => done(null), 3000);
+      vid.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? Math.round(vid.duration) : null;
+        done(dur);
+      };
+      vid.onerror = () => {
+        window.clearTimeout(timer);
+        done(null);
+      };
+      vid.src = blobUrl;
+    });
+
+  const handleSelectSingleDocOrVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset input value agar pemilihan ulang berkas yang sama tetap memicu onChange
+    e.target.value = '';
     if (!file) return;
     setUploadError('');
-    const check = validateMediaFileForUpload(file);
-    if (!check.valid || !check.mediaType) {
-      setUploadError(check.error || 'Berkas tidak valid.');
+    setComposerTool('NONE');
+
+    const initialCheck = validateMediaFileForUpload(file);
+    if (!initialCheck.valid || !initialCheck.mediaType) {
+      const errMsg = initialCheck.error || 'Berkas tidak valid.';
+      setUploadError(errMsg);
+      onNotify('err', errMsg);
+      setUploadModalOpen(true);
+      setQaStep(1);
       return;
     }
+
+    const nextObjectUrl = initialCheck.mediaType === 'PDF' ? '' : URL.createObjectURL(file);
+    let measuredDur: number | null = null;
+
+    if (initialCheck.mediaType === 'VIDEO' && nextObjectUrl) {
+      measuredDur = await readVideoDurationSec(nextObjectUrl);
+      const durCheck = validateMediaFileForUpload(file, measuredDur);
+      if (!durCheck.valid) {
+        URL.revokeObjectURL(nextObjectUrl);
+        const errMsg = durCheck.error || 'Durasi video melebihi batas maksimal.';
+        setUploadError(errMsg);
+        onNotify('err', errMsg);
+        setUploadModalOpen(true);
+        setQaStep(1);
+        return;
+      }
+    }
+
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setStagedPhotos([]);
     setSelectedFile(file);
-    setSelectedType(check.mediaType);
-    setSelectedDuration(null);
-    setPreviewUrl(check.mediaType === 'PDF' ? '' : URL.createObjectURL(file));
+    setSelectedType(initialCheck.mediaType);
+    setSelectedDuration(measuredDur);
+    setPreviewUrl(nextObjectUrl);
     setQaStep(2);
     setUploadModalOpen(true);
   };
 
   const handleStartMicroVideo = async () => {
     setUploadError('');
+    setComposerTool('NONE');
     setUploadModalOpen(true);
     setQaStep(1);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setUploadError('Peramban ini belum mendukung rekam video langsung. Silakan pilih file video (maks. 1,5 MB).');
+      const msg =
+        'Peramban ini belum mendukung rekam video langsung. Silakan gunakan "Pilih Video dari Galeri" (maks. 1,5 MB, 15 dtk).';
+      setUploadError(msg);
+      onNotify('err', msg);
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 480 },
-          height: { ideal: 360 },
-          frameRate: { ideal: 20, max: 24 },
-        },
-        audio: true,
-      });
+      const videoConstraints: MediaTrackConstraints = {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 480 },
+        height: { ideal: 360 },
+        frameRate: { ideal: 20, max: 24 },
+      };
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: true,
+        });
+      } catch {
+        // Fallback otomatis tanpa mikrofon bila perangkat tidak punya mic atau izin audio ditolak
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: false,
+        });
+      }
+
       streamRef.current = stream;
       chunksRef.current = [];
-      const preferredMime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
-        ? 'video/webm;codecs=vp8,opus'
-        : 'video/webm';
-      const recorder = new MediaRecorder(stream, {
-        mimeType: preferredMime,
-        videoBitsPerSecond: 380000,
+
+      // Negosiasi MIME lintas-browser (Chrome/Android WebM + Safari/iOS MP4 + default browser)
+      const mimeCandidates = [
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp8',
+        'video/webm',
+        'video/mp4',
+      ];
+      const chosenMime =
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || ''
+          : '';
+
+      const recorderOptions: MediaRecorderOptions = {
+        videoBitsPerSecond: 320000,
         audioBitsPerSecond: 48000,
-      });
+      };
+      if (chosenMime) recorderOptions.mimeType = chosenMime;
+
+      const recorder = new MediaRecorder(stream, recorderOptions);
       mediaRecorderRef.current = recorder;
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'video/webm' });
-        const file = new File([blob], `reel_mikro_${Date.now()}.webm`, { type: 'video/webm' });
+        const rawType = chosenMime || recorder.mimeType || 'video/webm';
+        const baseMime = rawType.split(';')[0].trim().toLowerCase() || 'video/webm';
+        const fileExt = baseMime.includes('mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(chunksRef.current, { type: baseMime });
+        const file = new File([blob], `reel_mikro_${Date.now()}.${fileExt}`, { type: baseMime });
         const dur = Math.max(1, recordSecRef.current);
         stopCameraTracks();
         const check = validateMediaFileForUpload(file, dur);
         if (!check.valid) {
-          setUploadError(check.error || 'Ukuran video melebihi batas.');
+          const errMsg = check.error || 'Ukuran video melebihi batas.';
+          setUploadError(errMsg);
+          onNotify('err', errMsg);
           return;
         }
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
         setStagedPhotos([]);
         setSelectedFile(file);
         setSelectedType('VIDEO');
@@ -541,7 +626,9 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
       }, 1000);
     } catch {
       stopCameraTracks();
-      setUploadError('Izin kamera/mikrofon ditolak atau perangkat tidak memiliki kamera.');
+      setUploadError(
+        'Izin kamera ditolak atau perangkat tidak memiliki kamera. Anda tetap bisa memilih video dari galeri di bawah.'
+      );
     }
   };
 
@@ -864,6 +951,52 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
               </div>
             )}
 
+            {/* Pemilih Inline: Video (Pilih Galeri atau Rekam Langsung) */}
+            {composerTool === 'VIDEO' && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/25">
+                <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  <span>Pilih Cara Bagikan Video (Maks. 1,5 MB · 15 Detik)</span>
+                  <button
+                    type="button"
+                    onClick={() => setComposerTool('NONE')}
+                    className="text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={handleStartMicroVideo}
+                    className="flex items-center gap-2.5 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-left text-xs font-bold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                  >
+                    <Video className="h-4 w-4 shrink-0 text-indigo-500" />
+                    <div>
+                      <div>Rekam Video Langsung</div>
+                      <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                        Hemat kuota 360p (maks. 15 dtk)
+                      </div>
+                    </div>
+                  </button>
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800">
+                    <Upload className="h-4 w-4 shrink-0 text-emerald-500" />
+                    <div>
+                      <div>Pilih Video dari Galeri</div>
+                      <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                        MP4 / WebM / MOV (maks. 1,5 MB)
+                      </div>
+                    </div>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,video/*"
+                      onChange={handleSelectSingleDocOrVideo}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
             {/* Pemilih Inline: Merasa... / Sedang... */}
             {composerTool === 'FEELING' && (
               <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 dark:border-amber-900/50 dark:bg-amber-950/20">
@@ -1015,8 +1148,12 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
             </label>
             <button
               type="button"
-              onClick={handleStartMicroVideo}
-              className="flex items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              onClick={() => setComposerTool((c) => (c === 'VIDEO' ? 'NONE' : 'VIDEO'))}
+              className={`flex items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition-colors ${
+                composerTool === 'VIDEO'
+                  ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
+                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
             >
               <Video className="h-4 w-4 text-indigo-500" />
               <span className="hidden sm:inline">Video</span>
@@ -1026,7 +1163,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
               <span className="hidden sm:inline">PDF</span>
               <input
                 type="file"
-                accept="application/pdf,video/mp4,video/webm"
+                accept="application/pdf"
                 onChange={handleSelectSingleDocOrVideo}
                 className="hidden"
               />
@@ -1856,22 +1993,43 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           <ArrowRight className="h-4 w-4 text-indigo-500" />
                         </button>
 
+                        <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
+                            <Film className="h-5 w-5" />
+                          </div>
+                          <div className="flex-1">
+                            <div className="text-xs font-bold text-slate-900 dark:text-white">
+                              Pilih Video dari Galeri / Perangkat (MP4 / WebM / MOV)
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                              Video singkat maks. 1,5 MB & 15 detik siap tayang di Feed & Reel.
+                            </p>
+                          </div>
+                          <Upload className="h-4 w-4 text-emerald-500" />
+                          <input
+                            type="file"
+                            accept="video/mp4,video/webm,video/quicktime,video/*"
+                            onChange={handleSelectSingleDocOrVideo}
+                            className="hidden"
+                          />
+                        </label>
+
                         <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-slate-200 p-3.5 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50">
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700 dark:bg-rose-900/60 dark:text-rose-300">
                             <FileText className="h-5 w-5" />
                           </div>
                           <div className="flex-1">
                             <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Unggah Lampiran PDF / Video dari Galeri
+                              Unggah Lampiran Dokumen PDF (Maks. 3 MB)
                             </div>
                             <p className="text-[11px] text-slate-500">
-                              PDF maks. 3 MB (Berita Acara, PTW, Uji Mutu) atau Video MP4/WebM maks. 1,5 MB.
+                              Berita Acara, Izin Kerja (PTW), Hasil Uji Mutu, atau Dokumen Teknis.
                             </p>
                           </div>
                           <Upload className="h-4 w-4 text-slate-400" />
                           <input
                             type="file"
-                            accept="application/pdf,video/mp4,video/webm"
+                            accept="application/pdf"
                             onChange={handleSelectSingleDocOrVideo}
                             className="hidden"
                           />
