@@ -110,7 +110,6 @@ export interface PhotoWatermarkOptions {
   contractorName?: string;
   mediaDate?: string;
   areaZona?: string;
-  wbsCode?: string;
   channel?: ProjectReelChannel;
 }
 

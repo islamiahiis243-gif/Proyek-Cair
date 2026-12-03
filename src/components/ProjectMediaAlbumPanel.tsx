@@ -1694,30 +1694,25 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                   </div>
                 )}
 
-                {/* Kolase Foto & Video ala Facebook */}
+                {/* Media Foto & Video ala Facebook (1 Media = object-contain utuh anti-crop watermark; Kolase = grid rapi + pita watermark) */}
                 {visualItems.length > 0 && (
                   <div
                     onClick={() => onOpenReelByKey(reelKey)}
-                    className={`grid cursor-pointer gap-0.5 bg-slate-950 ${
-                      visualItems.length === 1
-                        ? 'grid-cols-1'
-                        : visualItems.length === 2
-                        ? 'grid-cols-2'
-                        : visualItems.length === 3
-                        ? 'grid-cols-2'
-                        : 'grid-cols-2'
+                    className={`relative grid cursor-pointer gap-0.5 bg-slate-950 ${
+                      visualItems.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
                     }`}
                   >
                     {visualItems.slice(0, 4).map((media, idx) => {
                       const url = signedUrls[media.id] || '';
+                      const isSingle = visualItems.length === 1;
                       const isSpanTwo = visualItems.length === 3 && idx === 0;
                       const extraCount = idx === 3 && visualItems.length > 4 ? visualItems.length - 4 : 0;
                       return (
                         <div
                           key={media.id}
-                          className={`relative overflow-hidden bg-slate-900 ${
-                            visualItems.length === 1
-                              ? 'max-h-[420px]'
+                          className={`relative overflow-hidden bg-slate-950 ${
+                            isSingle
+                              ? 'flex max-h-[520px] items-center justify-center'
                               : isSpanTwo
                               ? 'row-span-2 h-64 sm:h-72'
                               : visualItems.length === 3
@@ -1735,7 +1730,11 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                               alt={media.caption}
                               loading="lazy"
                               onError={() => handleMediaLoadError(media)}
-                              className="h-full w-full object-cover transition-transform duration-200 hover:scale-[1.02]"
+                              className={
+                                isSingle
+                                  ? 'max-h-[520px] w-full object-contain'
+                                  : 'h-full w-full object-cover object-bottom transition-transform duration-200 hover:scale-[1.02]'
+                              }
                             />
                           ) : (
                             <>
@@ -1745,13 +1744,41 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                 playsInline
                                 preload="metadata"
                                 onError={() => handleMediaLoadError(media)}
-                                className="h-full w-full object-cover"
+                                className={
+                                  isSingle
+                                    ? 'max-h-[520px] w-full object-contain'
+                                    : 'h-full w-full object-cover'
+                                }
                               />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30">
                                 <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-slate-900 shadow-lg">
                                   <Play className="h-5 w-5 fill-current pl-0.5" />
                                 </span>
                               </div>
+                              {/* Live Watermark Overlay untuk semua video (termasuk instan <= 3MB & video lama) */}
+                              {isSingle && (
+                                <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-transparent px-3.5 pb-2.5 pt-7">
+                                  <div className="min-w-0">
+                                    <div className="truncate text-[11px] font-bold text-white drop-shadow">
+                                      {[projectName, contractorName].filter(Boolean).join(' · ')}
+                                    </div>
+                                    <div className="truncate text-[10px] text-slate-200/90 drop-shadow">
+                                      {[
+                                        media.media_date,
+                                        media.area_zona,
+                                        media.duration_sec ? `${media.duration_sec} dtk` : null,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </div>
+                                  </div>
+                                  <img
+                                    src="/watermark_proyek_cair.png"
+                                    alt="Proyek Cair"
+                                    className="h-6 w-auto shrink-0 object-contain opacity-95 drop-shadow"
+                                  />
+                                </div>
+                              )}
                             </>
                           )}
                           {extraCount > 0 && (
@@ -1762,6 +1789,25 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                         </div>
                       );
                     })}
+
+                    {/* Pita Watermark Ringkas di Dasar Bingkai Kolase (2+ Media) */}
+                    {visualItems.length > 1 && (
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent px-3 pb-2 pt-6">
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-bold text-white drop-shadow">
+                            {[projectName, contractorName].filter(Boolean).join(' · ')}
+                          </div>
+                          <div className="truncate text-[10px] text-slate-200/90 drop-shadow">
+                            {[post.date, post.areaZona, `${visualItems.length} media`].filter(Boolean).join(' · ')}
+                          </div>
+                        </div>
+                        <img
+                          src="/watermark_proyek_cair.png"
+                          alt="Proyek Cair"
+                          className="h-5 w-auto shrink-0 object-contain opacity-95 drop-shadow"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 

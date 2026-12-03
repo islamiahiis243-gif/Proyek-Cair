@@ -396,21 +396,28 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
 
           {currentItem.media_type === 'VIDEO' &&
             (resolvedUrl ? (
-              <video
-                key={currentItem.id}
-                src={resolvedUrl}
-                autoPlay
-                playsInline
-                muted={muted}
-                controls={paused}
-                onError={handleReelMediaError}
-                onTimeUpdate={(e) => {
-                  const v = e.currentTarget;
-                  if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100);
-                }}
-                onEnded={() => goNextRef.current()}
-                className="max-h-full max-w-full object-contain"
-              />
+              <div className="relative flex h-full w-full items-center justify-center">
+                <video
+                  key={currentItem.id}
+                  src={resolvedUrl}
+                  autoPlay
+                  playsInline
+                  muted={muted}
+                  controls={paused}
+                  onError={handleReelMediaError}
+                  onTimeUpdate={(e) => {
+                    const v = e.currentTarget;
+                    if (v.duration > 0) setProgress((v.duration > 0 ? v.currentTime / v.duration : 0) * 100);
+                  }}
+                  onEnded={() => goNextRef.current()}
+                  className="max-h-full max-w-full object-contain"
+                />
+                <img
+                  src="/watermark_proyek_cair.png"
+                  alt="Proyek Cair"
+                  className="pointer-events-none absolute right-3 top-20 h-6 w-auto object-contain opacity-85 drop-shadow"
+                />
+              </div>
             ) : (
               <div className="text-xs text-slate-400">Memuat video...</div>
             ))}
