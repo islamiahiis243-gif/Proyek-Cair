@@ -979,7 +979,6 @@ export type WbsBoqSmartStatus =
   | 'SIAP_PAKAI'
   | 'SEDANG_DIPAKAI'
   | 'TERPAKAI_PENUH'
-  | 'JASA_NON_STOK'
   | 'JASA_BELUM_MULAI'
   | 'JASA_TERTINGGAL'
   | 'JASA_BERJALAN'

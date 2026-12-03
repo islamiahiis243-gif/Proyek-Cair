@@ -816,7 +816,23 @@ export const DailyProgressView: React.FC = () => {
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
                           <Camera className="h-3 w-3 text-sky-500" />
-                          {report.photo_attachments?.length || 0} Foto
+                          {(() => {
+                            const directPhotos = report.photo_attachments || [];
+                            const directIds = new Set(directPhotos.map((p) => p.id).filter(Boolean));
+                            const directUrls = new Set(directPhotos.map((p) => p.url).filter(Boolean));
+                            const linkedReelCount = projectMediaAssets.filter(
+                              (a) =>
+                                a.daily_report_id === report.id &&
+                                (!isViewer ||
+                                  ((a.reel_channel || 'RESMI') === 'RESMI' && a.share_with_client !== false)) &&
+                                !directIds.has(a.id) &&
+                                !directUrls.has(a.media_url)
+                            ).length;
+                            const totalVisual = directPhotos.length + linkedReelCount;
+                            return linkedReelCount > 0
+                              ? `${totalVisual} Media (${linkedReelCount} Reel)`
+                              : `${totalVisual} Foto`;
+                          })()}
                         </span>
                         {openReqs > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-purple-500/15 px-2 py-0.5 font-semibold text-purple-700 dark:text-purple-300">
@@ -1313,7 +1329,7 @@ export const DailyProgressView: React.FC = () => {
           isClientViewer={isViewer}
           canViewFinancials={!isViewer && Boolean(canViewFinancials)}
           canUpdateProgress={!isViewer && activeRole !== 'Clerk'}
-          canManageSchedule={!isViewer}
+          canManageSchedule={!isViewer && activeRole !== 'Clerk'}
           projectName={tenantBranding.projectName}
           contractorName={tenantBranding.contractorName}
           clientName={tenantBranding.clientName}

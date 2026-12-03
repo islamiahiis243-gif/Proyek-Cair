@@ -1293,7 +1293,8 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                 post.date,
                                 post.photos.map((p) => ({
                                   id: p.id,
-                                  url: signedUrls[p.id] || p.media_url,
+                                  // Selalu simpan media_url kanonik (bukan signedUrls sementara 1 jam!) agar tidak kedaluwarsa di DB
+                                  url: p.media_url,
                                   caption: p.caption || p.file_name || 'Bukti Visual Progres',
                                   area: p.area_zona,
                                   taken_at: p.created_at,

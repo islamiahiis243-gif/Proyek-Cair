@@ -3234,6 +3234,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
 
       try {
+        let savedReport: DailyProgressReport;
         if (input.id) {
           const { data, error } = await client
             .from('daily_progress_reports')
@@ -3242,8 +3243,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .select()
             .single();
           if (error) throw error;
-          await refreshData();
-          return { success: true, message: 'Laporan Progres Harian berhasil diperbarui.', report: data as DailyProgressReport };
+          savedReport = data as DailyProgressReport;
         } else {
           const { data, error } = await client
             .from('daily_progress_reports')
@@ -3251,14 +3251,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .select()
             .single();
           if (error) throw error;
-          await refreshData();
-          return { success: true, message: 'Laporan Progres Harian berhasil diterbitkan.', report: data as DailyProgressReport };
+          savedReport = data as DailyProgressReport;
         }
+
+        // Efek domino 2-arah: sinkronkan daily_report_id pada project_media_assets untuk foto album yang dilampirkan
+        const attachedPhotos = Array.isArray(input.photo_attachments) ? input.photo_attachments : [];
+        if (attachedPhotos.length > 0 && savedReport?.id) {
+          const attachedIds = new Set(attachedPhotos.map((p) => p.id).filter(Boolean));
+          const attachedUrls = new Set(attachedPhotos.map((p) => p.url).filter(Boolean));
+          const matchingMediaIds = projectMediaAssets
+            .filter(
+              (a) =>
+                (attachedIds.has(a.id) || attachedUrls.has(a.media_url)) &&
+                a.daily_report_id !== savedReport.id
+            )
+            .map((a) => a.id);
+          if (matchingMediaIds.length > 0) {
+            await client
+              .from('project_media_assets')
+              .update({
+                daily_report_id: savedReport.id,
+                updated_at: nowIso,
+              })
+              .eq('project_id', activeProjectId)
+              .in('id', matchingMediaIds);
+          }
+        }
+
+        await refreshData();
+        return {
+          success: true,
+          message: input.id
+            ? 'Laporan Progres Harian berhasil diperbarui.'
+            : 'Laporan Progres Harian berhasil diterbitkan.',
+          report: savedReport,
+        };
       } catch (err: any) {
         return { success: false, message: err?.message || 'Gagal menyimpan Laporan Progres Harian.' };
       }
     },
-    [activeRole, activeProjectId, activeWorkspaceId, user]
+    [activeRole, activeProjectId, activeWorkspaceId, user, dailyProgressReports, projectMediaAssets]
   );
 
   const advanceDailyProgressWorkflow = useCallback(
@@ -3737,7 +3769,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .eq('id', payload.txId)
           .eq('project_id', activeProjectId);
 
-        if (txErr) throw txErr;
+        if (txErr) {
+          // Rollback bersih baris Addendum BOQ yang baru dibuat agar tidak meninggalkan baris yatim
+          await client.from('boq_items').delete().eq('id', insertedBoq.id).eq('project_id', activeProjectId);
+          throw txErr;
+        }
 
         let scheduleSyncedMsg = '';
         if (payload.autoSyncSchedule !== false && projectSchedule) {

@@ -232,9 +232,28 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const [clientRequests, setClientRequests] = useState<DailyClientRequest[]>(
     editingReport?.client_requests || []
   );
-  const [photoAttachments, setPhotoAttachments] = useState<DailyPhotoAttachment[]>(
-    editingReport?.photo_attachments || prefillPhotos || []
-  );
+  const [photoAttachments, setPhotoAttachments] = useState<DailyPhotoAttachment[]>(() => {
+    const base = editingReport?.photo_attachments || prefillPhotos || [];
+    if (!editingReport?.id) return base;
+    const seenIds = new Set(base.map((p) => p.id).filter(Boolean));
+    const seenUrls = new Set(base.map((p) => p.url).filter(Boolean));
+    const linkedFromReel: DailyPhotoAttachment[] = (projectMediaAssets || [])
+      .filter(
+        (a) =>
+          a.daily_report_id === editingReport.id &&
+          a.media_type === 'PHOTO' &&
+          !seenIds.has(a.id) &&
+          !seenUrls.has(a.media_url)
+      )
+      .map((a) => ({
+        id: a.id,
+        url: a.media_url,
+        caption: a.caption || a.file_name || 'Foto Album Proyek',
+        area: a.area_zona,
+        taken_at: a.created_at,
+      }));
+    return [...base, ...linkedFromReel];
+  });
   const [signedPhotoUrls, setSignedPhotoUrls] = useState<Record<string, string>>({});
   const [showAlbumPicker, setShowAlbumPicker] = useState(false);
   const [albumSignedUrls, setAlbumSignedUrls] = useState<Record<string, string>>({});
@@ -1411,7 +1430,14 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                               className="h-20 w-full object-cover"
                             />
                             <div className="bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                              <div className="truncate">{a.media_date}</div>
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="truncate">{a.media_date}</span>
+                                {a.daily_report_id && (
+                                  <span className="shrink-0 rounded bg-indigo-500/80 px-1 text-[8px] font-bold">
+                                    Tertaut
+                                  </span>
+                                )}
+                              </div>
                             </div>
                             {isPicked && (
                               <span className="absolute right-1 top-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow">
