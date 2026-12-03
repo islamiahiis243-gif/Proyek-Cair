@@ -363,12 +363,35 @@ test('BOQ-SCurve 4 integrations: drilldown, baseline drift & recalc, Earned Valu
     {
       id: 'k1',
       jenis: 'KELUAR',
-      jumlah_rp: 4000000,
-      untuk_apa: 'Belanja Semen',
+      jumlah_rp: 5000000,
+      untuk_apa: 'Panjar Material Semen',
       kategori_keperluan: 'Material',
       pic: 'Budi',
       tanggal: '2026-11-20',
+      saldo_setelah: 5000000,
+      status_dokumen: 'DISETUJUI',
+    },
+    {
+      id: 'k-ret',
+      jenis: 'MASUK',
+      jumlah_rp: 1000000,
+      untuk_apa: 'Pengembalian Sisa Panjar',
+      kategori_keperluan: 'Pengembalian Panjar',
+      pic: 'Budi',
+      tanggal: '2026-11-21',
       saldo_setelah: 6000000,
+      status_dokumen: 'DISETUJUI',
+    },
+    {
+      id: 'k-talangan',
+      jenis: 'KELUAR',
+      jumlah_rp: 3000000,
+      untuk_apa: 'Talangan Klien',
+      kategori_keperluan: 'Talangan Klien',
+      beban_biaya: 'KLIEN',
+      pic: 'Budi',
+      tanggal: '2026-11-21',
+      saldo_setelah: 3000000,
       status_dokumen: 'DISETUJUI',
     },
     {
@@ -386,7 +409,7 @@ test('BOQ-SCurve 4 integrations: drilldown, baseline drift & recalc, Earned Valu
   ];
   const evm = evaluateEarnedValueMetrics(schedule, ev, cash);
   assert.equal(evm.evRp, 6000000); // 60% * 10jt
-  assert.equal(evm.acRp, 4000000); // baris BATAL diabaikan!
+  assert.equal(evm.acRp, 4000000); // 5jt - 1jt pengembalian panjar (Talangan Klien & BATAL diabaikan!)
   assert.equal(evm.cpi, 1.5);
   assert.equal(evm.status, 'EFISIEN');
 

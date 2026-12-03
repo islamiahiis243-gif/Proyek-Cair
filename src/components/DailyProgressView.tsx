@@ -87,6 +87,7 @@ export const DailyProgressView: React.FC = () => {
     activeWorkspaceId,
     activeProjectId,
     activeRole,
+    canViewFinancials,
     rolePermissions,
     user,
   } = useApp();
@@ -1308,6 +1309,7 @@ export const DailyProgressView: React.FC = () => {
           purchaseOrders={purchaseOrders}
           cashTransactions={cashMutations}
           isClientViewer={isViewer}
+          canViewFinancials={!isViewer && Boolean(canViewFinancials)}
           canUpdateProgress={!isViewer && activeRole !== 'Clerk'}
           canManageSchedule={!isViewer}
           projectName={tenantBranding.projectName}
@@ -1315,9 +1317,9 @@ export const DailyProgressView: React.FC = () => {
           clientName={tenantBranding.clientName}
           onSaveSchedule={saveProjectSchedule}
           onUpdateWbsProgress={updateScheduleWbsProgress}
-          onOpenProcurement={() => setCurrentView('procurement')}
-          onOpenWarehouse={() => setCurrentView('stock-mutations')}
-          onOpenCashflow={() => setCurrentView('cashflow')}
+          onOpenProcurement={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('procurement') : undefined}
+          onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
+          onOpenCashflow={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('cashflow') : undefined}
           onNotify={showToast}
         />
       )}
@@ -1359,7 +1361,7 @@ export const DailyProgressView: React.FC = () => {
             setModalOpen(true);
           }}
           onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
-          onOpenProcurement={() => setCurrentView('procurement')}
+          onOpenProcurement={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('procurement') : undefined}
           onNotify={showToast}
         />
       )}

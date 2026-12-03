@@ -1183,7 +1183,7 @@ export function recalculateScheduleWeightsFromBoq(
     };
   });
 
-  // Koreksi pembulatan pada pos terbesar agar total bobot tepat 100.00%
+  // Koreksi pembulatan pada pos terbesar agar total bobot & total kurva mingguan tepat 100.00%
   if (newItems.length > 0 && newTotalBudget > 0) {
     const wSum = round2(newItems.reduce((s, it) => s + it.weight_pct, 0));
     const delta = round2(100 - wSum);
@@ -1193,6 +1193,13 @@ export function recalculateScheduleWeightsFromBoq(
         if (newItems[i].budget_rp > newItems[maxIdx].budget_rp) maxIdx = i;
       }
       newItems[maxIdx].weight_pct = round2(newItems[maxIdx].weight_pct + delta);
+      const wkKeys = Object.keys(newItems[maxIdx].weekly_weights || {});
+      if (wkKeys.length > 0) {
+        const lastWk = wkKeys[wkKeys.length - 1];
+        newItems[maxIdx].weekly_weights[lastWk] = round2(
+          Number(newItems[maxIdx].weekly_weights[lastWk] || 0) + delta
+        );
+      }
     }
   }
 
@@ -1240,11 +1247,20 @@ export function evaluateEarnedValueMetrics(
   const pvRp = Math.round((evaluation.plannedCumPct / 100) * bacRp);
   const evRp = Math.round((evaluation.actualCumPct / 100) * bacRp);
 
-  const acRp = Math.round(
-    cashTransactions
-      .filter((tx) => tx.jenis === 'KELUAR' && !isCashRowExcluded(tx))
-      .reduce((s, tx) => s + Math.max(0, Number(tx.jumlah_rp || 0)), 0)
-  );
+  const activeCash = cashTransactions.filter((tx) => !isCashRowExcluded(tx));
+  // Hitung biaya riil proyek kontraktor (abaikan Talangan Klien yang ditagih balik, kurangi Pengembalian Panjar)
+  const grossProjectOut = activeCash
+    .filter(
+      (tx) =>
+        tx.jenis === 'KELUAR' &&
+        tx.beban_biaya !== 'KLIEN' &&
+        tx.kategori_keperluan !== 'Talangan Klien'
+    )
+    .reduce((s, tx) => s + Math.max(0, Number(tx.jumlah_rp || 0)), 0);
+  const returnedPanjar = activeCash
+    .filter((tx) => tx.jenis === 'MASUK' && tx.kategori_keperluan === 'Pengembalian Panjar')
+    .reduce((s, tx) => s + Math.max(0, Number(tx.jumlah_rp || 0)), 0);
+  const acRp = Math.max(0, Math.round(grossProjectOut - returnedPanjar));
 
   const costVarianceRp = evRp - acRp;
   const cpi = acRp > 0 ? round2(evRp / acRp) : null;

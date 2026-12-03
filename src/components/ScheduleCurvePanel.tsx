@@ -48,6 +48,7 @@ interface ScheduleCurvePanelProps {
   purchaseOrders: PurchaseOrder[];
   cashTransactions?: MutasiKas[];
   isClientViewer: boolean;
+  canViewFinancials?: boolean;
   canUpdateProgress: boolean; // Supervisor / PM / Admin (bukan Clerk, bukan Klien)
   canManageSchedule: boolean; // Non-viewer yang bisa impor/atur jadwal
   projectName?: string;
@@ -77,6 +78,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   purchaseOrders,
   cashTransactions = [],
   isClientViewer,
+  canViewFinancials = !isClientViewer,
   canUpdateProgress,
   canManageSchedule,
   projectName,
@@ -139,17 +141,19 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     );
   }, [effectiveSchedule, isClientViewer, materials, transactions, purchaseOrders, todayIso, clientName]);
 
-  // 1. Deteksi Selisih Baseline BOQ vs Kurva "S" (Khusus Kontraktor)
-  const baselineDrift = useMemo(() => {
-    if (!effectiveSchedule || isClientViewer) return null;
-    return evaluateBoqBaselineDrift(effectiveSchedule, materials);
-  }, [effectiveSchedule, isClientViewer, materials]);
+  const showFinancials = !isClientViewer && Boolean(canViewFinancials);
 
-  // 2. Earned Value vs Biaya Riil (EV vs AC — Khusus Kontraktor, 100% tersembunyi dari Klien)
+  // 1. Deteksi Selisih Baseline BOQ vs Kurva "S" (Khusus Kontraktor dengan akses finansial)
+  const baselineDrift = useMemo(() => {
+    if (!effectiveSchedule || !showFinancials) return null;
+    return evaluateBoqBaselineDrift(effectiveSchedule, materials);
+  }, [effectiveSchedule, showFinancials, materials]);
+
+  // 2. Earned Value vs Biaya Riil (EV vs AC — Khusus Kontraktor berakses finansial, 100% tersembunyi dari Klien)
   const earnedValue = useMemo(() => {
-    if (!effectiveSchedule || !evaluation || isClientViewer) return null;
+    if (!effectiveSchedule || !evaluation || !showFinancials) return null;
     return evaluateEarnedValueMetrics(effectiveSchedule, evaluation, cashTransactions);
-  }, [effectiveSchedule, evaluation, isClientViewer, cashTransactions]);
+  }, [effectiveSchedule, evaluation, showFinancials, cashTransactions]);
 
   // 3. Guardrail Keselarasan Fisik vs Pemakaian Material BOQ
   const guardrailsById = useMemo(() => {
@@ -349,8 +353,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       </div>
 
-      {/* Smart Banner Selisih Baseline BOQ-AllItem vs Kurva "S" (Khusus Kontraktor) */}
-      {!isClientViewer && canManageSchedule && baselineDrift?.hasSignificantDrift && (
+      {/* Smart Banner Selisih Baseline BOQ-AllItem vs Kurva "S" (Khusus Kontraktor berakses finansial) */}
+      {showFinancials && canManageSchedule && baselineDrift?.hasSignificantDrift && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 dark:border-indigo-800/80 dark:bg-indigo-950/30">
           <div className="flex items-start gap-2.5 text-xs">
             <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
@@ -447,8 +451,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       </div>
 
-      {/* Kartu Earned Value vs Biaya Riil (EV vs AC — Khusus POV Kontraktor, Tersembunyi dari Klien) */}
-      {!isClientViewer && earnedValue && (
+      {/* Kartu Earned Value vs Biaya Riil (EV vs AC — Khusus POV Kontraktor berakses finansial) */}
+      {showFinancials && earnedValue && (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -742,7 +746,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             <thead className="bg-slate-50 text-[11px] font-bold text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
               <tr>
                 <th className="px-3.5 py-2.5">Sub-Divisi Pekerjaan</th>
-                {!isClientViewer && <th className="px-3 py-2.5 text-right">Biaya (Rp)</th>}
+                {showFinancials && <th className="px-3 py-2.5 text-right">Biaya (Rp)</th>}
                 <th className="px-2.5 py-2.5 text-right">Bobot</th>
                 <th className="px-3 py-2.5">Jadwal Mingguan</th>
                 <th className="px-3.5 py-2.5 text-right">Realisasi Fisik (%)</th>
@@ -834,7 +838,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                         )}
                       </td>
 
-                      {!isClientViewer && (
+                      {showFinancials && (
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[11px] text-slate-700 dark:text-slate-300 align-top">
                           {formatRupiah(it.budget_rp)}
                         </td>
@@ -917,7 +921,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                     {/* Sub-Panel Drill-Down 1-Klik: Daftar Item BOQ-AllItem milik WBS ini */}
                     {isExpanded && (
                       <tr className="bg-slate-50/90 dark:bg-slate-950/60">
-                        <td colSpan={isClientViewer ? 4 : 5} className="px-4 py-3">
+                        <td colSpan={showFinancials ? 5 : 4} className="px-4 py-3">
                           <div className="rounded-xl border border-indigo-200/80 bg-white p-3 dark:border-indigo-900/60 dark:bg-slate-900">
                             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-800 dark:text-indigo-300">
@@ -954,9 +958,9 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                   <tr>
                                     <th className="py-1.5 pr-2">Kode & Nama Item BOQ</th>
                                     <th className="px-2 py-1.5 text-right">Vol. BOQ</th>
-                                    {!isClientViewer && <th className="px-2 py-1.5 text-right">PO</th>}
+                                    {showFinancials && <th className="px-2 py-1.5 text-right">PO</th>}
                                     <th className="px-2 py-1.5 text-right">Masuk / Pakai</th>
-                                    {!isClientViewer && <th className="px-2 py-1.5 text-right">Subtotal</th>}
+                                    {showFinancials && <th className="px-2 py-1.5 text-right">Subtotal</th>}
                                     <th className="pl-2 py-1.5 text-right">Status & Aksi</th>
                                   </tr>
                                 </thead>
@@ -974,7 +978,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                       <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
                                         {row.qty_boq} {row.satuan}
                                       </td>
-                                      {!isClientViewer && (
+                                      {showFinancials && (
                                         <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-600 dark:text-slate-400">
                                           {row.is_stock_item ? row.qty_po : '—'}
                                         </td>
@@ -984,7 +988,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                           ? `${row.qty_masuk} / ${row.qty_keluar}`
                                           : 'Jasa'}
                                       </td>
-                                      {!isClientViewer && (
+                                      {showFinancials && (
                                         <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
                                           {formatRupiah(row.budget_rp)}
                                         </td>
@@ -1002,19 +1006,23 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                           >
                                             {row.smart_status_label}
                                           </span>
-                                          {!isClientViewer && row.smart_action_target !== 'NONE' && (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                row.smart_action_target === 'PROCUREMENT'
-                                                  ? onOpenProcurement?.()
-                                                  : onOpenWarehouse?.()
-                                              }
-                                              className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-indigo-700"
-                                            >
-                                              {row.smart_action_label}
-                                            </button>
-                                          )}
+                                          {!isClientViewer &&
+                                            row.smart_action_target !== 'NONE' &&
+                                            (row.smart_action_target === 'WAREHOUSE'
+                                              ? Boolean(onOpenWarehouse)
+                                              : Boolean(onOpenProcurement)) && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  row.smart_action_target === 'PROCUREMENT'
+                                                    ? onOpenProcurement?.()
+                                                    : onOpenWarehouse?.()
+                                                }
+                                                className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-indigo-700"
+                                              >
+                                                {row.smart_action_label}
+                                              </button>
+                                            )}
                                         </div>
                                       </td>
                                     </tr>
@@ -1033,7 +1041,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white">
               <tr>
                 <td className="px-3.5 py-2.5 text-xs">TOTAL KESELURUHAN</td>
-                {!isClientViewer && (
+                {showFinancials && (
                   <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs">
                     {formatRupiah(localItems.reduce((s, it) => s + Number(it.budget_rp || 0), 0))}
                   </td>

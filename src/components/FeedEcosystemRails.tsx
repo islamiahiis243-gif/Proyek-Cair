@@ -208,10 +208,14 @@ export const FeedLeftRail: React.FC<FeedLeftRailProps> = ({
     onNotify('ok', 'Penawaran P2P dihapus.');
   };
 
-  const handleContactP2p = async (item: P2pResourceListing) => {
+  const handleContactP2p = (item: P2pResourceListing) => {
     const client = getSupabaseClient();
     if (client) {
-      client.rpc('track_b2b_interaction', { p_kind: 'P2P_INQUIRY', p_target_id: item.id }).then(() => {});
+      void (async () => {
+        try {
+          await client.rpc('track_b2b_interaction', { p_kind: 'P2P_INQUIRY', p_target_id: item.id });
+        } catch {}
+      })();
     }
     const wa = normalizeWaNumber(item.contact_whatsapp);
     const msg = `Halo ${item.contractor_name}, saya tertarik dengan penawaran *${item.title}* (${item.rate_label || 'Nego'}) di Bursa P2P Proyek Cair untuk proyek *${projectName}*.`;
@@ -640,7 +644,11 @@ export const FeedRightRail: React.FC<FeedRightRailProps> = ({
   const handleLeadClick = (item: B2bPartnerPlacement) => {
     const client = getSupabaseClient();
     if (client) {
-      client.rpc('track_b2b_interaction', { p_kind: 'B2B_LEAD', p_target_id: item.id }).then(() => {});
+      void (async () => {
+        try {
+          await client.rpc('track_b2b_interaction', { p_kind: 'B2B_LEAD', p_target_id: item.id });
+        } catch {}
+      })();
     }
     const wa = normalizeWaNumber(item.contact_whatsapp);
     const msg = `Halo ${item.company_name}, saya melihat penawaran *${item.headline}* di ruang Mitra B2B Proyek Cair. Mohon info penawaran khusus untuk proyek *${projectName}*.`;
