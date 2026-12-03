@@ -9,12 +9,14 @@ import type {
   DailyWbsProgressSnapshot,
   ItemBarang,
   MutasiBarang,
+  MutasiKas,
   ProjectSchedule,
   ProjectScheduleItem,
   ProjectScheduleWeek,
   ProjectWeatherLog,
   PurchaseOrder,
 } from '../types';
+import { isCashRowExcluded } from './cashflowEngine';
 import { getLocalDateIso } from './dailyProgressEngine';
 import { isClientProvidedRemark } from './stockMutationEngine';
 
@@ -961,4 +963,353 @@ export function evaluateLookAheadMaterialAlerts(
   }
 
   return alerts.sort((a, b) => a.daysUntilStart - b.daysUntilStart);
+}
+
+// ============================================================================
+// 4 Penguatan Integrasi Kurva "S" ↔ BOQ-AllItem & Mutasi Kas (Earned Value)
+// 1. Drill-Down 1-Klik WBS → Item BOQ-AllItem (Volume, PO, Masuk, Keluar, Smart-Status)
+// 2. Deteksi Selisih Baseline BOQ & Sinkronisasi Bobot WBS 100%
+// 3. Earned Value vs Biaya Riil (EV vs AC, CPI, SPI — Khusus POV Kontraktor)
+// 4. Smart-Warning Keselarasan Fisik vs Pemakaian Material BOQ (Guardrail)
+// ============================================================================
+
+export type WbsBoqSmartStatus =
+  | 'BELUM_PO'
+  | 'MENUNGGU_KIRIM'
+  | 'SIAP_PAKAI'
+  | 'SEDANG_DIPAKAI'
+  | 'TERPAKAI_PENUH'
+  | 'JASA_NON_STOK'
+  | 'JATAH_KLIEN';
+
+export interface WbsBoqDrilldownRow {
+  id: string;
+  kode_boq: string;
+  nama_barang: string;
+  satuan: string;
+  qty_boq: number;
+  harga_satuan: number;
+  budget_rp: number;
+  is_stock_item: boolean;
+  is_client_supplied: boolean;
+  qty_po: number;
+  qty_masuk: number;
+  qty_keluar: number;
+  usage_pct: number;
+  smart_status: WbsBoqSmartStatus;
+  smart_status_label: string;
+  smart_action_label: string;
+  smart_action_target: 'PROCUREMENT' | 'WAREHOUSE' | 'NONE';
+}
+
+export function buildWbsBoqDrilldown(
+  wbsCode: string,
+  materials: ItemBarang[],
+  transactions: MutasiBarang[],
+  purchaseOrders: PurchaseOrder[],
+  clientName?: string
+): WbsBoqDrilldownRow[] {
+  const matched = matchBoqItemsToWbs(wbsCode, materials);
+  if (matched.length === 0) return [];
+
+  const activeTx = transactions.filter(
+    (tx) => !EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase())
+  );
+  const activePoList = purchaseOrders.filter(
+    (po) => !EXCLUDED_TX_STATUSES.has(String(po.status_dokumen || '').toUpperCase())
+  );
+
+  return matched.map((m) => {
+    const qtyBoq = Math.max(0, Number(m.qty_boq || 0));
+    const hargaSatuan = Math.max(0, Number(m.harga_satuan || 0));
+    const budgetRp = Math.round(qtyBoq * hargaSatuan);
+    const isStockItem = m.is_stock_item !== false;
+    const isClientSupplied = isClientProvidedRemark(m.keterangan, clientName);
+
+    const qtyMasuk = activeTx
+      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'MASUK')
+      .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
+    const qtyKeluar = activeTx
+      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR')
+      .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
+    const qtyPo = activePoList.reduce((s, po) => {
+      const line = (po.items || []).find((li) => li.boq_item_id === m.id);
+      return s + Number(line?.qty_pesan || 0);
+    }, 0);
+
+    const usagePct = qtyBoq > 0 ? Math.min(100, round2((qtyKeluar / qtyBoq) * 100)) : 0;
+
+    let smartStatus: WbsBoqSmartStatus = 'BELUM_PO';
+    let smartStatusLabel = 'Belum di-PO';
+    let smartActionLabel = 'Buat PO';
+    let smartActionTarget: 'PROCUREMENT' | 'WAREHOUSE' | 'NONE' = 'PROCUREMENT';
+
+    if (!isStockItem) {
+      smartStatus = 'JASA_NON_STOK';
+      smartStatusLabel = 'Jasa / Non-Stok';
+      smartActionLabel = 'Pantau di Jadwal';
+      smartActionTarget = 'NONE';
+    } else if (qtyBoq > 0 && qtyKeluar >= qtyBoq - 0.001) {
+      smartStatus = 'TERPAKAI_PENUH';
+      smartStatusLabel = 'Terpakai Penuh';
+      smartActionLabel = 'Tuntas';
+      smartActionTarget = 'NONE';
+    } else if (qtyKeluar > 0) {
+      smartStatus = 'SEDANG_DIPAKAI';
+      smartStatusLabel = `Terpakai ${usagePct.toFixed(0)}%`;
+      smartActionLabel = qtyMasuk > qtyKeluar ? 'Keluarkan / Pakai' : isClientSupplied ? 'Catat Terima' : 'Tambah PO';
+      smartActionTarget = qtyMasuk > qtyKeluar || isClientSupplied ? 'WAREHOUSE' : 'PROCUREMENT';
+    } else if (qtyMasuk > 0) {
+      smartStatus = 'SIAP_PAKAI';
+      smartStatusLabel = 'Siap di Gudang';
+      smartActionLabel = 'Keluarkan / Pakai';
+      smartActionTarget = 'WAREHOUSE';
+    } else if (isClientSupplied) {
+      smartStatus = 'JATAH_KLIEN';
+      smartStatusLabel = 'Jatah Klien';
+      smartActionLabel = 'Catat Terima';
+      smartActionTarget = 'WAREHOUSE';
+    } else if (qtyPo > 0) {
+      smartStatus = 'MENUNGGU_KIRIM';
+      smartStatusLabel = 'Menunggu Kirim PO';
+      smartActionLabel = 'Catat Masuk';
+      smartActionTarget = 'WAREHOUSE';
+    }
+
+    return {
+      id: m.id,
+      kode_boq: m.kode_boq || '-',
+      nama_barang: m.nama_barang,
+      satuan: m.satuan || '-',
+      qty_boq: qtyBoq,
+      harga_satuan: hargaSatuan,
+      budget_rp: budgetRp,
+      is_stock_item: isStockItem,
+      is_client_supplied: isClientSupplied,
+      qty_po: round2(qtyPo),
+      qty_masuk: round2(qtyMasuk),
+      qty_keluar: round2(qtyKeluar),
+      usage_pct: usagePct,
+      smart_status: smartStatus,
+      smart_status_label: smartStatusLabel,
+      smart_action_label: smartActionLabel,
+      smart_action_target: smartActionTarget,
+    };
+  });
+}
+
+export interface BoqBaselineDriftSummary {
+  boqTotalRp: number;
+  scheduleTotalRp: number;
+  diffRp: number;
+  diffPct: number;
+  matchedWbsCount: number;
+  hasSignificantDrift: boolean;
+}
+
+export function evaluateBoqBaselineDrift(
+  schedule: ProjectSchedule,
+  materials: ItemBarang[]
+): BoqBaselineDriftSummary {
+  const boqTotalRp = Math.round(
+    materials.reduce((s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)), 0)
+  );
+  const scheduleTotalRp = Math.round(
+    schedule.items.reduce((s, it) => s + Math.max(0, Number(it.budget_rp || 0)), 0) ||
+      Number(schedule.total_budget_rp || 0)
+  );
+  const diffRp = boqTotalRp - scheduleTotalRp;
+  const diffPct = scheduleTotalRp > 0 ? round2((diffRp / scheduleTotalRp) * 100) : boqTotalRp > 0 ? 100 : 0;
+
+  let matchedWbsCount = 0;
+  for (const it of schedule.items) {
+    if (matchBoqItemsToWbs(it.wbs_code, materials).length > 0) matchedWbsCount++;
+  }
+
+  return {
+    boqTotalRp,
+    scheduleTotalRp,
+    diffRp,
+    diffPct,
+    matchedWbsCount,
+    hasSignificantDrift:
+      boqTotalRp > 0 && matchedWbsCount > 0 && Math.abs(diffRp) >= 1000 && Math.abs(diffPct) >= 0.5,
+  };
+}
+
+/**
+ * Menyelaraskan nilai biaya & bobot WBS Kurva "S" dengan BOQ-AllItem terbaru (100% akurat & menormalisasi total bobot = 100%).
+ * Tidak mengubah actual_pct yang sudah dikonfirmasi lapangan; menaikkan nomor revisi jadwal secara rapi.
+ */
+export function recalculateScheduleWeightsFromBoq(
+  schedule: ProjectSchedule,
+  materials: ItemBarang[]
+): Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> {
+  const updatedBudgets = schedule.items.map((it) => {
+    const matched = matchBoqItemsToWbs(it.wbs_code, materials);
+    const matchedSum = Math.round(
+      matched.reduce((s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)), 0)
+    );
+    return matchedSum > 0 ? matchedSum : Math.max(0, Number(it.budget_rp || 0));
+  });
+
+  const newTotalBudget = updatedBudgets.reduce((s, b) => s + b, 0);
+  const safeTotal = newTotalBudget > 0 ? newTotalBudget : 1;
+
+  const newItems: ProjectScheduleItem[] = schedule.items.map((it, idx) => {
+    const newBudget = updatedBudgets[idx];
+    const newWeight = round2((newBudget / safeTotal) * 100);
+    const oldWeightSum = Object.values(it.weekly_weights || {}).reduce((s, v) => s + Number(v || 0), 0);
+    const scale = oldWeightSum > 0 ? newWeight / oldWeightSum : 0;
+    const nextWeekly: Record<string, number> = {};
+
+    if (oldWeightSum > 0) {
+      for (const [wk, val] of Object.entries(it.weekly_weights || {})) {
+        nextWeekly[wk] = round2(Number(val || 0) * scale);
+      }
+    } else {
+      const span = Math.max(1, it.end_week - it.start_week + 1);
+      const perWeek = round2(newWeight / span);
+      for (let w = it.start_week; w <= it.end_week; w++) {
+        nextWeekly[`M${w}`] = perWeek;
+      }
+    }
+
+    return {
+      ...it,
+      budget_rp: newBudget,
+      weight_pct: newWeight,
+      weekly_weights: nextWeekly,
+    };
+  });
+
+  // Koreksi pembulatan pada pos terbesar agar total bobot tepat 100.00%
+  if (newItems.length > 0 && newTotalBudget > 0) {
+    const wSum = round2(newItems.reduce((s, it) => s + it.weight_pct, 0));
+    const delta = round2(100 - wSum);
+    if (Math.abs(delta) > 0 && Math.abs(delta) <= 0.5) {
+      let maxIdx = 0;
+      for (let i = 1; i < newItems.length; i++) {
+        if (newItems[i].budget_rp > newItems[maxIdx].budget_rp) maxIdx = i;
+      }
+      newItems[maxIdx].weight_pct = round2(newItems[maxIdx].weight_pct + delta);
+    }
+  }
+
+  const revNum = Number(String(schedule.revision || '0').replace(/[^0-9]/g, ''));
+  const nextRevision = Number.isFinite(revNum) ? String(revNum + 1) : `${schedule.revision || '0'}.1`;
+
+  return {
+    title: schedule.title,
+    work_name: schedule.work_name,
+    location: schedule.location,
+    boq_ref: schedule.boq_ref,
+    contractor_name: schedule.contractor_name,
+    revision: nextRevision,
+    start_date: schedule.start_date,
+    total_weeks: schedule.total_weeks,
+    retention_days: schedule.retention_days,
+    retention_date: schedule.retention_date ?? null,
+    total_budget_rp: newTotalBudget,
+    week_dates: schedule.week_dates,
+    items: newItems,
+  };
+}
+
+export interface EarnedValueMetrics {
+  bacRp: number; // Budget at Completion (Total Nilai Kontrak/BOQ)
+  pvRp: number; // Planned Value (Rencana Kurva S x BAC)
+  evRp: number; // Earned Value (Realisasi Fisik x BAC)
+  acRp: number; // Actual Cost (Kas Keluar Riil di Mutasi Kas)
+  costVarianceRp: number; // EV - AC (positif = hemat/untung berjalan)
+  cpi: number | null; // EV / AC (>= 1 efisien)
+  spi: number | null; // EV / PV (>= 1 tepat/lebih cepat)
+  status: 'BELUM_ADA_KAS' | 'EFISIEN' | 'WASPADA_BIAYA' | 'PEMBENGKAKAN';
+  statusLabel: string;
+}
+
+export function evaluateEarnedValueMetrics(
+  schedule: ProjectSchedule,
+  evaluation: ScheduleEvaluation,
+  cashTransactions: MutasiKas[]
+): EarnedValueMetrics {
+  const bacRp = Math.round(
+    schedule.items.reduce((s, it) => s + Math.max(0, Number(it.budget_rp || 0)), 0) ||
+      Number(schedule.total_budget_rp || 0)
+  );
+  const pvRp = Math.round((evaluation.plannedCumPct / 100) * bacRp);
+  const evRp = Math.round((evaluation.actualCumPct / 100) * bacRp);
+
+  const acRp = Math.round(
+    cashTransactions
+      .filter((tx) => tx.jenis === 'KELUAR' && !isCashRowExcluded(tx))
+      .reduce((s, tx) => s + Math.max(0, Number(tx.jumlah_rp || 0)), 0)
+  );
+
+  const costVarianceRp = evRp - acRp;
+  const cpi = acRp > 0 ? round2(evRp / acRp) : null;
+  const spi = pvRp > 0 ? round2(evRp / pvRp) : null;
+
+  let status: EarnedValueMetrics['status'] = 'BELUM_ADA_KAS';
+  let statusLabel = 'Belum Ada Kas Keluar';
+
+  if (acRp > 0) {
+    if (cpi !== null && cpi >= 1.0) {
+      status = 'EFISIEN';
+      statusLabel = 'Biaya Efisien (Untung Berjalan)';
+    } else if (cpi !== null && cpi >= 0.85) {
+      status = 'WASPADA_BIAYA';
+      statusLabel = 'Waspada Efisiensi Biaya';
+    } else {
+      status = 'PEMBENGKAKAN';
+      statusLabel = 'Indikasi Pembengkakan Biaya';
+    }
+  }
+
+  return {
+    bacRp,
+    pvRp,
+    evRp,
+    acRp,
+    costVarianceRp,
+    cpi,
+    spi,
+    status,
+    statusLabel,
+  };
+}
+
+export interface ProgressMaterialGuardrail {
+  hasWarning: boolean;
+  gapPct: number;
+  message: string;
+}
+
+export function evaluateProgressMaterialGuardrail(
+  item: ProjectScheduleItem,
+  suggestion?: WbsProgressSuggestion
+): ProgressMaterialGuardrail {
+  if (
+    item.is_time_based ||
+    !suggestion ||
+    suggestion.matchedBoqCount === 0 ||
+    suggestion.basis === 'HARI_KALENDER'
+  ) {
+    return { hasWarning: false, gapPct: 0, message: '' };
+  }
+
+  const actual = Number(item.actual_pct || 0);
+  const materialPct =
+    suggestion.basis === 'GUDANG_KELUAR' ? Number(suggestion.suggestedPct || 0) : 0;
+  const gapPct = round2(actual - materialPct);
+
+  if (actual >= 25 && gapPct >= 30) {
+    return {
+      hasWarning: true,
+      gapPct,
+      message: `Klaim fisik ${actual.toFixed(0)}% jauh di atas pemakaian material BOQ (${materialPct.toFixed(0)}%). Pastikan mutasi keluar gudang sudah dicatat.`,
+    };
+  }
+
+  return { hasWarning: false, gapPct: 0, message: '' };
 }

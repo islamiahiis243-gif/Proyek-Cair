@@ -2,14 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildScheduleFromBoq,
+  buildWbsBoqDrilldown,
   computeSuggestedActualPct,
+  evaluateBoqBaselineDrift,
+  evaluateEarnedValueMetrics,
   evaluateLookAheadMaterialAlerts,
+  evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
   expandWbsCodePrefixes,
   matchBoqItemsToWbs,
   parseScheduleCsv,
+  recalculateScheduleWeightsFromBoq,
 } from './scheduleEngine';
-import type { ItemBarang, MutasiBarang, ProjectSchedule, PurchaseOrder } from '../types';
+import type { ItemBarang, MutasiBarang, MutasiKas, ProjectSchedule, PurchaseOrder } from '../types';
 
 const makeItem = (overrides: Partial<ItemBarang> & { id: string; kode_boq: string; nama_barang: string }): ItemBarang => ({
   kategori: 'Sipil',
@@ -250,4 +255,144 @@ test('buildScheduleFromBoq generates normalized 100% schedule from multi-tenant 
   assert.equal(built.total_budget_rp, 4000000);
   const sumWeight = built.items.reduce((s, it) => s + it.weight_pct, 0);
   assert.equal(Math.round(sumWeight), 100);
+});
+
+test('BOQ-SCurve 4 integrations: drilldown, baseline drift & recalc, Earned Value (CPI/SPI), and material guardrail', () => {
+  const materials: ItemBarang[] = [
+    makeItem({ id: 'b1', kode_boq: 'I/C/C.1/1', nama_barang: 'Semen 50kg', satuan: 'sak', qty_boq: 100, harga_satuan: 80000 }),
+    makeItem({ id: 'b2', kode_boq: 'I/C/C.1/2', nama_barang: 'Besi D13', satuan: 'btg', qty_boq: 50, harga_satuan: 120000 }),
+    makeItem({ id: 'b3', kode_boq: 'II/1', nama_barang: 'Pipa PVC 3"', satuan: 'btg', qty_boq: 20, harga_satuan: 100000 }),
+  ];
+  const tx: MutasiBarang[] = [
+    {
+      id: 'tx-1',
+      barang_id: 'b1',
+      nama_barang: 'Semen 50kg',
+      jenis: 'MASUK',
+      jumlah: 50,
+      satuan: 'sak',
+      stok_sebelum: 0,
+      stok_sesudah: 50,
+      pic_penerima_penyerah: 'Budi',
+      tujuan_keperluan: 'Pondasi',
+      tanggal: '2026-11-20',
+      status_dokumen: 'DISETUJUI',
+    },
+    {
+      id: 'tx-2',
+      barang_id: 'b1',
+      nama_barang: 'Semen 50kg',
+      jenis: 'KELUAR',
+      jumlah: 20,
+      satuan: 'sak',
+      stok_sebelum: 50,
+      stok_sesudah: 30,
+      pic_penerima_penyerah: 'Budi',
+      tujuan_keperluan: 'Cor',
+      tanggal: '2026-11-21',
+      status_dokumen: 'DISETUJUI',
+    },
+  ];
+
+  // 1. Drilldown WBS -> BOQ-AllItem
+  const drill = buildWbsBoqDrilldown('I.C.1', materials, tx, []);
+  assert.equal(drill.length, 2);
+  assert.equal(drill[0].smart_status, 'SEDANG_DIPAKAI');
+  assert.equal(drill[0].smart_action_label, 'Keluarkan / Pakai');
+  assert.equal(drill[1].smart_status, 'BELUM_PO');
+  assert.equal(drill[1].smart_action_label, 'Buat PO');
+
+  // 2. Baseline drift & Recalculate weights to exact 100%
+  const schedule: ProjectSchedule = {
+    id: 'sch-int',
+    project_id: 'prj-1',
+    title: 'Jadwal Uji',
+    revision: '01',
+    start_date: '2026-11-13',
+    total_weeks: 4,
+    retention_days: 30,
+    total_budget_rp: 10000000,
+    week_dates: [
+      { week: 1, label: 'M1', date: '2026-11-13' },
+      { week: 2, label: 'M2', date: '2026-11-20' },
+      { week: 3, label: 'M3', date: '2026-11-27' },
+      { week: 4, label: 'M4', date: '2026-12-04' },
+    ],
+    items: [
+      {
+        id: 'w-1',
+        wbs_code: 'I.C.1',
+        division_code: 'I. SIPIL',
+        name: 'Pondasi',
+        budget_rp: 8000000, // BOQ aktual = 14jt -> ada drift!
+        weight_pct: 80,
+        weekly_weights: { M1: 40, M2: 40 },
+        start_week: 1,
+        end_week: 2,
+        actual_pct: 75, // Klaim fisik 75% sementara material baru 10% -> trigger guardrail!
+      },
+      {
+        id: 'w-2',
+        wbs_code: 'II',
+        division_code: 'II. PLUMBING',
+        name: 'Plumbing',
+        budget_rp: 2000000,
+        weight_pct: 20,
+        weekly_weights: { M3: 10, M4: 10 },
+        start_week: 3,
+        end_week: 4,
+        actual_pct: 0,
+      },
+    ],
+  };
+
+  const drift = evaluateBoqBaselineDrift(schedule, materials);
+  assert.equal(drift.hasSignificantDrift, true);
+  assert.equal(drift.boqTotalRp, 16000000);
+  assert.equal(drift.diffRp, 6000000);
+
+  const synced = recalculateScheduleWeightsFromBoq(schedule, materials);
+  assert.equal(synced.total_budget_rp, 16000000);
+  assert.equal(synced.revision, '2');
+  const syncedWeightSum = synced.items.reduce((s, it) => s + it.weight_pct, 0);
+  assert.equal(Math.round(syncedWeightSum * 100) / 100, 100);
+
+  // 3. Earned Value vs Actual Cost (CPI & SPI)
+  const ev = evaluateScheduleProgress(schedule, [], [], '2026-11-27');
+  const cash: MutasiKas[] = [
+    {
+      id: 'k1',
+      jenis: 'KELUAR',
+      jumlah_rp: 4000000,
+      untuk_apa: 'Belanja Semen',
+      kategori_keperluan: 'Material',
+      pic: 'Budi',
+      tanggal: '2026-11-20',
+      saldo_setelah: 6000000,
+      status_dokumen: 'DISETUJUI',
+    },
+    {
+      id: 'k-void',
+      jenis: 'KELUAR',
+      jumlah_rp: 9000000,
+      untuk_apa: 'Batal',
+      kategori_keperluan: 'Material',
+      pic: 'Budi',
+      tanggal: '2026-11-21',
+      saldo_setelah: 6000000,
+      is_batal: true,
+      status_dokumen: 'BATAL',
+    },
+  ];
+  const evm = evaluateEarnedValueMetrics(schedule, ev, cash);
+  assert.equal(evm.evRp, 6000000); // 60% * 10jt
+  assert.equal(evm.acRp, 4000000); // baris BATAL diabaikan!
+  assert.equal(evm.cpi, 1.5);
+  assert.equal(evm.status, 'EFISIEN');
+
+  // 4. Material Guardrail (klaim fisik 75% vs pemakaian material 10%)
+  const sug = computeSuggestedActualPct(schedule.items[0], materials, tx, '2026-11-27', schedule);
+  const guard = evaluateProgressMaterialGuardrail(schedule.items[0], sug);
+  assert.equal(guard.hasWarning, true);
+  assert.ok(guard.gapPct >= 50);
 });

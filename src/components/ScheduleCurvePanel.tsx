@@ -1,27 +1,40 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CloudRain,
   FileSpreadsheet,
+  Package,
+  RefreshCw,
   Save,
+  ShieldAlert,
   Sparkles,
   TrendingUp,
+  Wallet,
 } from 'lucide-react';
 import type {
   DailyProgressReport,
   ItemBarang,
   MutasiBarang,
+  MutasiKas,
   ProjectSchedule,
   ProjectScheduleItem,
   ProjectWeatherLog,
   PurchaseOrder,
 } from '../types';
 import {
+  buildWbsBoqDrilldown,
   computeSuggestedActualPct,
+  evaluateBoqBaselineDrift,
+  evaluateEarnedValueMetrics,
   evaluateLookAheadMaterialAlerts,
+  evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
+  recalculateScheduleWeightsFromBoq,
 } from '../lib/scheduleEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { ScheduleSetupModal } from './ScheduleSetupModal';
@@ -33,6 +46,7 @@ interface ScheduleCurvePanelProps {
   materials: ItemBarang[];
   transactions: MutasiBarang[];
   purchaseOrders: PurchaseOrder[];
+  cashTransactions?: MutasiKas[];
   isClientViewer: boolean;
   canUpdateProgress: boolean; // Supervisor / PM / Admin (bukan Clerk, bukan Klien)
   canManageSchedule: boolean; // Non-viewer yang bisa impor/atur jadwal
@@ -46,6 +60,8 @@ interface ScheduleCurvePanelProps {
     updatedItems: ProjectScheduleItem[]
   ) => Promise<{ success: boolean; message: string }>;
   onOpenProcurement?: () => void;
+  onOpenWarehouse?: () => void;
+  onOpenCashflow?: () => void;
   onNotify: (type: 'ok' | 'err', message: string) => void;
 }
 
@@ -59,6 +75,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   materials,
   transactions,
   purchaseOrders,
+  cashTransactions = [],
   isClientViewer,
   canUpdateProgress,
   canManageSchedule,
@@ -68,12 +85,16 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   onSaveSchedule,
   onUpdateWbsProgress,
   onOpenProcurement,
+  onOpenWarehouse,
+  onOpenCashflow,
   onNotify,
 }) => {
   const [setupOpen, setSetupOpen] = useState(false);
   const [localItems, setLocalItems] = useState<ProjectScheduleItem[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savingProgress, setSavingProgress] = useState(false);
+  const [syncingBaseline, setSyncingBaseline] = useState(false);
+  const [expandedWbsId, setExpandedWbsId] = useState<string | null>(null);
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
 
   const todayIso = getLocalDateIso();
@@ -117,6 +138,56 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
       clientName
     );
   }, [effectiveSchedule, isClientViewer, materials, transactions, purchaseOrders, todayIso, clientName]);
+
+  // 1. Deteksi Selisih Baseline BOQ vs Kurva "S" (Khusus Kontraktor)
+  const baselineDrift = useMemo(() => {
+    if (!effectiveSchedule || isClientViewer) return null;
+    return evaluateBoqBaselineDrift(effectiveSchedule, materials);
+  }, [effectiveSchedule, isClientViewer, materials]);
+
+  // 2. Earned Value vs Biaya Riil (EV vs AC — Khusus Kontraktor, 100% tersembunyi dari Klien)
+  const earnedValue = useMemo(() => {
+    if (!effectiveSchedule || !evaluation || isClientViewer) return null;
+    return evaluateEarnedValueMetrics(effectiveSchedule, evaluation, cashTransactions);
+  }, [effectiveSchedule, evaluation, isClientViewer, cashTransactions]);
+
+  // 3. Guardrail Keselarasan Fisik vs Pemakaian Material BOQ
+  const guardrailsById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof evaluateProgressMaterialGuardrail>>();
+    if (!effectiveSchedule || isClientViewer) return map;
+    for (const item of effectiveSchedule.items) {
+      map.set(item.id, evaluateProgressMaterialGuardrail(item, suggestionsById.get(item.id)));
+    }
+    return map;
+  }, [effectiveSchedule, isClientViewer, suggestionsById]);
+
+  const guardrailWarningCount = useMemo(() => {
+    let count = 0;
+    for (const g of guardrailsById.values()) if (g.hasWarning) count++;
+    return count;
+  }, [guardrailsById]);
+
+  // 4. Drill-Down Item BOQ-AllItem untuk baris WBS yang sedang dibuka
+  const expandedDrilldownRows = useMemo(() => {
+    if (!expandedWbsId || !effectiveSchedule) return [];
+    const target = effectiveSchedule.items.find((it) => it.id === expandedWbsId);
+    if (!target) return [];
+    return buildWbsBoqDrilldown(target.wbs_code, materials, transactions, purchaseOrders, clientName);
+  }, [expandedWbsId, effectiveSchedule, materials, transactions, purchaseOrders, clientName]);
+
+  const handleSyncBaselineFromBoq = async () => {
+    if (!effectiveSchedule || syncingBaseline) return;
+    setSyncingBaseline(true);
+    const syncedDraft = recalculateScheduleWeightsFromBoq(effectiveSchedule, materials);
+    const res = await onSaveSchedule(syncedDraft);
+    setSyncingBaseline(false);
+    onNotify(
+      res.success ? 'ok' : 'err',
+      res.success
+        ? `Bobot Kurva "S" berhasil diselaraskan ke BOQ-AllItem terbaru (Rev. ${syncedDraft.revision}).`
+        : res.message
+    );
+  };
 
   const handleChangeActual = (id: string, nextPct: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(nextPct * 10) / 10));
@@ -278,6 +349,35 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       </div>
 
+      {/* Smart Banner Selisih Baseline BOQ-AllItem vs Kurva "S" (Khusus Kontraktor) */}
+      {!isClientViewer && canManageSchedule && baselineDrift?.hasSignificantDrift && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 dark:border-indigo-800/80 dark:bg-indigo-950/30">
+          <div className="flex items-start gap-2.5 text-xs">
+            <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <div className="font-bold text-indigo-950 dark:text-indigo-100">
+                Total BOQ-AllItem ({formatRupiah(baselineDrift.boqTotalRp)}) berbeda{' '}
+                {baselineDrift.diffRp > 0 ? '+' : ''}
+                {formatRupiah(baselineDrift.diffRp)} ({baselineDrift.diffPct > 0 ? '+' : ''}
+                {baselineDrift.diffPct}%) dari Baseline Kurva "S"
+              </div>
+              <p className="mt-0.5 text-[11px] text-indigo-800/80 dark:text-indigo-300/80">
+                Jika ada perubahan/addendum BOQ, Anda dapat menyelaraskan bobot WBS agar tetap 100% akurat tanpa mengubah realisasi fisik yang sudah tercatat.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={syncingBaseline}
+            onClick={handleSyncBaselineFromBoq}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingBaseline ? 'animate-spin' : ''}`} />
+            <span>{syncingBaseline ? 'Menyelaraskan...' : 'Selaraskan Bobot dari BOQ'}</span>
+          </button>
+        </div>
+      )}
+
       {/* 4 Kartu KPI Kurva "S" */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
@@ -346,6 +446,89 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Kartu Earned Value vs Biaya Riil (EV vs AC — Khusus POV Kontraktor, Tersembunyi dari Klien) */}
+      {!isClientViewer && earnedValue && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                <Wallet className="h-4 w-4 text-emerald-500" />
+                Kontrol Nilai Pekerjaan vs Biaya Riil (Earned Value)
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                  earnedValue.status === 'EFISIEN'
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : earnedValue.status === 'WASPADA_BIAYA'
+                    ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                    : earnedValue.status === 'PEMBENGKAKAN'
+                    ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {earnedValue.statusLabel}
+              </span>
+            </div>
+            {onOpenCashflow && (
+              <button
+                type="button"
+                onClick={onOpenCashflow}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <span>Buka Mutasi Kas</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/40 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+              <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                Nilai Pekerjaan Terpasang (EV)
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-300">
+                {formatRupiah(earnedValue.evRp)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">
+                {evaluation.actualCumPct.toFixed(1)}% × {formatRupiah(earnedValue.bacRp)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/50">
+              <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                Kas Keluar Riil Proyek (AC)
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-extrabold text-slate-900 dark:text-white">
+                {formatRupiah(earnedValue.acRp)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">
+                Tersinkron langsung dari Mutasi Kas aktif
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/50">
+              <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                Selisih Biaya & Indeks (CPI)
+              </div>
+              <div
+                className={`mt-0.5 font-mono text-sm font-extrabold ${
+                  earnedValue.costVarianceRp >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {earnedValue.costVarianceRp >= 0 ? '+' : ''}
+                {formatRupiah(earnedValue.costVarianceRp)}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">
+                CPI: <strong>{earnedValue.cpi !== null ? earnedValue.cpi.toFixed(2) : '—'}</strong> · SPI:{' '}
+                <strong>{earnedValue.spi !== null ? earnedValue.spi.toFixed(2) : '—'}</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Grafik Kurva "S" SVG Responsif */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -524,15 +707,21 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div>
-            <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-              Rincian Jadwal & Realisasi per Sub-Divisi Pekerjaan ({localItems.length} Pos)
+            <h4 className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+              <span>Rincian Jadwal & Realisasi per Sub-Divisi Pekerjaan ({localItems.length} Pos)</span>
+              {!isClientViewer && guardrailWarningCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                  <ShieldAlert className="h-3 w-3" />
+                  {guardrailWarningCount} pos perlu cek keselarasan gudang
+                </span>
+              )}
             </h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {canUpdateProgress
-                ? 'Geser atau isi % realisasi fisik tiap sub-divisi (dibantu saran otomatis gudang & hari kalender), lalu klik Simpan.'
+                ? 'Klik baris WBS untuk melihat rincian item BOQ-AllItem di dalamnya. Geser atau isi % realisasi fisik, lalu klik Simpan.'
                 : isClientViewer
-                ? 'Tampilan transparan Klien: Bobot % dan progres fisik real-time (nominal biaya internal kontraktor disembunyikan).'
-                : 'Mode pantau: pembaruan persentase resmi Kurva "S" dilakukan oleh Pengawas / PM.'}
+                ? 'Tampilan transparan Klien: klik baris WBS untuk melihat volume BOQ & progres fisik real-time (nominal biaya internal disembunyikan).'
+                : 'Mode pantau: klik baris WBS untuk rincian item BOQ-AllItem. Pembaruan resmi Kurva "S" dilakukan oleh Pengawas / PM.'}
             </p>
           </div>
           {canUpdateProgress && hasUnsavedChanges && (
@@ -562,129 +751,282 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {localItems.map((it) => {
                 const sug = suggestionsById.get(it.id);
+                const guardrail = guardrailsById.get(it.id);
+                const isExpanded = expandedWbsId === it.id;
+                const matchedBoqCount = sug?.matchedBoqCount || 0;
                 const weightedContrib = ((it.actual_pct || 0) / 100) * (it.weight_pct || 0);
                 const isScheduledNow =
                   evaluation.currentWeek >= it.start_week && evaluation.currentWeek <= it.end_week;
 
                 return (
-                  <tr
-                    key={it.id}
-                    className={`${
-                      isScheduledNow
-                        ? 'bg-blue-50/30 dark:bg-blue-950/15'
-                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
-                    }`}
-                  >
-                    <td className="px-3.5 py-2.5 align-top">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300">
-                          {it.wbs_code}
-                        </span>
-                        {isScheduledNow && (
-                          <span className="rounded bg-blue-100 px-1.5 py-0.2 text-[9px] font-bold text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
-                            Aktif M{evaluation.currentWeek}
+                  <React.Fragment key={it.id}>
+                    <tr
+                      className={`${
+                        isExpanded
+                          ? 'bg-indigo-50/40 dark:bg-indigo-950/20'
+                          : isScheduledNow
+                          ? 'bg-blue-50/30 dark:bg-blue-950/15'
+                          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                      }`}
+                    >
+                      <td className="px-3.5 py-2.5 align-top">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300">
+                            {it.wbs_code}
                           </span>
+                          {isScheduledNow && (
+                            <span className="rounded bg-blue-100 px-1.5 py-0.2 text-[9px] font-bold text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
+                              Aktif M{evaluation.currentWeek}
+                            </span>
+                          )}
+                          {matchedBoqCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedWbsId((curr) => (curr === it.id ? null : it.id))}
+                              className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                isExpanded
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-slate-100 text-slate-600 hover:bg-indigo-100 hover:text-indigo-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300'
+                              }`}
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="h-3 w-3" />
+                              ) : (
+                                <ChevronRight className="h-3 w-3" />
+                              )}
+                              <span>{matchedBoqCount} item BOQ</span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">{it.name}</div>
+                        {sug && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                            <span>{sug.explanation}</span>
+                            {canUpdateProgress &&
+                              sug.basis !== 'BELUM_ADA_DATA' &&
+                              sug.basis !== 'GUDANG_MASUK' &&
+                              Math.abs((it.actual_pct || 0) - sug.suggestedPct) >= 0.5 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleChangeActual(it.id, sug.suggestedPct)}
+                                  className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-bold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300"
+                                >
+                                  Pakai {sug.suggestedPct}%
+                                </button>
+                              )}
+                          </div>
                         )}
-                      </div>
-                      <div className="font-semibold text-slate-900 dark:text-white">{it.name}</div>
-                      {sug && (
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                          <span>{sug.explanation}</span>
-                          {canUpdateProgress &&
-                            sug.basis !== 'BELUM_ADA_DATA' &&
-                            sug.basis !== 'GUDANG_MASUK' &&
-                            Math.abs((it.actual_pct || 0) - sug.suggestedPct) >= 0.5 && (
+                        {/* Smart-Warning Keselarasan Fisik vs Material BOQ (Non-blocking) */}
+                        {!isClientViewer && guardrail?.hasWarning && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2 py-1 text-[10px] text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                            <ShieldAlert className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <span>{guardrail.message}</span>
+                            {onOpenWarehouse && (
                               <button
                                 type="button"
-                                onClick={() => handleChangeActual(it.id, sug.suggestedPct)}
-                                className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-bold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300"
+                                onClick={onOpenWarehouse}
+                                className="font-bold underline hover:text-amber-950 dark:hover:text-white"
                               >
-                                Pakai {sug.suggestedPct}%
+                                Cek Gudang →
                               </button>
                             )}
-                        </div>
-                      )}
-                    </td>
-
-                    {!isClientViewer && (
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[11px] text-slate-700 dark:text-slate-300 align-top">
-                        {formatRupiah(it.budget_rp)}
+                          </div>
+                        )}
                       </td>
-                    )}
 
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-mono font-bold text-slate-800 dark:text-slate-200 align-top">
-                      {it.weight_pct.toFixed(2)}%
-                    </td>
-
-                    <td className="px-3 py-2.5 align-top">
-                      <div className="flex items-center gap-0.5">
-                        {schedule.week_dates.map((w) => {
-                          const active = w.week >= it.start_week && w.week <= it.end_week;
-                          const isNow = w.week === evaluation.currentWeek;
-                          return (
-                            <div
-                              key={w.week}
-                              title={`${w.label} (${w.date})${active ? `: rencana ${(it.weekly_weights[w.label] || 0).toFixed(2)}%` : ''}`}
-                              className={`h-4 min-w-[14px] flex-1 rounded-sm ${
-                                active
-                                  ? it.actual_pct >= 100
-                                    ? 'bg-emerald-500'
-                                    : isNow
-                                    ? 'bg-blue-600 ring-1 ring-amber-400'
-                                    : 'bg-blue-400/80 dark:bg-blue-500/70'
-                                  : isNow
-                                  ? 'bg-amber-100 dark:bg-amber-900/30'
-                                  : 'bg-slate-100 dark:bg-slate-800'
-                              }`}
-                            />
-                          );
-                        })}
-                      </div>
-                      <div className="mt-1 text-[10px] text-slate-500">
-                        M{it.start_week} – M{it.end_week}
-                      </div>
-                    </td>
-
-                    <td className="px-3.5 py-2.5 text-right align-top">
-                      {canUpdateProgress ? (
-                        <div className="flex flex-col items-end gap-1">
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="range"
-                              min={0}
-                              max={100}
-                              step={5}
-                              value={it.actual_pct || 0}
-                              onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
-                              className="h-1.5 w-20 cursor-pointer accent-emerald-600"
-                            />
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              step={0.5}
-                              value={it.actual_pct || 0}
-                              onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
-                              className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                          </div>
-                          <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                            Bobot: {weightedContrib.toFixed(2)}%
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-end">
-                          <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-900 dark:text-white">
-                            {it.actual_pct >= 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
-                            {(it.actual_pct || 0).toFixed(1)}%
-                          </span>
-                          <span className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                            Bobot: {weightedContrib.toFixed(2)}%
-                          </span>
-                        </div>
+                      {!isClientViewer && (
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[11px] text-slate-700 dark:text-slate-300 align-top">
+                          {formatRupiah(it.budget_rp)}
+                        </td>
                       )}
-                    </td>
-                  </tr>
+
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-mono font-bold text-slate-800 dark:text-slate-200 align-top">
+                        {it.weight_pct.toFixed(2)}%
+                      </td>
+
+                      <td className="px-3 py-2.5 align-top">
+                        <div className="flex items-center gap-0.5">
+                          {schedule.week_dates.map((w) => {
+                            const active = w.week >= it.start_week && w.week <= it.end_week;
+                            const isNow = w.week === evaluation.currentWeek;
+                            return (
+                              <div
+                                key={w.week}
+                                title={`${w.label} (${w.date})${active ? `: rencana ${(it.weekly_weights[w.label] || 0).toFixed(2)}%` : ''}`}
+                                className={`h-4 min-w-[14px] flex-1 rounded-sm ${
+                                  active
+                                    ? it.actual_pct >= 100
+                                      ? 'bg-emerald-500'
+                                      : isNow
+                                      ? 'bg-blue-600 ring-1 ring-amber-400'
+                                      : 'bg-blue-400/80 dark:bg-blue-500/70'
+                                    : isNow
+                                    ? 'bg-amber-100 dark:bg-amber-900/30'
+                                    : 'bg-slate-100 dark:bg-slate-800'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+                        <div className="mt-1 text-[10px] text-slate-500">
+                          M{it.start_week} – M{it.end_week}
+                        </div>
+                      </td>
+
+                      <td className="px-3.5 py-2.5 text-right align-top">
+                        {canUpdateProgress ? (
+                          <div className="flex flex-col items-end gap-1">
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                step={5}
+                                value={it.actual_pct || 0}
+                                onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
+                                className="h-1.5 w-20 cursor-pointer accent-emerald-600"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step={0.5}
+                                value={it.actual_pct || 0}
+                                onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
+                                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                              />
+                            </div>
+                            <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Bobot: {weightedContrib.toFixed(2)}%
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-end">
+                            <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-900 dark:text-white">
+                              {it.actual_pct >= 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
+                              {(it.actual_pct || 0).toFixed(1)}%
+                            </span>
+                            <span className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                              Bobot: {weightedContrib.toFixed(2)}%
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+
+                    {/* Sub-Panel Drill-Down 1-Klik: Daftar Item BOQ-AllItem milik WBS ini */}
+                    {isExpanded && (
+                      <tr className="bg-slate-50/90 dark:bg-slate-950/60">
+                        <td colSpan={isClientViewer ? 4 : 5} className="px-4 py-3">
+                          <div className="rounded-xl border border-indigo-200/80 bg-white p-3 dark:border-indigo-900/60 dark:bg-slate-900">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-800 dark:text-indigo-300">
+                                <Package className="h-3.5 w-3.5" />
+                                Rincian BOQ-AllItem untuk {it.wbs_code} ({expandedDrilldownRows.length} item)
+                              </span>
+                              {!isClientViewer && (
+                                <div className="flex items-center gap-1.5">
+                                  {onOpenWarehouse && (
+                                    <button
+                                      type="button"
+                                      onClick={onOpenWarehouse}
+                                      className="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+                                    >
+                                      Buka Mutasi Barang →
+                                    </button>
+                                  )}
+                                  {onOpenProcurement && (
+                                    <button
+                                      type="button"
+                                      onClick={onOpenProcurement}
+                                      className="rounded-lg bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300"
+                                    >
+                                      Buka Pengadaan & PO →
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="max-h-64 overflow-y-auto">
+                              <table className="w-full text-left text-[11px]">
+                                <thead className="border-b border-slate-200 text-[10px] font-bold text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                                  <tr>
+                                    <th className="py-1.5 pr-2">Kode & Nama Item BOQ</th>
+                                    <th className="px-2 py-1.5 text-right">Vol. BOQ</th>
+                                    {!isClientViewer && <th className="px-2 py-1.5 text-right">PO</th>}
+                                    <th className="px-2 py-1.5 text-right">Masuk / Pakai</th>
+                                    {!isClientViewer && <th className="px-2 py-1.5 text-right">Subtotal</th>}
+                                    <th className="pl-2 py-1.5 text-right">Status & Aksi</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                                  {expandedDrilldownRows.map((row) => (
+                                    <tr key={row.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                                      <td className="py-1.5 pr-2">
+                                        <span className="font-mono text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                          {row.kode_boq}
+                                        </span>{' '}
+                                        <span className="font-semibold text-slate-900 dark:text-white">
+                                          {row.nama_barang}
+                                        </span>
+                                      </td>
+                                      <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
+                                        {row.qty_boq} {row.satuan}
+                                      </td>
+                                      {!isClientViewer && (
+                                        <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-600 dark:text-slate-400">
+                                          {row.is_stock_item ? row.qty_po : '—'}
+                                        </td>
+                                      )}
+                                      <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
+                                        {row.is_stock_item
+                                          ? `${row.qty_masuk} / ${row.qty_keluar}`
+                                          : 'Jasa'}
+                                      </td>
+                                      {!isClientViewer && (
+                                        <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
+                                          {formatRupiah(row.budget_rp)}
+                                        </td>
+                                      )}
+                                      <td className="whitespace-nowrap pl-2 py-1.5 text-right">
+                                        <div className="inline-flex items-center gap-1.5">
+                                          <span
+                                            className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${
+                                              row.smart_status === 'TERPAKAI_PENUH'
+                                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                : row.smart_status === 'BELUM_PO'
+                                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                                : 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                                            }`}
+                                          >
+                                            {row.smart_status_label}
+                                          </span>
+                                          {!isClientViewer && row.smart_action_target !== 'NONE' && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                row.smart_action_target === 'PROCUREMENT'
+                                                  ? onOpenProcurement?.()
+                                                  : onOpenWarehouse?.()
+                                              }
+                                              className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-indigo-700"
+                                            >
+                                              {row.smart_action_label}
+                                            </button>
+                                          )}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 );
               })}
             </tbody>

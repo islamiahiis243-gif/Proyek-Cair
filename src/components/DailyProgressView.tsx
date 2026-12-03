@@ -80,6 +80,7 @@ export const DailyProgressView: React.FC = () => {
     items,
     physicalMaterials,
     stockMutations,
+    cashMutations,
     purchaseOrders,
     setCurrentView,
     tenantBranding,
@@ -1305,6 +1306,7 @@ export const DailyProgressView: React.FC = () => {
           materials={items}
           transactions={stockMutations}
           purchaseOrders={purchaseOrders}
+          cashTransactions={cashMutations}
           isClientViewer={isViewer}
           canUpdateProgress={!isViewer && activeRole !== 'Clerk'}
           canManageSchedule={!isViewer}
@@ -1314,6 +1316,8 @@ export const DailyProgressView: React.FC = () => {
           onSaveSchedule={saveProjectSchedule}
           onUpdateWbsProgress={updateScheduleWbsProgress}
           onOpenProcurement={() => setCurrentView('procurement')}
+          onOpenWarehouse={() => setCurrentView('stock-mutations')}
+          onOpenCashflow={() => setCurrentView('cashflow')}
           onNotify={showToast}
         />
       )}
