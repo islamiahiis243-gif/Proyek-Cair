@@ -117,6 +117,7 @@ interface ProjectMediaAlbumPanelProps {
     }
   ) => Promise<{ success: boolean; message: string }>;
   onOpenReelByKey: (key: string) => void;
+  onOpenPostMedia?: (post: ProjectFeedPost, initialSlideIndex?: number) => void;
   onOpenDailyReportById: (reportId: string) => void;
   onCreateReportFromPost: (date: string, photos: DailyPhotoAttachment[]) => void;
   onOpenScheduleTab?: () => void;
@@ -152,6 +153,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   onLinkMediaToReport,
   onReactMedia,
   onOpenReelByKey,
+  onOpenPostMedia,
   onOpenDailyReportById,
   onCreateReportFromPost,
   onOpenScheduleTab,
@@ -1697,8 +1699,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                 {/* Media Foto & Video ala Facebook (1 Media = object-contain utuh anti-crop watermark; Kolase = grid rapi + pita watermark) */}
                 {visualItems.length > 0 && (
                   <div
-                    onClick={() => onOpenReelByKey(reelKey)}
-                    className={`relative grid cursor-pointer gap-0.5 bg-slate-950 ${
+                    className={`relative grid gap-0.5 bg-slate-950 ${
                       visualItems.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
                     }`}
                   >
@@ -1710,7 +1711,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                       return (
                         <div
                           key={media.id}
-                          className={`relative overflow-hidden bg-slate-950 ${
+                          onClick={() =>
+                            onOpenPostMedia ? onOpenPostMedia(post, idx) : onOpenReelByKey(reelKey)
+                          }
+                          className={`relative cursor-pointer overflow-hidden bg-slate-950 ${
                             isSingle
                               ? 'flex max-h-[520px] items-center justify-center'
                               : isSpanTwo

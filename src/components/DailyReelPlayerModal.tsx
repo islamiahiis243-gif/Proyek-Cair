@@ -35,6 +35,7 @@ import { getReceiptSignedUrl } from '../lib/receiptStorage';
 interface DailyReelPlayerModalProps {
   reels: DailyReelGroup[];
   initialReelIndex: number;
+  initialSlideIndex?: number;
   projectName: string;
   isClientViewer: boolean;
   currentUserId: string;
@@ -59,6 +60,7 @@ const PHOTO_SLIDE_MS = 5000;
 export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   reels,
   initialReelIndex,
+  initialSlideIndex = 0,
   projectName,
   isClientViewer,
   currentUserId,
@@ -69,7 +71,7 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   const [reelIdx, setReelIdx] = useState(() =>
     Math.max(0, Math.min(reels.length - 1, initialReelIndex))
   );
-  const [itemIdx, setItemIdx] = useState(0);
+  const [itemIdx, setItemIdx] = useState(() => Math.max(0, initialSlideIndex || 0));
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);

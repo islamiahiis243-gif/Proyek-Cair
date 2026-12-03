@@ -48,7 +48,12 @@ import { DailyProgressModal } from './DailyProgressModal';
 import { ScheduleCurvePanel } from './ScheduleCurvePanel';
 import { ProjectMediaAlbumPanel } from './ProjectMediaAlbumPanel';
 import { DailyReelPlayerModal } from './DailyReelPlayerModal';
-import { groupMediaIntoDailyReels } from '../lib/projectMediaEngine';
+import {
+  groupMediaIntoDailyReels,
+  groupMediaIntoFeedPosts,
+  type DailyReelGroup,
+  type ProjectFeedPost,
+} from '../lib/projectMediaEngine';
 import {
   evaluateLookAheadMaterialAlerts,
   evaluateScheduleProgress,
@@ -141,6 +146,45 @@ export const DailyProgressView: React.FC = () => {
         : [],
     [projectSchedule, isViewerEarly, items, stockMutations, purchaseOrders]
   );
+  const [activePostMediaTarget, setActivePostMediaTarget] = useState<{
+    postId: string;
+    initialSlideIndex: number;
+  } | null>(null);
+
+  const activePostReel = useMemo<DailyReelGroup | null>(() => {
+    if (!activePostMediaTarget) return null;
+    const posts = groupMediaIntoFeedPosts(projectMediaAssets, dailyProgressReports, projectWeatherLogs, {
+      channelFilter: 'ALL',
+      isClientViewer: isViewerEarly,
+    });
+    const found = posts.find((p) => p.postId === activePostMediaTarget.postId);
+    if (!found) return null;
+    const visualItems = found.items.filter((a) => a.media_type === 'PHOTO' || a.media_type === 'VIDEO');
+    const itemsToShow = visualItems.length > 0 ? visualItems : found.items;
+    if (itemsToShow.length === 0) return null;
+    return {
+      key: `post::${found.postId}`,
+      date: found.date,
+      channel: found.channel,
+      items: itemsToShow,
+      coverItem: itemsToShow[0],
+      photoCount: found.photos.length,
+      videoCount: found.videos.length,
+      pdfCount: found.pdfs.length,
+      totalLikes: itemsToShow.reduce((s, a) => s + (a.likes_count || 0), 0),
+      totalComments: found.totalComments,
+      clientSpecialCount: found.clientSpecialCount,
+      viewedByClient: found.viewedByClient,
+      viewedByClientName: found.viewedByClientName,
+      linkedReportId: found.linkedReportId,
+      reportNo: found.reportNo,
+      reportStatus: found.reportStatus,
+      plannedCumPct: found.plannedCumPct,
+      actualCumPct: found.actualCumPct,
+      rainDelayMinutes: found.rainDelayMinutes,
+    };
+  }, [activePostMediaTarget, projectMediaAssets, dailyProgressReports, projectWeatherLogs, isViewerEarly]);
+
   const activeReelIndex = useMemo(() => {
     if (!activeReelKey) return null;
     const idx = allDailyReels.findIndex((r) => r.key === activeReelKey);
@@ -148,7 +192,13 @@ export const DailyProgressView: React.FC = () => {
   }, [activeReelKey, allDailyReels]);
 
   const handleOpenReelByKey = (key: string) => {
+    setActivePostMediaTarget(null);
     setActiveReelKey(key);
+  };
+
+  const handleOpenPostMedia = (post: ProjectFeedPost, initialSlideIndex = 0) => {
+    setActiveReelKey(null);
+    setActivePostMediaTarget({ postId: post.postId, initialSlideIndex });
   };
   const [rainFormDate, setRainFormDate] = useState(() => getLocalDateIso());
   const [rainStart, setRainStart] = useState('07:00');
@@ -1367,6 +1417,7 @@ export const DailyProgressView: React.FC = () => {
           onLinkMediaToReport={!isViewer ? linkMediaToDailyReport : undefined}
           onReactMedia={reactProjectMedia}
           onOpenReelByKey={handleOpenReelByKey}
+          onOpenPostMedia={handleOpenPostMedia}
           onOpenDailyReportById={(reportId) => {
             const found = dailyProgressReports.find((r) => r.id === reportId);
             if (found) {
@@ -1388,11 +1439,23 @@ export const DailyProgressView: React.FC = () => {
         />
       )}
 
-      {/* Pemutar Reel Harian Layar Penuh */}
-      {activeReelIndex !== null && allDailyReels.length > 0 && (
+      {/* Pemutar Media Layar Penuh — HANYA menampilkan media dari Postingan / Reel yang diklik */}
+      {activePostReel ? (
         <DailyReelPlayerModal
-          reels={allDailyReels}
-          initialReelIndex={activeReelIndex}
+          reels={[activePostReel]}
+          initialReelIndex={0}
+          initialSlideIndex={activePostMediaTarget?.initialSlideIndex || 0}
+          projectName={tenantBranding.projectName}
+          isClientViewer={isViewer}
+          currentUserId={user.id || ''}
+          onClose={() => setActivePostMediaTarget(null)}
+          onReact={reactProjectMedia}
+          onMarkViewedByClient={markMediaViewedByClient}
+        />
+      ) : activeReelIndex !== null && allDailyReels[activeReelIndex] ? (
+        <DailyReelPlayerModal
+          reels={[allDailyReels[activeReelIndex]]}
+          initialReelIndex={0}
           projectName={tenantBranding.projectName}
           isClientViewer={isViewer}
           currentUserId={user.id || ''}
@@ -1400,7 +1463,7 @@ export const DailyProgressView: React.FC = () => {
           onReact={reactProjectMedia}
           onMarkViewedByClient={markMediaViewedByClient}
         />
-      )}
+      ) : null}
 
       {/* Conditionally mounted 13-point composer/detail modal */}
       {modalOpen && (
