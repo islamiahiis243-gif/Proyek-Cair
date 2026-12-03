@@ -872,7 +872,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               try {
                 sessionStorage.setItem('proyek_cair_dpr_initial_tab', 'SCHEDULE');
               } catch {}
-              setCurrentView('daily_progress');
+              setCurrentView('daily-progress');
             }}
             className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
           >
@@ -1355,7 +1355,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center gap-2 self-start md:self-auto">
               <button
                 type="button"
-                onClick={() => setCurrentView('boq-monitoring')}
+                onClick={() => setCurrentView('stock-mutations')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
               >
                 <span>Buka Master BOQ</span>
