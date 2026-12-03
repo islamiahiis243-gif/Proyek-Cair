@@ -21,8 +21,8 @@ import { getSupabaseClient } from './supabase';
 export const MEDIA_LIMITS = {
   MAX_PDF_BYTES: 3 * 1024 * 1024, // 3 MB
   MAX_VIDEO_BYTES: 3 * 1024 * 1024, // 3 MB (lolos instan & batas akhir cloud)
-  MAX_VIDEO_RAW_BYTES: 25 * 1024 * 1024, // 25 MB (video mentah galeri -> kompresi otomatis 480p)
-  MAX_VIDEO_DURATION_SEC: 20, // 20 detik
+  MAX_VIDEO_RAW_BYTES: 60 * 1024 * 1024, // 60 MB (video mentah galeri -> trim maks 10 dtk + kompresi 480p)
+  MAX_VIDEO_DURATION_SEC: 10, // 10 detik
   MAX_PHOTO_RAW_BYTES: 15 * 1024 * 1024, // 15 MB sebelum dikompresi
   MAX_BATCH_PHOTOS: 10, // Maks 10 foto sekaligus per unggahan
   PHOTO_MAX_DIM: 1280,
@@ -198,7 +198,13 @@ export function validateMediaFileForUpload(
   file: { size: number; type?: string; name?: string },
   durationSec?: number | null,
   options?: { allowAutoCompress?: boolean }
-): { valid: boolean; mediaType?: ProjectMediaType; needsCompression?: boolean; error?: string } {
+): {
+  valid: boolean;
+  mediaType?: ProjectMediaType;
+  needsCompression?: boolean;
+  needsTrim?: boolean;
+  error?: string;
+} {
   const mediaType = detectMediaTypeFromFile(file);
   if (!mediaType) {
     return {
@@ -216,25 +222,30 @@ export function validateMediaFileForUpload(
   }
 
   if (mediaType === 'VIDEO') {
-    if (typeof durationSec === 'number' && durationSec > MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC + 1) {
-      return {
-        valid: false,
-        mediaType,
-        error: `Durasi video (${Math.round(durationSec)} dtk) melebihi batas maksimal ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik.`,
-      };
-    }
+    const exceedsDuration =
+      typeof durationSec === 'number' && durationSec > MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC + 0.5;
+
     if (options?.allowAutoCompress) {
       if (file.size > MEDIA_LIMITS.MAX_VIDEO_RAW_BYTES) {
         return {
           valid: false,
           mediaType,
-          error: `Ukuran video mentah (${formatBytesCompact(file.size)}) terlalu besar (maks. 25 MB). Potong menjadi klip singkat ≤ ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik atau gunakan "Rekam Video Langsung".`,
+          error: `Ukuran video mentah (${formatBytesCompact(file.size)}) terlalu besar (maks. 60 MB). Gunakan video lebih ringkas atau "Rekam Video Langsung".`,
         };
       }
       return {
         valid: true,
         mediaType,
-        needsCompression: file.size > MEDIA_LIMITS.MAX_VIDEO_BYTES,
+        needsTrim: exceedsDuration,
+        needsCompression: exceedsDuration || file.size > MEDIA_LIMITS.MAX_VIDEO_BYTES,
+      };
+    }
+
+    if (exceedsDuration) {
+      return {
+        valid: false,
+        mediaType,
+        error: `Durasi video (${Math.round(durationSec!)} dtk) melebihi batas maksimal ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik.`,
       };
     }
     if (file.size > MEDIA_LIMITS.MAX_VIDEO_BYTES) {
@@ -254,20 +265,21 @@ export function validateMediaFileForUpload(
     };
   }
 
-  return { valid: true, mediaType, needsCompression: false };
+  return { valid: true, mediaType, needsCompression: false, needsTrim: false };
 }
 
 /**
- * Mengompresi video pendek (3 MB – 25 MB, maks 20 dtk) langsung di browser ke 480p hemat kuota
- * menggunakan <video> + <canvas> + MediaRecorder tanpa biaya server.
+ * Memotong (trim maks. 10 detik) dan/atau mengompresi video pendek langsung di browser ke 480p
+ * hemat kuota menggunakan <video> + <canvas> + MediaRecorder tanpa biaya server.
  */
 export async function compressShortVideoInBrowser(
   file: File,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  trimOptions?: { startSec?: number; endSec?: number }
 ): Promise<{ file: File; durationSec: number | null; originalBytes: number; compressedBytes: number }> {
   if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
     throw new Error(
-      'Peramban ini belum mendukung kompresi video otomatis. Silakan unggah video ≤ 3 MB atau gunakan "Rekam Video Langsung".'
+      'Peramban ini belum mendukung potong/kompresi video otomatis. Silakan unggah video ≤ 10 dtk (≤ 3 MB) atau gunakan "Rekam Video Langsung".'
     );
   }
 
@@ -287,15 +299,40 @@ export async function compressShortVideoInBrowser(
       };
       video.onerror = () => {
         window.clearTimeout(timer);
-        reject(new Error('Format video tidak dapat diputar oleh peramban ini untuk dikompresi.'));
+        reject(new Error('Format video tidak dapat diputar oleh peramban ini untuk dipotong/dikompresi.'));
       };
     });
 
-    const durSec = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
-    if (durSec && durSec > MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC + 1) {
+    const totalDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+    const rawStart = Math.max(0, Number(trimOptions?.startSec || 0));
+    const safeStart = totalDur ? Math.min(Math.max(0, totalDur - 0.5), rawStart) : rawStart;
+    const maxEnd = safeStart + MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC;
+    const requestedEnd =
+      typeof trimOptions?.endSec === 'number' && trimOptions.endSec > safeStart
+        ? Math.min(trimOptions.endSec, maxEnd)
+        : totalDur
+        ? Math.min(totalDur, maxEnd)
+        : maxEnd;
+    const safeEnd = totalDur ? Math.min(totalDur, requestedEnd) : requestedEnd;
+    const clipDuration = Math.max(1, safeEnd - safeStart);
+
+    if (clipDuration > MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC + 0.5) {
       throw new Error(
-        `Durasi video (${Math.round(durSec)} dtk) melebihi batas maksimal ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik.`
+        `Durasi potongan (${Math.round(clipDuration)} dtk) melebihi batas maksimal ${MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik.`
       );
+    }
+
+    // Lompat ke titik awal potongan (seek) sebelum mulai merekam
+    if (safeStart > 0.05) {
+      await new Promise<void>((resolve) => {
+        const t = window.setTimeout(resolve, 2500);
+        video.onseeked = () => {
+          window.clearTimeout(t);
+          video.onseeked = null;
+          resolve();
+        };
+        video.currentTime = safeStart;
+      });
     }
 
     const srcW = video.videoWidth || 640;
@@ -312,7 +349,7 @@ export async function compressShortVideoInBrowser(
     const ctx = canvas.getContext('2d');
     if (!ctx || typeof canvas.captureStream !== 'function') {
       throw new Error(
-        'Peramban ini belum mendukung kompresi video otomatis. Silakan unggah video ≤ 3 MB atau gunakan "Rekam Video Langsung".'
+        'Peramban ini belum mendukung potong/kompresi video otomatis. Silakan unggah video ≤ 10 dtk (≤ 3 MB) atau gunakan "Rekam Video Langsung".'
       );
     }
 
@@ -367,12 +404,13 @@ export async function compressShortVideoInBrowser(
         if (stopped) return;
         stopped = true;
         if (rafId) cancelAnimationFrame(rafId);
+        video.pause();
         if (recorder.state === 'recording') {
           recorder.stop();
         }
       };
 
-      const maxWaitMs = Math.round(((durSec || MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC) + 6) * 1000);
+      const maxWaitMs = Math.round((clipDuration + 5) * 1000);
       const safetyTimer = window.setTimeout(finish, maxWaitMs);
 
       recorder.onstop = () => {
@@ -383,7 +421,7 @@ export async function compressShortVideoInBrowser(
         const ext = baseMime.includes('mp4') ? 'mp4' : 'webm';
         const blob = new Blob(chunks, { type: baseMime });
         if (blob.size === 0) {
-          reject(new Error('Hasil kompresi video kosong. Coba gunakan "Rekam Video Langsung".'));
+          reject(new Error('Hasil pemotongan/kompresi video kosong. Coba gunakan "Rekam Video Langsung".'));
           return;
         }
         const outFile = new File([blob], `video_ringkas_${Date.now()}.${ext}`, { type: baseMime });
@@ -394,21 +432,24 @@ export async function compressShortVideoInBrowser(
       recorder.onerror = () => {
         window.clearTimeout(safetyTimer);
         outStream.getTracks().forEach((t) => t.stop());
-        reject(new Error('Gagal mengompresi video di peramban.'));
+        reject(new Error('Gagal memotong/mengompresi video di peramban.'));
       };
 
       video.onended = finish;
 
       const renderFrame = () => {
         if (stopped || video.paused || video.ended) return;
-        ctx.drawImage(video, 0, 0, targetW, targetH);
-        if (durSec && durSec > 0) {
-          onProgress?.(Math.min(99, Math.round((video.currentTime / durSec) * 100)));
+        if (video.currentTime >= safeEnd - 0.05) {
+          finish();
+          return;
         }
+        ctx.drawImage(video, 0, 0, targetW, targetH);
+        const elapsed = Math.max(0, video.currentTime - safeStart);
+        onProgress?.(Math.min(99, Math.round((elapsed / clipDuration) * 100)));
         rafId = requestAnimationFrame(renderFrame);
       };
 
-      recorder.start(400);
+      recorder.start(350);
       video
         .play()
         .then(() => {
@@ -418,19 +459,19 @@ export async function compressShortVideoInBrowser(
         .catch(() => {
           window.clearTimeout(safetyTimer);
           finish();
-          reject(new Error('Peramban memblokir pemutaran otomatis untuk kompresi video.'));
+          reject(new Error('Peramban memblokir pemutaran otomatis untuk pemotongan video.'));
         });
     });
 
     if (compressedFile.size > MEDIA_LIMITS.MAX_VIDEO_BYTES) {
       throw new Error(
-        `Setelah dikompresi, ukuran video masih ${formatBytesCompact(compressedFile.size)} (maks. 3 MB). Coba potong durasi sedikit lebih singkat.`
+        `Setelah dipotong & dikompresi, ukuran video masih ${formatBytesCompact(compressedFile.size)} (maks. 3 MB). Coba pilih durasi potongan sedikit lebih singkat.`
       );
     }
 
     return {
       file: compressedFile,
-      durationSec: durSec ? Math.round(durSec) : null,
+      durationSec: Math.max(1, Math.round(clipDuration)),
       originalBytes: file.size,
       compressedBytes: compressedFile.size,
     };

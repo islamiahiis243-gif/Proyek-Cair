@@ -20,28 +20,31 @@ test('detectMediaTypeFromFile & validateMediaFileForUpload enforce strict free-t
   assert.equal(detectMediaTypeFromFile({ type: 'video/webm', name: 'klip.webm' }), 'VIDEO');
   assert.equal(detectMediaTypeFromFile({ type: 'application/zip', name: 'arsip.zip' }), null);
 
-  // Batas akhir cloud 3 MB & durasi 20 detik
-  assert.equal(validateMediaFileForUpload({ size: 4 * 1024 * 1024, type: 'video/mp4', name: 'hd.mp4' }, 10).valid, false);
-  assert.equal(validateMediaFileForUpload({ size: 800 * 1024, type: 'video/webm', name: 'lama.webm' }, 25).valid, false);
+  // Batas akhir cloud 3 MB & durasi 10 detik
+  assert.equal(validateMediaFileForUpload({ size: 4 * 1024 * 1024, type: 'video/mp4', name: 'hd.mp4' }, 8).valid, false);
+  assert.equal(validateMediaFileForUpload({ size: 800 * 1024, type: 'video/webm', name: 'lama.webm' }, 15).valid, false);
 
-  const okVideo = validateMediaFileForUpload({ size: 2.5 * 1024 * 1024, type: 'video/mp4', name: 'pendek.mp4' }, 18);
+  const okVideo = validateMediaFileForUpload({ size: 2.5 * 1024 * 1024, type: 'video/mp4', name: 'pendek.mp4' }, 9);
   assert.equal(okVideo.valid, true);
   assert.equal(okVideo.mediaType, 'VIDEO');
   assert.equal(okVideo.needsCompression, false);
+  assert.equal(okVideo.needsTrim, false);
 
-  // Mode Hibrida Auto-Kompresi (3 MB – 25 MB -> valid + needsCompression: true; > 25 MB -> ditolak)
-  const autoComp = validateMediaFileForUpload(
-    { size: 12 * 1024 * 1024, type: 'video/quicktime', name: 'kamera_hp.mov' },
-    15,
+  // Mode Hibrida Galeri: video 36 detik (12 MB) -> valid + needsTrim: true + needsCompression: true
+  const trimCandidate = validateMediaFileForUpload(
+    { size: 12 * 1024 * 1024, type: 'video/quicktime', name: 'kamera_hp_36s.mov' },
+    36,
     { allowAutoCompress: true }
   );
-  assert.equal(autoComp.valid, true);
-  assert.equal(autoComp.mediaType, 'VIDEO');
-  assert.equal(autoComp.needsCompression, true);
+  assert.equal(trimCandidate.valid, true);
+  assert.equal(trimCandidate.mediaType, 'VIDEO');
+  assert.equal(trimCandidate.needsTrim, true);
+  assert.equal(trimCandidate.needsCompression, true);
 
+  // > 60 MB mentah -> ditolak
   const tooBigRaw = validateMediaFileForUpload(
-    { size: 30 * 1024 * 1024, type: 'video/mp4', name: 'terlalu_besar.mp4' },
-    15,
+    { size: 65 * 1024 * 1024, type: 'video/mp4', name: 'terlalu_besar.mp4' },
+    36,
     { allowAutoCompress: true }
   );
   assert.equal(tooBigRaw.valid, false);

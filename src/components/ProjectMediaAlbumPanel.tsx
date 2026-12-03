@@ -185,6 +185,14 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   const [videoCompressing, setVideoCompressing] = useState(false);
   const [videoCompressPct, setVideoCompressPct] = useState(0);
   const [videoCompressionNote, setVideoCompressionNote] = useState('');
+  const [trimTarget, setTrimTarget] = useState<{
+    file: File;
+    objectUrl: string;
+    totalDurationSec: number;
+  } | null>(null);
+  const [trimStartSec, setTrimStartSec] = useState(0);
+  const [trimLengthSec, setTrimLengthSec] = useState<number>(MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC);
+  const trimVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Interaksi inline ala Facebook per postingan
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
@@ -389,6 +397,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     setVideoCompressing(false);
     setVideoCompressPct(0);
     setVideoCompressionNote('');
+    if (trimTarget?.objectUrl) URL.revokeObjectURL(trimTarget.objectUrl);
+    setTrimTarget(null);
+    setTrimStartSec(0);
+    setTrimLengthSec(MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC);
     setUploadModalOpen(false);
   };
 
@@ -522,8 +534,25 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         return;
       }
 
+      if (durCheck.needsTrim && measuredDur && measuredDur > MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC) {
+        // Video > 10 detik -> buka fasilitas Trim Video interaktif (tanpa menolak user!)
+        if (trimTarget?.objectUrl) URL.revokeObjectURL(trimTarget.objectUrl);
+        setTrimTarget({
+          file,
+          objectUrl: tempUrl,
+          totalDurationSec: measuredDur,
+        });
+        setTrimStartSec(0);
+        setTrimLengthSec(MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC);
+        setSelectedFile(null);
+        setSelectedType('VIDEO');
+        setQaStep(1);
+        setUploadModalOpen(true);
+        return;
+      }
+
       if (durCheck.needsCompression) {
-        // Video 3 MB – 25 MB -> kompresi otomatis 480p di browser dengan progres bar
+        // Video <= 10 detik tapi > 3 MB -> kompresi otomatis 480p di browser dengan progres bar
         URL.revokeObjectURL(tempUrl);
         if (previewUrl) URL.revokeObjectURL(previewUrl);
         setStagedPhotos([]);
@@ -582,6 +611,64 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     setUploadModalOpen(true);
   };
 
+  const formatSecMmSs = (sec: number) => {
+    const safe = Math.max(0, Math.round(sec));
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  const handleConfirmTrimVideo = async () => {
+    if (!trimTarget) return;
+    const targetFile = trimTarget.file;
+    const targetObjUrl = trimTarget.objectUrl;
+    const startSec = Math.max(0, Math.min(trimTarget.totalDurationSec - 1, trimStartSec));
+    const endSec = Math.min(
+      trimTarget.totalDurationSec,
+      startSec + Math.min(MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC, Math.max(1, trimLengthSec))
+    );
+
+    setUploadError('');
+    setVideoCompressionNote('');
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setStagedPhotos([]);
+    setSelectedFile(null);
+    setSelectedType('VIDEO');
+    setSelectedDuration(Math.max(1, Math.round(endSec - startSec)));
+    setPreviewUrl('');
+    setTrimTarget(null);
+    URL.revokeObjectURL(targetObjUrl);
+
+    setVideoCompressing(true);
+    setVideoCompressPct(0);
+    setQaStep(2);
+
+    try {
+      const result = await compressShortVideoInBrowser(
+        targetFile,
+        (pct) => setVideoCompressPct(pct),
+        { startSec, endSec }
+      );
+      const savedPct = Math.max(
+        0,
+        Math.round(((result.originalBytes - result.compressedBytes) / Math.max(1, result.originalBytes)) * 100)
+      );
+      setSelectedFile(result.file);
+      setSelectedDuration(result.durationSec ?? Math.max(1, Math.round(endSec - startSec)));
+      setPreviewUrl(URL.createObjectURL(result.file));
+      setVideoCompressionNote(
+        `Dipotong ${formatSecMmSs(startSec)}–${formatSecMmSs(endSec)} (${result.durationSec || Math.round(endSec - startSec)} dtk) & dikompresi 480p: ${formatBytesCompact(result.originalBytes)} → ${formatBytesCompact(result.compressedBytes)} (hemat ${savedPct}%)`
+      );
+    } catch (err: any) {
+      const errMsg = err?.message || 'Gagal memotong & mengompresi video.';
+      setUploadError(errMsg);
+      onNotify('err', errMsg);
+      setQaStep(1);
+    } finally {
+      setVideoCompressing(false);
+    }
+  };
+
   const handleStartMicroVideo = async () => {
     setUploadError('');
     setComposerTool('NONE');
@@ -589,7 +676,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     setQaStep(1);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       const msg =
-        'Peramban ini belum mendukung rekam video langsung. Silakan gunakan "Pilih Video dari Galeri" (maks. 1,5 MB, 15 dtk).';
+        'Peramban ini belum mendukung rekam video langsung. Silakan gunakan "Pilih Video dari Galeri" (maks. 10 dtk, bisa trim).';
       setUploadError(msg);
       onNotify('err', msg);
       return;
@@ -1010,7 +1097,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
             {composerTool === 'VIDEO' && (
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/25">
                 <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                  <span>Bagikan Video Pendek (Maks. 20 Detik · Hemat Kuota Otomatis)</span>
+                  <span>Bagikan Video Pendek (Maks. 10 Detik · Ada Alat Potong / Trim)</span>
                   <button
                     type="button"
                     onClick={() => setComposerTool('NONE')}
@@ -1029,7 +1116,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                     <div>
                       <div>Rekam Video Langsung</div>
                       <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                        Hemat kuota 360p (maks. 20 dtk)
+                        Hemat kuota 360p (maks. 10 dtk)
                       </div>
                     </div>
                   </button>
@@ -1038,7 +1125,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                     <div>
                       <div>Pilih Video dari Galeri</div>
                       <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                        ≤ 3 MB instan · 3–25 MB dikompresi 480p otomatis
+                        Bisa potong (trim) bila &gt; 10 dtk · otomatis 480p
                       </div>
                     </div>
                     <input
@@ -2005,6 +2092,155 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           </button>
                         </div>
                       </div>
+                    ) : trimTarget ? (
+                      <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 dark:border-indigo-800/80 dark:bg-indigo-950/30">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                              Potong Video (Trim — Maks. {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} Detik)
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                              Video Anda berdurasi <strong>{trimTarget.totalDurationSec} detik</strong>. Pilih bagian terbaik hingga {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik untuk dibagikan.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              URL.revokeObjectURL(trimTarget.objectUrl);
+                              setTrimTarget(null);
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          >
+                            Ganti Video
+                          </button>
+                        </div>
+
+                        <video
+                          ref={trimVideoRef}
+                          src={trimTarget.objectUrl}
+                          controls
+                          playsInline
+                          onTimeUpdate={() => {
+                            const vid = trimVideoRef.current;
+                            if (!vid) return;
+                            const endBound = Math.min(
+                              trimTarget.totalDurationSec,
+                              trimStartSec + trimLengthSec
+                            );
+                            if (vid.currentTime >= endBound) {
+                              vid.currentTime = trimStartSec;
+                            }
+                          }}
+                          className="max-h-52 w-full rounded-xl bg-black"
+                        />
+
+                        {/* Tombol Pintas Cepat: Awal / Tengah / Akhir */}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-semibold text-slate-600 dark:text-slate-400">Cepat:</span>
+                          {[
+                            {
+                              label: `Awal (0:00–${formatSecMmSs(trimLengthSec)})`,
+                              start: 0,
+                            },
+                            {
+                              label: 'Tengah',
+                              start: Math.max(
+                                0,
+                                Math.floor((trimTarget.totalDurationSec - trimLengthSec) / 2)
+                              ),
+                            },
+                            {
+                              label: 'Akhir',
+                              start: Math.max(0, trimTarget.totalDurationSec - trimLengthSec),
+                            },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                setTrimStartSec(preset.start);
+                                if (trimVideoRef.current) {
+                                  trimVideoRef.current.currentTime = preset.start;
+                                }
+                              }}
+                              className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Slider Titik Mulai & Durasi Potongan */}
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-900">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                              <span>Mulai dari Detik</span>
+                              <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                                {formatSecMmSs(trimStartSec)} ({trimStartSec} dtk)
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={Math.max(0, trimTarget.totalDurationSec - trimLengthSec)}
+                              step={1}
+                              value={Math.min(
+                                trimStartSec,
+                                Math.max(0, trimTarget.totalDurationSec - trimLengthSec)
+                              )}
+                              onChange={(e) => {
+                                const nextStart = Number(e.target.value);
+                                setTrimStartSec(nextStart);
+                                if (trimVideoRef.current) {
+                                  trimVideoRef.current.currentTime = nextStart;
+                                }
+                              }}
+                              className="mt-1.5 h-1.5 w-full cursor-pointer accent-indigo-600"
+                            />
+                          </div>
+
+                          <div className="rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-900">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                              <span>Durasi Potongan</span>
+                              <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                                {trimLengthSec} dtk (maks. {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} dtk)
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={3}
+                              max={MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC}
+                              step={1}
+                              value={trimLengthSec}
+                              onChange={(e) => {
+                                const nextLen = Number(e.target.value);
+                                setTrimLengthSec(nextLen);
+                                const maxStart = Math.max(0, trimTarget.totalDurationSec - nextLen);
+                                if (trimStartSec > maxStart) setTrimStartSec(maxStart);
+                              }}
+                              className="mt-1.5 h-1.5 w-full cursor-pointer accent-emerald-600"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                            Rentang terpilih: {formatSecMmSs(trimStartSec)} –{' '}
+                            {formatSecMmSs(
+                              Math.min(trimTarget.totalDurationSec, trimStartSec + trimLengthSec)
+                            )}{' '}
+                            ({trimLengthSec} detik)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleConfirmTrimVideo}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>Potong & Kompresi ({trimLengthSec} dtk)</span>
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <div className="grid grid-cols-1 gap-2.5">
                         <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50/40 p-3.5 hover:bg-blue-50 dark:border-blue-900/60 dark:bg-blue-950/20">
@@ -2039,10 +2275,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           </div>
                           <div className="flex-1">
                             <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Rekam Video Mikro Langsung (360p · Maks 20 Detik)
+                              Rekam Video Mikro Langsung (360p · Maks 10 Detik)
                             </div>
                             <p className="text-[11px] text-slate-500">
-                              Ukuran sangat hemat (~800 KB) siap tayang di Feed & Reel.
+                              Ukuran sangat hemat (~500 KB) siap tayang di Feed & Reel.
                             </p>
                           </div>
                           <ArrowRight className="h-4 w-4 text-indigo-500" />
@@ -2054,10 +2290,10 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           </div>
                           <div className="flex-1">
                             <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Pilih Video Pendek dari Galeri (MP4 / WebM / MOV · Maks 20 Detik)
+                              Pilih Video Pendek dari Galeri (MP4 / WebM / MOV · Maks 10 Detik)
                             </div>
                             <p className="text-[11px] text-slate-500">
-                              ≤ 3 MB langsung unggah · 3–25 MB otomatis dikompresi ringan 480p di browser.
+                              Bila &gt; 10 detik bisa langsung dipotong (trim) · otomatis dikompresi 480p di browser.
                             </p>
                           </div>
                           <Upload className="h-4 w-4 text-emerald-500" />
