@@ -593,9 +593,20 @@ export function groupMediaIntoDailyReels(
   }
 
   return groups.sort((a, b) => {
+    const latestA = a.items.reduce(
+      (max, it) => (String(it.created_at || '') > max ? String(it.created_at || '') : max),
+      ''
+    );
+    const latestB = b.items.reduce(
+      (max, it) => (String(it.created_at || '') > max ? String(it.created_at || '') : max),
+      ''
+    );
+    if (latestA && latestB && latestA !== latestB) {
+      return latestB.localeCompare(latestA);
+    }
     const dateDiff = b.date.localeCompare(a.date);
     if (dateDiff !== 0) return dateDiff;
-    // Pada tanggal yang sama, Reel RESMI tampil lebih dulu daripada KOORDINASI
+    // Pada waktu/tanggal yang sama, Reel RESMI tampil lebih dulu daripada KOORDINASI
     return a.channel === 'RESMI' ? -1 : 1;
   });
 }
@@ -704,9 +715,18 @@ export function groupMediaIntoFeedPosts(
   }
 
   return posts.sort((a, b) => {
-    const dateDiff = b.date.localeCompare(a.date);
-    if (dateDiff !== 0) return dateDiff;
-    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    const latestA = a.items.reduce(
+      (max, it) => (String(it.created_at || '') > max ? String(it.created_at || '') : max),
+      String(a.createdAt || '')
+    );
+    const latestB = b.items.reduce(
+      (max, it) => (String(it.created_at || '') > max ? String(it.created_at || '') : max),
+      String(b.createdAt || '')
+    );
+    if (latestA && latestB && latestA !== latestB) {
+      return latestB.localeCompare(latestA);
+    }
+    return b.date.localeCompare(a.date);
   });
 }
 
