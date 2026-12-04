@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildScheduleFromBoq,
   buildWbsBoqDrilldown,
+  computeDailyReportScheduleSyncPreview,
   computeSuggestedActualPct,
   evaluateAutoLiveCurve,
   evaluateBoqBaselineDrift,
@@ -17,7 +18,7 @@ import {
   parseScheduleCsv,
   recalculateScheduleWeightsFromBoq,
 } from './scheduleEngine';
-import type { ItemBarang, MutasiBarang, MutasiKas, ProjectSchedule, PurchaseOrder } from '../types';
+import type { DailyProgressReport, ItemBarang, MutasiBarang, MutasiKas, ProjectSchedule, PurchaseOrder } from '../types';
 
 const makeItem = (overrides: Partial<ItemBarang> & { id: string; kode_boq: string; nama_barang: string }): ItemBarang => ({
   kategori: 'Sipil',
@@ -676,4 +677,128 @@ test('WBS BOQ drilldown distinguishes Material and Jasa/Upah statuses accurately
   });
   assert.equal(rowsDone[1].smart_status, 'JASA_SELESAI');
   assert.equal(rowsDone[1].smart_action_target, 'NONE');
+});
+
+test('computeDailyReportScheduleSyncPreview hanya aktif pada laporan DIPERIKSA/DISETUJUI/MENGETAHUI, proporsional, dan monotonik', () => {
+  const matA = makeItem({
+    id: 'b-a1',
+    kode_boq: 'I.A.1',
+    nama_barang: 'Pembongkaran Atap',
+    qty_boq: 1,
+    harga_satuan: 10_000_000,
+  });
+  const matB = makeItem({
+    id: 'b-a2',
+    kode_boq: 'I.A.2',
+    nama_barang: 'Pembersihan Puing',
+    qty_boq: 1,
+    harga_satuan: 10_000_000,
+  });
+  const schedule: ProjectSchedule = {
+    id: 'sch-sync',
+    project_id: 'p1',
+    title: 'Jadwal Uji',
+    revision: '01',
+    start_date: '2026-11-16',
+    total_weeks: 4,
+    retention_days: 30,
+    total_budget_rp: 20_000_000,
+    week_dates: [
+      { week: 1, label: 'M1', date: '2026-11-16' },
+      { week: 2, label: 'M2', date: '2026-11-23' },
+      { week: 3, label: 'M3', date: '2026-11-30' },
+      { week: 4, label: 'M4', date: '2026-12-07' },
+    ],
+    items: [
+      {
+        id: 'wbs-ia',
+        division_code: 'I',
+        wbs_code: 'I.A',
+        name: 'Pekerjaan Persiapan',
+        budget_rp: 8_000_000,
+        weight_pct: 40,
+        start_week: 1,
+        end_week: 2,
+        actual_pct: 0,
+        weekly_weights: { '1': 20, '2': 20 },
+      },
+      {
+        id: 'wbs-ib',
+        division_code: 'I',
+        wbs_code: 'I.B',
+        name: 'Struktur Utama',
+        budget_rp: 12_000_000,
+        weight_pct: 60,
+        start_week: 2,
+        end_week: 4,
+        actual_pct: 0,
+        weekly_weights: { '2': 20, '3': 20, '4': 20 },
+      },
+    ],
+  };
+
+  const baseReport: DailyProgressReport = {
+    id: 'dpr-1',
+    project_id: 'p1',
+    report_date: '2026-11-19',
+    report_no: 'LPH-TEST-01',
+    overall_status: 'LANCAR',
+    executive_summary: 'Uji sinkronisasi',
+    work_items: [
+      {
+        id: 'w1',
+        area_zona: 'Zona 1',
+        uraian_pekerjaan: 'Pembongkaran Atap selesai',
+        boq_item_id: 'b-a1',
+        kode_boq: 'I.A.1',
+        boq_links: [{ boq_item_id: 'b-a1', kode_boq: 'I.A.1', nama_barang: 'Pembongkaran Atap' }],
+        realisasi_volume: 1,
+        satuan: 'ls',
+        progress_persen: 100,
+        status: 'SELESAI',
+      },
+    ],
+    manpower_logs: [],
+    equipment_logs: [],
+    issues_logs: [],
+    hse_data: {
+      status_k3: 'NIHIL_KECELAKAAN',
+      toolbox_meeting_done: true,
+      apd_wajib_lengkap: true,
+      izin_kerja_ptw_aktif: true,
+      housekeeping_baik: true,
+    },
+    weather_logs: [],
+    next_day_plan: [],
+    photo_attachments: [],
+    client_requests: [],
+    status_dokumen: 'DITERBITKAN',
+  };
+
+  // 1. Belum diperiksa pengawas -> null (tidak boleh sinkron sepihak oleh Clerk)
+  assert.equal(computeDailyReportScheduleSyncPreview(baseReport, schedule, [matA, matB]), null);
+
+  // 2. Sudah DIPERIKSA -> 1 dari 2 pos bernilai sama (50% dari WBS I.A berbobot 40% = +20% kumulatif)
+  const preview = computeDailyReportScheduleSyncPreview(
+    { ...baseReport, status_dokumen: 'DIPERIKSA' },
+    schedule,
+    [matA, matB]
+  );
+  assert.ok(preview);
+  assert.equal(preview.matchedWbsCount, 1);
+  assert.equal(preview.deltas[0].proposedActualPct, 50);
+  assert.equal(preview.currentCumPct, 0);
+  assert.equal(preview.projectedCumPct, 20);
+  assert.equal(preview.deltaCumPct, 20);
+
+  // 3. Setelah diterapkan (actual_pct sudah 50%) -> tombol otomatis menghilang (null)
+  const syncedSchedule: ProjectSchedule = { ...schedule, items: preview.updatedItems };
+  assert.equal(
+    computeDailyReportScheduleSyncPreview(
+      { ...baseReport, status_dokumen: 'DIPERIKSA' },
+      syncedSchedule,
+      [matA, matB]
+    ),
+    null
+  );
 });

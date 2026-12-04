@@ -60,8 +60,10 @@ import {
   type ProjectFeedPost,
 } from '../lib/projectMediaEngine';
 import {
+  computeDailyReportScheduleSyncPreview,
   evaluateLookAheadMaterialAlerts,
   evaluateScheduleProgress,
+  type DailyReportScheduleSyncPreview,
 } from '../lib/scheduleEngine';
 
 export const DailyProgressView: React.FC = () => {
@@ -448,6 +450,66 @@ export const DailyProgressView: React.FC = () => {
 
   const handleVoid = (report: DailyProgressReport) => {
     setActionDialog({ kind: 'VOID', report, input: '' });
+  };
+
+  const canSyncSchedule = !isViewer && activeRole !== 'Clerk';
+
+  const handleSyncReportToSchedule = async (
+    report: DailyProgressReport,
+    preview: DailyReportScheduleSyncPreview
+  ) => {
+    if (!canSyncSchedule) return;
+    setBusyId(report.id);
+    try {
+      const res = await updateScheduleWbsProgress(preview.updatedItems);
+      if (!res.success) {
+        showToast('err', res.message || 'Gagal menyinkronkan progres ke Kurva "S".');
+        return;
+      }
+      // Efek domino: perbarui snapshot actual_cum_pct pada laporan ini bila belum terkunci TTE penuh
+      if (!report.is_batal && report.status_dokumen !== 'MENGETAHUI') {
+        await saveDailyProgressReport({
+          id: report.id,
+          report_date: report.report_date,
+          report_no: report.report_no,
+          day_number: report.day_number,
+          location: report.location,
+          overall_status: report.overall_status,
+          executive_summary: report.executive_summary,
+          work_items: report.work_items,
+          manpower_logs: report.manpower_logs,
+          equipment_logs: report.equipment_logs,
+          issues_logs: report.issues_logs,
+          hse_data: report.hse_data,
+          weather_logs: report.weather_logs,
+          next_day_plan: report.next_day_plan,
+          photo_attachments: report.photo_attachments,
+          client_requests: report.client_requests,
+          planned_cum_pct: report.planned_cum_pct ?? null,
+          actual_cum_pct: preview.projectedCumPct,
+          wbs_progress: preview.updatedItems.map((it) => ({
+            wbs_code: it.wbs_code,
+            name: it.name,
+            weight_pct: it.weight_pct,
+            actual_pct: it.actual_pct,
+            weighted_pct: Math.round(((it.actual_pct / 100) * it.weight_pct) * 100) / 100,
+          })),
+          status_dokumen: report.status_dokumen,
+          created_by_name: report.created_by_name,
+          diperiksa_oleh: report.diperiksa_oleh,
+          disetujui_oleh: report.disetujui_oleh,
+          mengetahui_oleh: report.mengetahui_oleh,
+          client_acknowledged_by: report.client_acknowledged_by,
+          tte_qr_code: report.tte_qr_code,
+        });
+      }
+      showToast(
+        'ok',
+        `Kurva "S" berhasil diperbarui +${preview.deltaCumPct.toFixed(1)}% (${preview.matchedWbsCount} WBS: ${preview.currentCumPct.toFixed(1)}% → ${preview.projectedCumPct.toFixed(1)}%).`
+      );
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleQuickUpdateClientReq = async (
@@ -970,6 +1032,9 @@ export const DailyProgressView: React.FC = () => {
                 !hasTodayReport &&
                 report.id === latestActiveReportId &&
                 report.report_date !== todayIso;
+              const scheduleSyncPreview = canSyncSchedule
+                ? computeDailyReportScheduleSyncPreview(report, projectSchedule, items)
+                : null;
 
               const smartBtnClass =
                 smart.tone === 'amber'
@@ -1068,6 +1133,18 @@ export const DailyProgressView: React.FC = () => {
                       >
                         {smart.label}
                       </button>
+                      {scheduleSyncPreview && (
+                        <button
+                          type="button"
+                          disabled={busyId === report.id}
+                          onClick={() => handleSyncReportToSchedule(report, scheduleSyncPreview)}
+                          title={`Sinkronkan ${scheduleSyncPreview.matchedWbsCount} WBS dari laporan ini ke garis hijau Kurva "S" (${scheduleSyncPreview.currentCumPct.toFixed(1)}% → ${scheduleSyncPreview.projectedCumPct.toFixed(1)}%)`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/15 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-600/25 disabled:opacity-60 dark:text-emerald-300"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Sinkronkan ke Kurva &quot;S&quot; (+{scheduleSyncPreview.deltaCumPct.toFixed(1)}%)
+                        </button>
+                      )}
                       {smart.type !== 'DETAIL' && (
                         <button
                           type="button"

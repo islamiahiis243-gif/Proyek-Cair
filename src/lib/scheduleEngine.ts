@@ -1634,3 +1634,151 @@ export function evaluateOutOfSequenceStatus(
     itemTagById,
   };
 }
+
+export interface DailyReportScheduleSyncItemDelta {
+  wbsId: string;
+  wbsCode: string;
+  wbsName: string;
+  previousActualPct: number;
+  proposedActualPct: number;
+  weightPct: number;
+}
+
+export interface DailyReportScheduleSyncPreview {
+  currentCumPct: number;
+  projectedCumPct: number;
+  deltaCumPct: number;
+  matchedWbsCount: number;
+  deltas: DailyReportScheduleSyncItemDelta[];
+  updatedItems: ProjectScheduleItem[];
+}
+
+/**
+ * Jalur Tambahan Smart-Suggestion (1-Klik Pengawas/Manajer):
+ * Menghitung pratinjau sinkronisasi progres pekerjaan dari Laporan Progres Harian
+ * yang sudah diperiksa/disetujui (DIPERIKSA / DISETUJUI / MENGETAHUI) ke % Realisasi WBS Kurva "S".
+ * - Hanya menaikkan progres (tidak pernah menurunkan actual_pct yang sudah lebih tinggi).
+ * - Proporsional terhadap bobot pos BOQ di dalam WBS agar 1 item kecil tidak melompatkan WBS ke 100%.
+ * - Mengembalikan null jika laporan belum diperiksa, dibatalkan, tidak ada WBS cocok, atau sudah sinkron.
+ */
+export function computeDailyReportScheduleSyncPreview(
+  report: DailyProgressReport,
+  schedule: ProjectSchedule | null | undefined,
+  boqItems: ItemBarang[]
+): DailyReportScheduleSyncPreview | null {
+  if (!schedule || !Array.isArray(schedule.items) || schedule.items.length === 0) return null;
+  if (report.is_batal) return null;
+  if (
+    report.status_dokumen !== 'DIPERIKSA' &&
+    report.status_dokumen !== 'DISETUJUI' &&
+    report.status_dokumen !== 'MENGETAHUI'
+  ) {
+    return null;
+  }
+
+  const workItems = report.work_items || [];
+  if (workItems.length === 0) return null;
+
+  // Petakan tiap boq_item_id & kode_boq yang dilaporkan ke persentase progres tertingginya
+  const pctByBoqId = new Map<string, number>();
+  const pctByBoqCode = new Map<string, number>();
+
+  for (const w of workItems) {
+    const workPct = Math.max(
+      0,
+      Math.min(100, Number(w.progress_persen ?? (w.status === 'SELESAI' ? 100 : 0)) || 0)
+    );
+    if (workPct <= 0) continue;
+
+    if (Array.isArray(w.boq_links) && w.boq_links.length > 0) {
+      for (const link of w.boq_links) {
+        if (link.boq_item_id) {
+          pctByBoqId.set(link.boq_item_id, Math.max(pctByBoqId.get(link.boq_item_id) || 0, workPct));
+        }
+        const normCode = (link.kode_boq || '').trim().toUpperCase();
+        if (normCode) {
+          pctByBoqCode.set(normCode, Math.max(pctByBoqCode.get(normCode) || 0, workPct));
+        }
+      }
+    } else {
+      if (w.boq_item_id) {
+        pctByBoqId.set(w.boq_item_id, Math.max(pctByBoqId.get(w.boq_item_id) || 0, workPct));
+      }
+      const rawCodes = (w.kode_boq || '')
+        .split(',')
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean);
+      for (const code of rawCodes) {
+        pctByBoqCode.set(code, Math.max(pctByBoqCode.get(code) || 0, workPct));
+      }
+    }
+  }
+
+  if (pctByBoqId.size === 0 && pctByBoqCode.size === 0) return null;
+
+  const deltas: DailyReportScheduleSyncItemDelta[] = [];
+  let currentCum = 0;
+  let projectedCum = 0;
+
+  const updatedItems: ProjectScheduleItem[] = schedule.items.map((wbs) => {
+    const prevActual = Math.max(0, Math.min(100, Number(wbs.actual_pct || 0)));
+    const weight = Math.max(0, Number(wbs.weight_pct || 0));
+    currentCum += (prevActual / 100) * weight;
+
+    const matchedBoq = matchBoqItemsToWbs(wbs.wbs_code, boqItems);
+    let proposedFromReport = 0;
+
+    if (matchedBoq.length > 0) {
+      const values = matchedBoq.map((b) => Math.max(0, Number(b.qty_boq || 0) * Number(b.harga_satuan || 0)));
+      const totalVal = values.reduce((s, v) => s + v, 0);
+      let coveredWeightedPct = 0;
+
+      for (let i = 0; i < matchedBoq.length; i++) {
+        const b = matchedBoq[i];
+        const share = totalVal > 0 ? values[i] / totalVal : 1 / matchedBoq.length;
+        const reportedPct = Math.max(
+          pctByBoqId.get(b.id) || 0,
+          pctByBoqCode.get((b.kode_boq || '').trim().toUpperCase()) || 0
+        );
+        coveredWeightedPct += share * reportedPct;
+      }
+      proposedFromReport = round2(Math.min(100, coveredWeightedPct));
+    } else {
+      // Fallback pencocokan langsung kode WBS jika WBS belum memiliki sub-item BOQ
+      const directCodePct = pctByBoqCode.get((wbs.wbs_code || '').trim().toUpperCase()) || 0;
+      proposedFromReport = round2(Math.min(100, directCodePct));
+    }
+
+    const nextActual = Math.max(prevActual, proposedFromReport);
+    projectedCum += (nextActual / 100) * weight;
+
+    if (nextActual > prevActual + 0.05) {
+      deltas.push({
+        wbsId: wbs.id,
+        wbsCode: wbs.wbs_code,
+        wbsName: wbs.name,
+        previousActualPct: round2(prevActual),
+        proposedActualPct: round2(nextActual),
+        weightPct: round2(weight),
+      });
+      return { ...wbs, actual_pct: round2(nextActual) };
+    }
+
+    return wbs;
+  });
+
+  const currentCumPct = round2(Math.min(100, currentCum));
+  const projectedCumPct = round2(Math.min(100, projectedCum));
+  const deltaCumPct = round2(projectedCumPct - currentCumPct);
+
+  if (deltas.length === 0 || deltaCumPct <= 0.01) return null;
+
+  return {
+    currentCumPct,
+    projectedCumPct,
+    deltaCumPct,
+    matchedWbsCount: deltas.length,
+    deltas,
+    updatedItems,
+  };
+}
