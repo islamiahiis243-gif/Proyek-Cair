@@ -50,7 +50,7 @@ import {
   validateCashWizardStep,
 } from '../lib/cashflowEngine';
 import { buildOccurredAtIso, formatIndonesianDate } from '../lib/stockMutationEngine';
-import { formatRupiah } from '../lib/pdfGenerator';
+import { formatRupiah } from '../lib/formatters';
 import { fetchSupplierStores, saveSupplierStore, uploadReceiptFile } from '../lib/receiptStorage';
 
 interface CashMutationWizardModalProps {

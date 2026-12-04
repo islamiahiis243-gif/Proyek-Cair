@@ -32,7 +32,7 @@ import {
 } from 'lucide-react';
 import { useSmartGesture } from '../hooks/useSmartGesture';
 import { ProjectReceiptAlbumItem, MutasiBarang, MutasiKas, UserProfile, ReceiptScope } from '../types';
-import { formatDateTime } from '../lib/pdfGenerator';
+import { formatDateTime } from '../lib/formatters';
 import { supersedeProjectReceipt, voidProjectReceipt, uploadReceiptFile } from '../lib/receiptStorage';
 import { evaluateBatchReceiptBundle } from '../lib/massActionEngine';
 import { generateReceiptBundlePDF } from '../lib/receiptBundlePdf';

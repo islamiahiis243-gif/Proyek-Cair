@@ -19,6 +19,8 @@ import {
 } from './cashflowEngine';
 import { IntegratedProjectReportData } from './projectReportEngine';
 import { getLocalDateIso } from './dailyProgressEngine';
+import { formatRupiah, formatDateTime, formatDateOnly } from './formatters';
+export { formatRupiah, formatDateTime, formatDateOnly };
 
 function stableStringify(value: any): string {
   if (Array.isArray(value)) {
@@ -36,42 +38,6 @@ function stableStringify(value: any): string {
 async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-export function formatRupiah(value: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-export function formatDateTime(isoString: string): string {
-  try {
-    const d = new Date(isoString);
-    return d.toLocaleString('id-ID', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return isoString;
-  }
-}
-
-export function formatDateOnly(dateString: string): string {
-  try {
-    const d = new Date(dateString);
-    return d.toLocaleDateString('id-ID', {
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-    });
-  } catch {
-    return dateString;
-  }
 }
 
 interface ResolvedPdfBranding {
@@ -346,10 +312,10 @@ export async function generateStockMutationPDF(params: {
 
   const hasFinancialCols = activeStockCols.includes('harga_satuan_beli') || activeStockCols.includes('total_harga_nota') || activeStockCols.includes('status_harga');
 
-  // Deteksi Cerdas Orientasi: Default Lanskap untuk dokumen jurnal multi-kolom agar lega & bebas terpotong
+  // Deteksi Cerdas Orientasi: Lanskap untuk dokumen jurnal multi-kolom agar lega & bebas terpotong
   const isLandscape = requestedOrientation
     ? requestedOrientation === 'landscape'
-    : (activeStockCols.length > 6 || hasFinancialCols || true);
+    : activeStockCols.length > 5 || hasFinancialCols;
 
   const doc = new jsPDF({
     orientation: isLandscape ? 'landscape' : 'portrait',

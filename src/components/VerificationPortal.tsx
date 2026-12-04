@@ -14,7 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { formatDateTime, formatDateOnly } from '../lib/pdfGenerator';
+import { formatDateTime, formatDateOnly } from '../lib/formatters';
 import { filterDocumentsForPov } from '../lib/projectReportEngine';
 import { DokumenLaporan } from '../types';
 

@@ -29,7 +29,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import { formatRupiah, formatDateTime } from '../lib/pdfGenerator';
+import { formatRupiah, formatDateTime } from '../lib/formatters';
 import { isClientProvidedRemark } from '../lib/stockMutationEngine';
 import { resolveEvalContext, evaluateBoqPos } from '../lib/boqExecutionEngine';
 import { isCashRowExcluded } from '../lib/cashflowEngine';
@@ -518,9 +518,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
             <button
-              onClick={() => goBack ? goBack() : setCurrentView('landing')}
+              onClick={() => setCurrentView('landing')}
               className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer mr-1"
-              title="Kembali ke satu langkah/halaman sebelumnya"
+              title="Kembali ke Beranda Proyek Cair"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Beranda</span>
@@ -533,15 +533,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Dashboard Analitik Proyek Cair
+              Dasbor Analitik Proyek Cair
             </h1>
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Data Supabase
+              Data Cloud Aktif
             </span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-            Monitoring arus barang keluar-masuk dan mutasi kas proyek {tenantBranding.projectName}.
+            Pemantauan arus barang keluar-masuk dan mutasi kas proyek {tenantBranding.projectName}.
           </p>
         </div>
 

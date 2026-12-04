@@ -476,11 +476,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
         onNavigateToVerification={(docId) => {
           if (typeof window !== 'undefined') {
             const url = new URL(window.location.href);
-            if (docId) {
-              url.searchParams.set('verify_doc', docId);
-            } else {
-              url.searchParams.set('verify_doc', 'demo');
-            }
+            url.searchParams.set('verify_doc', docId?.trim() || '');
             window.location.href = url.toString();
           }
         }}

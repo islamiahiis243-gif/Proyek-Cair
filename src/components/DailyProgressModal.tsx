@@ -1320,8 +1320,8 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             id: manpowerLogs[0]?.id || makeId('mp'),
                             jabatan_keahlian: manpowerLogs[0]?.jabatan_keahlian || 'Tim Pelaksana Lapangan',
                             jumlah_orang: count,
-                            jam_normal: 8,
-                            jam_lembur: 0,
+                            jam_normal: manpowerLogs[0]?.jam_normal ?? 8,
+                            jam_lembur: manpowerLogs[0]?.jam_lembur ?? 0,
                           },
                         ]);
                       }}

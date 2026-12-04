@@ -46,10 +46,12 @@ export function useSmartGesture<T extends HTMLElement = HTMLDivElement>(
 
   const startCoord = useRef<{ x: number; y: number; time: number } | null>(null);
   const isPointerDown = useRef(false);
+  const deltaRef = useRef({ dx: 0, dy: 0 });
 
   const handleStart = useCallback((clientX: number, clientY: number) => {
     isPointerDown.current = true;
     startCoord.current = { x: clientX, y: clientY, time: Date.now() };
+    deltaRef.current = { dx: 0, dy: 0 };
     setState({
       isSwiping: true,
       deltaX: 0,
@@ -63,6 +65,7 @@ export function useSmartGesture<T extends HTMLElement = HTMLDivElement>(
       if (!isPointerDown.current || !startCoord.current) return;
       const dx = clientX - startCoord.current.x;
       const dy = clientY - startCoord.current.y;
+      deltaRef.current = { dx, dy };
 
       let dir: 'left' | 'right' | 'up' | 'down' | null = null;
       if (Math.abs(dx) > Math.abs(dy)) {
@@ -85,6 +88,7 @@ export function useSmartGesture<T extends HTMLElement = HTMLDivElement>(
     if (!isPointerDown.current || !startCoord.current) {
       isPointerDown.current = false;
       startCoord.current = null;
+      deltaRef.current = { dx: 0, dy: 0 };
       setState({ isSwiping: false, deltaX: 0, deltaY: 0, direction: null });
       return;
     }
@@ -92,36 +96,32 @@ export function useSmartGesture<T extends HTMLElement = HTMLDivElement>(
     isPointerDown.current = false;
     startCoord.current = null;
 
-    setState((prev) => {
-      const dx = prev.deltaX;
-      const dy = prev.deltaY;
-      const absX = Math.abs(dx);
-      const absY = Math.abs(dy);
+    // AUD-24: Panggil callback gestur di luar setState updater (pure updater React 19/StrictMode)
+    const { dx, dy } = deltaRef.current;
+    deltaRef.current = { dx: 0, dy: 0 };
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
 
-      // Evaluasi gestur horizontal bersih (sumbu X dominan)
-      if (absX >= threshold && absX >= absY * axisRatio) {
-        if (dx < 0 && onSwipeLeft) {
-          onSwipeLeft();
-        } else if (dx > 0 && onSwipeRight) {
-          onSwipeRight();
-        }
-      }
-      // Evaluasi gestur vertikal bersih (sumbu Y dominan)
-      else if (absY >= threshold && absY >= absX * axisRatio) {
-        if (dy < 0 && onSwipeUp) {
-          onSwipeUp();
-        } else if (dy > 0 && onSwipeDown) {
-          onSwipeDown();
-        }
-      }
-
-      return {
-        isSwiping: false,
-        deltaX: 0,
-        deltaY: 0,
-        direction: null
-      };
+    setState({
+      isSwiping: false,
+      deltaX: 0,
+      deltaY: 0,
+      direction: null
     });
+
+    if (absX >= threshold && absX >= absY * axisRatio) {
+      if (dx < 0 && onSwipeLeft) {
+        onSwipeLeft();
+      } else if (dx > 0 && onSwipeRight) {
+        onSwipeRight();
+      }
+    } else if (absY >= threshold && absY >= absX * axisRatio) {
+      if (dy < 0 && onSwipeUp) {
+        onSwipeUp();
+      } else if (dy > 0 && onSwipeDown) {
+        onSwipeDown();
+      }
+    }
   }, [threshold, axisRatio, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeDown]);
 
   // Event handlers untuk touch

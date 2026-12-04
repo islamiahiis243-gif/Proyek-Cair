@@ -41,7 +41,7 @@ import {
   isGeminiAiAvailable
 } from '../lib/geminiService';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
-import { formatRupiah } from '../lib/pdfGenerator';
+import { formatRupiah } from '../lib/formatters';
 import { uploadReceiptFile } from '../lib/receiptStorage';
 
 interface ChatMessage {
@@ -612,7 +612,7 @@ export const LiveVoiceAssistantModal: React.FC = () => {
     } catch (testErr: any) {
       testSuccess = false;
       if (isHttpNonLocalhost || !isSecureContext) {
-        testMsg = `Google Chrome memblokir mikrofon pada protokol HTTP biasa (${typeof window !== 'undefined' ? window.location.host : ''}). Silakan buka melalui http://localhost:5173 atau gunakan HTTPS.`;
+        testMsg = `Peramban memblokir mikrofon pada protokol HTTP biasa (${typeof window !== 'undefined' ? window.location.host : ''}). Gunakan koneksi HTTPS yang aman untuk mengaktifkan mikrofon.`;
       } else if (testErr.name === 'NotAllowedError' || testErr.name === 'PermissionDeniedError') {
         testMsg = 'Chrome memblokir mikrofon untuk alamat ini dan sengaja menahan jendela pop-up. Ikuti 3 langkah buka blokir di bawah untuk mengizinkan.';
       } else if (testErr.name === 'NotFoundError') {
@@ -1227,19 +1227,28 @@ export const LiveVoiceAssistantModal: React.FC = () => {
         return;
       }
 
-      // Jika navigasi halaman
+      // Jika navigasi halaman (AUD-09: blokir navigasi ke kas/pengadaan bila Viewer atau non-finansial)
       if (result.type === 'NAVIGATE' && result.data?.targetView) {
-        setCurrentView(result.data.targetView);
+        const target = result.data.targetView;
+        const blockedFinNav =
+          (activeRole === 'Viewer/Pengamat' || !canViewFinancials) &&
+          (target === 'cashflow' || target === 'procurement');
+        if (!blockedFinNav) {
+          setCurrentView(target);
+        }
+        const navReply = blockedFinNav
+          ? 'Maaf, halaman Arus Kas dan Pengadaan PO tidak tersedia untuk peran Anda.'
+          : result.spokenResponse;
         setMessages(prev => [
           ...prev,
           {
             id: `a-${Date.now()}`,
             sender: 'assistant',
-            text: result.spokenResponse,
+            text: navReply,
             timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
           }
         ]);
-        speakResponse(result.spokenResponse);
+        speakResponse(navReply);
         return;
       }
 

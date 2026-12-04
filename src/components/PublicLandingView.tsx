@@ -68,7 +68,7 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = React.memo(({
     if (onNavigateToVerification) {
       onNavigateToVerification(docId);
     } else {
-      const targetUrl = docId ? `?verify_doc=${encodeURIComponent(docId)}` : '?verify_doc=demo';
+      const targetUrl = docId?.trim() ? `?verify_doc=${encodeURIComponent(docId.trim())}` : '?verify_doc=';
       window.location.href = targetUrl;
     }
   }, [onNavigateToVerification]);

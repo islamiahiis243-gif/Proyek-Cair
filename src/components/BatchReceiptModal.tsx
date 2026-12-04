@@ -31,7 +31,7 @@ import {
 import { MutasiBarang, SupplierStore, UserProfile, ProjectReceiptAlbumItem } from '../types';
 import { uploadReceiptFile, fetchSupplierStores, saveSupplierStore, buildProjectReceiptAlbum, createProjectReceipt } from '../lib/receiptStorage';
 import { getSupabaseClient } from '../lib/supabase';
-import { formatDateTime } from '../lib/pdfGenerator';
+import { formatDateTime } from '../lib/formatters';
 
 interface EditableItemRow {
   mutationId: string;

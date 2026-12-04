@@ -28,7 +28,7 @@ import {
   TableProperties
 } from 'lucide-react';
 import { useSmartGesture } from '../hooks/useSmartGesture';
-import { formatRupiah } from '../lib/pdfGenerator';
+import { formatRupiah } from '../lib/formatters';
 
 /* =========================================================================
    1. DATA STATIS & HELPER (DI-HOIST KE LUAR KOMPONEN AGAR ZERO ALLOCATION)
@@ -1090,7 +1090,7 @@ export const QuickVerifySection: React.FC<QuickVerifySectionProps> = React.memo(
       style={{ contentVisibility: 'auto', containIntrinsicSize: '1px 200px' }}
       className="space-y-4"
     >
-      <div className="rounded-3xl bg-linear-to-r from-blue-900/30 via-slate-900 to-emerald-900/30 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+      <div className="rounded-3xl bg-linear-to-r from-blue-50 via-white to-emerald-50 dark:from-blue-900/30 dark:via-slate-900 dark:to-emerald-900/30 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="space-y-2 max-w-xl">
           <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
             <ShieldCheck className="w-4 h-4" />

@@ -30,7 +30,7 @@ import {
 import { QuantityInput } from './QuantityInput';
 import { CurrencyInput } from './CurrencyInput';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
-import { formatRupiah } from '../lib/pdfGenerator';
+import { formatRupiah } from '../lib/formatters';
 
 export interface MassStockMutationModalProps {
   isOpen: boolean;
@@ -216,8 +216,9 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
       return;
     }
 
+    // AUD-72: Gunakan T12:00:00 agar tanggal transaksi dini hari tidak bergeser mundur 1 hari di UTC
     const occurredIso = tanggal
-      ? new Date(`${tanggal}T${new Date().toTimeString().slice(0, 8)}`).toISOString()
+      ? new Date(`${tanggal.slice(0, 10)}T12:00:00`).toISOString()
       : new Date().toISOString();
 
     const built = buildBatchStockMutationPayloads(drafts, {

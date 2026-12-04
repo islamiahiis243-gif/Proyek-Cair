@@ -16,15 +16,15 @@ export const PersonalDashboardView: React.FC = () => {
           <div className="flex items-start sm:items-center gap-4">
             <img
               src="/mascot_3d.png"
-              alt="Mascot Proyek Cair"
+              alt="Maskot Proyek Cair"
               className="w-16 h-16 sm:w-20 sm:h-20 object-contain shrink-0 drop-shadow-md"
             />
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => goBack ? goBack() : setCurrentView('landing')}
+                  onClick={() => setCurrentView('landing')}
                   className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer mr-1"
-                  title="Kembali ke satu langkah/halaman sebelumnya"
+                  title="Kembali ke Beranda Proyek Cair"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Beranda</span>

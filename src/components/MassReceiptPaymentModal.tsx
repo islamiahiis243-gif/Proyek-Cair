@@ -22,7 +22,7 @@ import {
   buildBatchReceiptCashPayloads,
   evaluateBatchReceiptPayment,
 } from '../lib/massActionEngine';
-import { formatDateTime, formatRupiah } from '../lib/pdfGenerator';
+import { formatDateTime, formatRupiah } from '../lib/formatters';
 
 export interface MassReceiptPaymentModalProps {
   isOpen: boolean;
@@ -115,8 +115,9 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
       return;
     }
 
+    // AUD-72: Gunakan T12:00:00 agar tanggal transaksi dini hari tidak bergeser mundur 1 hari di UTC
     const occurredIso = tanggal
-      ? new Date(`${tanggal}T${new Date().toTimeString().slice(0, 8)}`).toISOString()
+      ? new Date(`${tanggal.slice(0, 10)}T12:00:00`).toISOString()
       : new Date().toISOString();
 
     const built = buildBatchReceiptCashPayloads(selectedReceipts, currentCashBalanceRp, {

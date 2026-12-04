@@ -18,7 +18,7 @@ import {
   Bell,
   Mail
 } from 'lucide-react';
-import { formatRupiah } from '../lib/pdfGenerator';
+import { formatRupiah } from '../lib/formatters';
 import { resolveStockApprovalTargetTab } from '../lib/cashflowEngine';
 import { getSupabaseClient } from '../lib/supabase';
 import { ImpersonateRole } from '../types';

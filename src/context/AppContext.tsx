@@ -457,20 +457,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const goBack = useCallback(() => {
+    const nextHistory: typeof viewHistory = viewHistory.length > 1 ? viewHistory.slice(0, -1) : ['dashboard'];
+    const target = nextHistory[nextHistory.length - 1] || 'dashboard';
     startTransition(() => {
-      setViewHistory(prev => {
-        if (prev.length <= 1) {
-          const fallback = 'dashboard';
-          setCurrentViewRaw(fallback);
-          return [fallback];
-        }
-        const updated = prev.slice(0, -1);
-        const target = updated[updated.length - 1] || 'dashboard';
-        setCurrentViewRaw(target);
-        return updated;
-      });
+      setViewHistory(nextHistory);
+      setCurrentViewRaw(target);
     });
-  }, []);
+  }, [viewHistory]);
 
   const previousView = viewHistory.length > 1 ? viewHistory[viewHistory.length - 2] : null;
   const [verifyingDocId, setVerifyingDocId] = useState<string | null>(initialVerifyDoc);

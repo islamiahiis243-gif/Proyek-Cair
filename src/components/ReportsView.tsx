@@ -462,7 +462,7 @@ export const ReportsView: React.FC = () => {
     try {
       const dateTag = getLocalDateIso().replace(/-/g, '');
       const docId = `RPT-${reportType.toUpperCase()}-${dateTag}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-      const projectName = activeProject?.name || tenantBranding.contractorName || 'Proyek Aktif';
+      const projectName = activeProject?.name || tenantBranding.projectName || 'Proyek Aktif';
 
       if (reportType === 'stock') {
         const sortedList = [...(matchingData.items as any[])].sort((a, b) => {
