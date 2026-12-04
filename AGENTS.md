@@ -1,6 +1,9 @@
-1.Lanjutkan yang sudah ada, UI harus user friendly & intuitif, berbahasa 100% native indonesia yang tidak ambigu namun ringkas, ada ligth/dark, notificatin dan badget user.
-2. Sederhanakan/mudahkan bagi user bukan rumitkan karena kerumitan biarlah urusan sistem app di latar belakang. baik, snmart, canggih, multi POV, multi kepentingan pihak bukan berarti rumit bagi user karena kerumitan ditangani app.
+1. Lanjutkan yang sudah ada, UI harus user friendly & intuitif, berbahasa 100% native indonesia yang tidak ambigu namun ringkas, ada ligth/dark, notificatin dan badget user.
+2. Sederhanakan/mudahkan bagi user bukan rumitkan karena kerumitan biarlah urusan sistem app di latar belakang. baik, smart, canggih, multi POV, multi kepentingan pihak bukan berarti rumit bagi user karena kerumitan ditangani app.
 3. Guna mengurangi bolak-baik prompt ke AI builder/anda maka setiap implementasi pastikan juga integrasinya dengan hal2 lainnya yang relevan/terimbas/terdampak/terkait/terkonsekuensi/ter-efek-domino di aplikasi ini.
-4. App harus smart-sugestion yang intuitive, itu artinya tampilannya dinamis sesuai tindakan yang di tawarkan, misalanya tombol yang tadinya beruliskan `catat masuk` berubah menjadi 'keluarkan/pakai` saat item telah terisi penuh, dsb.
+4. App harus smart-sugestion yang intuitive, itu artinya tampilannya dinamis sesuai tindakan yang di tawarkan, misalanya tombol yang tadinya beruliskan `catat masuk` berubah menjadi `keluarkan / pakai`  saat item telah terisi penuh, dsb.
 5. Selalu memastikan integrasi antara modul reasonablbe dan valid karena dampak perubahan satu sisi seyogyanya terintegrasi dengan yang lainnya secara relevan.
-6. Data yang ada saat ini adalah milik tenant CV Menara Megah (menara.megah.cv@gmail.com) dan kliennya adalah PT IMK dan nama projectnya adalah UDU Project (Trainer & UDU Office), ini untuk sabagai data real ujicoba (app ini bukan khsu untuk mereka, app ini untuk user seluruh Indonesia sebagai target pasar awal).
+6. Data yang ada saat ini adalah milik tenant CV Menara Megah (menara.megah.cv@gmail.com) dan kliennya adalah PT IMK dan nama projectnya adalah UDU Project (Trainer & UDU Office), ini untuk sabagai data real ujicoba (app ini bukan khusus untuk mereka, app ini untuk user seluruh Indonesia sebagai target pasar awal).
+7. commit dan push setelah selesai implementasi
+8. deploy vercel tiap-tiap ada perubahan yang relevan untuk dilakukan deploy. Sebelum deploy pastikan data real tenant tidak terganggu/rusak akibat deploy.
+9. jangan lupa cek kemampun anda baik `/skill`, `MCP` adn `PAT` di .env agar saya tidak melakukan tugas-tugas secara manual dalam developmen ini.
