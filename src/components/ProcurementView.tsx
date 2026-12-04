@@ -690,6 +690,20 @@ export const ProcurementView: React.FC = () => {
     },
   ];
 
+  if (activeRole === 'Viewer/Pengamat' || !canViewFinancials) {
+    return (
+      <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-8 text-center space-y-2">
+        <AlertTriangle className="w-8 h-8 mx-auto text-amber-600 dark:text-amber-400" />
+        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          Akses Modul Pengadaan & PO Dibatasi
+        </h2>
+        <p className="text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+          Halaman Pengadaan Material & Surat Pesanan (PO) memuat harga beli pemasok dan margin internal kontraktor sehingga hanya tersedia untuk peran pelaksana dengan akses finansial.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* SMART-HEADER ADAPTIF PERAN */}

@@ -160,7 +160,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   onOpenProcurement,
   onNotify,
 }) => {
-  const ecosystem = useFeedEcosystemData(true);
+  const ecosystem = useFeedEcosystemData(!isClientViewer);
   const [channelFilter, setChannelFilter] = useState<'ALL' | ProjectReelChannel>('ALL');
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [qaStep, setQaStep] = useState<1 | 2>(1);

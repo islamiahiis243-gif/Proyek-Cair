@@ -146,9 +146,21 @@ export const DailyProgressView: React.FC = () => {
   const feedLookAheadAlerts = useMemo(
     () =>
       projectSchedule && !isViewerEarly
-        ? evaluateLookAheadMaterialAlerts(projectSchedule, items, stockMutations, purchaseOrders, getLocalDateIso())
+        ? evaluateLookAheadMaterialAlerts(
+            projectSchedule,
+            items,
+            stockMutations,
+            purchaseOrders,
+            getLocalDateIso(),
+            2,
+            tenantBranding.clientName
+          )
         : [],
-    [projectSchedule, isViewerEarly, items, stockMutations, purchaseOrders]
+    [projectSchedule, isViewerEarly, items, stockMutations, purchaseOrders, tenantBranding.clientName]
+  );
+  const visibleMediaCount = useMemo(
+    () => allDailyReels.reduce((sum, reel) => sum + reel.items.length, 0),
+    [allDailyReels]
   );
   const [activePostMediaTarget, setActivePostMediaTarget] = useState<{
     postId: string;
@@ -633,7 +645,7 @@ export const DailyProgressView: React.FC = () => {
       </div>
 
       {/* Strip Reel Harian Proyek (2 Kanal: Reel Resmi vs Koordinasi Harian) */}
-      {projectMediaAssets.length > 0 && (
+      {allDailyReels.length > 0 && (
         <div className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -772,9 +784,9 @@ export const DailyProgressView: React.FC = () => {
                   : 'bg-indigo-600/15 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200'
               }`}
             >
-              {projectMediaAssets.length}
+              {visibleMediaCount}
             </span>
-            {activeTab !== 'MEDIA' && projectMediaAssets.length > 0 && (
+            {activeTab !== 'MEDIA' && visibleMediaCount > 0 && (
               <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-500 dark:bg-fuchsia-400" />
             )}
             {totalClientReelFeedback > 0 && (

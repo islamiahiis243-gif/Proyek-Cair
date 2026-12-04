@@ -258,6 +258,8 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         (a) =>
           a.daily_report_id === editingReport.id &&
           a.media_type === 'PHOTO' &&
+          (a.reel_channel || 'RESMI') === 'RESMI' &&
+          a.share_with_client !== false &&
           !seenIds.has(a.id) &&
           !seenUrls.has(a.media_url)
       )

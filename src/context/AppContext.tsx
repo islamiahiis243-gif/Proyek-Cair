@@ -721,6 +721,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSupplierStores([]);
       setDocuments([]);
       setProjectReceipts([]);
+      setDailyProgressReports([]);
+      setProjectWeatherLogs([]);
+      setProjectSchedule(null);
+      setProjectMediaAssets([]);
+      setActiveClientName('');
       setDataReady(true);
       setDataError(null);
       return;
@@ -732,8 +737,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       client.from('boq_sections').select('*').eq('project_id', selectedProject.id).eq('is_active', true).order('sort_order'),
       client.from('inventory_transactions').select('*').eq('project_id', selectedProject.id).order('occurred_at', { ascending: true }).order('created_at', { ascending: true }),
       client.from('cash_transactions').select('*').eq('project_id', selectedProject.id).order('occurred_at', { ascending: true }).order('created_at', { ascending: true }),
-      client.from('documents').select('*').eq('project_id', selectedProject.id).in('document_type', ['MUTASI_KAS', 'MUTASI_STOK', 'PO_PENGADAAN', 'GABUNGAN_PROYEK']).order('created_at', { ascending: false }),
-      client.from('inventory_transaction_reversals').select('original_transaction_id'),
+      client.from('documents').select('*').eq('project_id', selectedProject.id).in('document_type', ['MUTASI_KAS', 'MUTASI_STOK', 'PO_PENGADAAN', 'GABUNGAN_PROYEK', 'INVENTARIS_LENGKAP']).order('created_at', { ascending: false }),
+      client.from('inventory_transaction_reversals').select('original_transaction_id').eq('project_id', selectedProject.id),
       client.from('project_client_relationships').select('client_name, relationship_type').eq('project_id', selectedProject.id).order('created_at', { ascending: true }),
       client.from('project_receipts').select('*').eq('project_id', selectedProject.id).order('created_at', { ascending: false }),
       client.from('purchase_orders').select('*').eq('project_id', selectedProject.id).order('tanggal_po', { ascending: false }).order('created_at', { ascending: false }),
@@ -1235,7 +1240,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { data: dprRows, error: dprErr } = await client
       .from('daily_progress_reports')
       .select('*')
-      .eq('project_id', activeProjectId)
+      .eq('project_id', selectedProject.id)
       .order('report_date', { ascending: false })
       .order('created_at', { ascending: false });
 
@@ -1285,7 +1290,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { data: weatherRows, error: weatherErr } = await client
       .from('project_weather_logs')
       .select('*')
-      .eq('project_id', activeProjectId)
+      .eq('project_id', selectedProject.id)
       .order('log_date', { ascending: false })
       .order('started_at', { ascending: false });
 
@@ -1316,7 +1321,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { data: schRow, error: schErr } = await client
       .from('project_schedules')
       .select('*')
-      .eq('project_id', activeProjectId)
+      .eq('project_id', selectedProject.id)
       .maybeSingle();
 
     if (schErr || !schRow) {
@@ -1350,7 +1355,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { data: mediaRows, error: mediaErr } = await client
       .from('project_media_assets')
       .select('*')
-      .eq('project_id', activeProjectId)
+      .eq('project_id', selectedProject.id)
       .order('media_date', { ascending: false })
       .order('created_at', { ascending: false });
 
@@ -2287,8 +2292,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const client = getSupabaseClient();
       const targetPo = purchaseOrders.find((p) => p.id === poId);
       if (!targetPo) throw new Error('Surat Pesanan (PO) tidak ditemukan.');
-      const serialErr = validateSerialWorkflowTransition(targetPo.status_dokumen, nextStatus);
-      if (serialErr) throw new Error(serialErr);
 
       const effectiveRole = customActorRole || activeRole;
       const effectivePerms = customActorRole ? getRolePermissions(customActorRole) : rolePermissions;
@@ -2782,8 +2785,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const targetDoc = documents.find((d) => d.db_id === docDbId || d.id === docDbId);
       if (!targetDoc) throw new Error('Dokumen resmi tidak ditemukan pada arsip proyek.');
       const currentStatus = targetDoc.status_dokumen || 'DITERBITKAN';
-      const serialErr = validateSerialWorkflowTransition(currentStatus, nextStatus);
-      if (serialErr) throw new Error(serialErr);
 
       const effectiveRole = customActorRole || activeRole;
       const effectivePerms = customActorRole ? getRolePermissions(customActorRole) : rolePermissions;
@@ -2973,10 +2974,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await signOutSupabase();
     } finally {
-      localStorage.removeItem(APP_MODE_KEY);
-      localStorage.removeItem(ACTIVE_ROLE_KEY);
+      try {
+        localStorage.removeItem(APP_MODE_KEY);
+        localStorage.removeItem(ACTIVE_ROLE_KEY);
+        localStorage.removeItem('proyek_cair_active_workspace');
+        localStorage.removeItem('proyek_cair_active_project');
+        sessionStorage.clear();
+      } catch {
+        // Abaikan bila storage browser tidak tersedia
+      }
       setAppModeState('PERSONAL');
       setCurrentView('landing');
+      setItems([]);
+      setPhysicalMaterials([]);
+      setBoqSections([]);
+      setStockMutations([]);
+      setCashMutations([]);
+      setPurchaseOrders([]);
+      setSupplierStores([]);
+      setDocuments([]);
+      setProjectReceipts([]);
+      setDailyProgressReports([]);
+      setProjectWeatherLogs([]);
+      setProjectSchedule(null);
+      setProjectMediaAssets([]);
+      setActiveClientName('');
       setUser({ ...DEFAULT_USER, id: '', email: '' });
     }
   };
@@ -3075,7 +3097,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return currentProj.can_view_financials;
     }
 
-    return true;
+    // Fail-closed: tanpa proyek/izin eksplisit, akses finansial ditutup
+    return false;
   }, [activeRole, activeContext, activeProjectId, activeProject, activeWorkspaceId]);
 
   const cashAccess = Boolean(canViewFinancials);

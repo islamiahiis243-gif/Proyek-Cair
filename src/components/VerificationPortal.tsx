@@ -68,7 +68,13 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
   } = useApp();
 
   const isViewer = activeRole === 'Viewer/Pengamat';
-  const canReadDocuments = Boolean(activeProject?.permissions.includes('document.read') ?? true);
+  const canReadDocuments = Boolean(
+    activeProject
+      ? activeProject.permissions.includes('document.read') ||
+          activeProject.permissions.includes('REPORT_READ') ||
+          activeProject.permissions.length === 0
+      : true
+  );
 
   // Saring arsip sesuai sudut pandang pihak aktif (Pengamat/Klien tidak pernah bisa membuka MUTASI_KAS / KONTRAKTOR)
   // Sertakan juga Laporan Progres Harian yang sudah sah TTE / aktif agar kode QR PROYEKCAIR-LPH terverifikasi mulus
@@ -280,9 +286,9 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
           if (active) setIntegrityStatus('invalid');
         }
       } else {
-        // Dokumen publik yang divalidasi via server registrasi resmi
+        // Dokumen publik tanpa snapshot lokal: hanya terkonfirmasi terdaftar di server
         if (active) {
-          setIntegrityStatus('valid');
+          setIntegrityStatus('server_only' as any);
         }
       }
     };
@@ -585,6 +591,10 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
                   <span>
                     {integrityStatus === 'checking'
                       ? 'MEMERIKSA INTEGRITAS DATA...'
+                      : (integrityStatus as string) === 'server_only'
+                      ? lifecycleActive
+                        ? 'TERDAFTAR DI SERVER (TANPA VERIFIKASI SNAPSHOT LOKAL)'
+                        : 'TERDAFTAR DI SERVER · DOKUMEN TIDAK BERLAKU'
                       : integrityStatus === 'valid' && !lifecycleActive
                       ? 'DATA COCOK · DOKUMEN TIDAK BERLAKU'
                       : integrityStatus === 'valid'

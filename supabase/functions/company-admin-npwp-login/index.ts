@@ -1,15 +1,29 @@
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Content-Type": "application/json",
-};
+function buildCorsHeaders(req?: Request): Record<string, string> {
+  const allowedRaw =
+    Deno.env.get("ALLOWED_ORIGINS") ||
+    "https://proyek-cair.vercel.app,http://localhost:5173,http://127.0.0.1:5173";
+  const allowed = allowedRaw
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const reqOrigin = req?.headers.get("origin")?.trim() || "";
+  const origin = allowed.includes(reqOrigin) ? reqOrigin : allowed[0] || "https://proyek-cair.vercel.app";
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+    "Content-Type": "application/json",
+  };
+}
+
+const corsHeaders = buildCorsHeaders();
 
 const INVALID_CREDENTIALS = "NPWP atau kata sandi tidak valid.";
 const TEMPORARY_FAILURE = "Layanan masuk sementara tidak tersedia.";
 
-function jsonResponse(status: number, body: Record<string, unknown>): Response {
-  return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+function jsonResponse(status: number, body: Record<string, unknown>, req?: Request): Response {
+  return new Response(JSON.stringify(body), { status, headers: req ? buildCorsHeaders(req) : corsHeaders });
 }
 
 function readKeyMap(name: string): string | null {

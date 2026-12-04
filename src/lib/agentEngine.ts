@@ -332,6 +332,15 @@ export function parseAgentQuery(rawQuery: string, context: AgentContextSnapshot)
       };
     }
     if (text.includes('kas') || text.includes('uang') || text.includes('jurnal') || text.includes('rekonsiliasi')) {
+      if (context.userRole === 'Viewer/Pengamat' || context.canViewFinancials === false) {
+        return {
+          type: 'GENERAL_QUERY',
+          confidence: 0.98,
+          spokenResponse: 'Maaf, halaman Buku Mutasi Kas tidak tersedia untuk peran Anda.',
+          actionRequired: false,
+          data: {},
+        };
+      }
       return {
         type: 'NAVIGATE',
         confidence: 0.95,
@@ -341,6 +350,15 @@ export function parseAgentQuery(rawQuery: string, context: AgentContextSnapshot)
       };
     }
     if (text.includes('pengadaan') || text.includes('po') || text.includes('pesanan toko') || text.includes('purchasing')) {
+      if (context.userRole === 'Viewer/Pengamat' || context.canViewFinancials === false) {
+        return {
+          type: 'GENERAL_QUERY',
+          confidence: 0.98,
+          spokenResponse: 'Maaf, halaman Pengadaan Material & PO tidak tersedia untuk peran Anda.',
+          actionRequired: false,
+          data: {},
+        };
+      }
       return {
         type: 'NAVIGATE',
         confidence: 0.95,

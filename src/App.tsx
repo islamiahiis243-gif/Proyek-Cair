@@ -54,8 +54,10 @@ const ViewFallback: React.FC = () => (
 );
 
 const MainApp: React.FC = () => {
-  const { currentView, appMode, activeRole, canViewFinancials } = useApp();
-  const hasFinancialAccess = activeRole !== 'Viewer/Pengamat' && Boolean(canViewFinancials);
+  const { currentView, appMode, activeRole, canViewFinancials, rolePermissions } = useApp();
+  const isViewer = activeRole === 'Viewer/Pengamat';
+  const hasFinancialAccess = !isViewer && Boolean(canViewFinancials);
+  const canWriteStock = !isViewer && Boolean(rolePermissions?.canIssue ?? true);
   const [isStockModalOpen, setIsStockModalOpen] = useState(false);
   const [preselectedStockItem, setPreselectedStockItem] = useState<ItemBarang | null>(null);
   const [preselectedStockType, setPreselectedStockType] = useState<JenisMutasiBarang>('MASUK');
@@ -63,13 +65,14 @@ const MainApp: React.FC = () => {
   const [preselectedCashType, setPreselectedCashType] = useState<JenisMutasiKas>('KELUAR');
 
   const handleOpenStockModal = (type: JenisMutasiBarang = 'MASUK', item: ItemBarang | null = null) => {
+    if (!canWriteStock) return;
     setPreselectedStockType(type);
     setPreselectedStockItem(item);
     setIsStockModalOpen(true);
   };
 
   const handleOpenCashModal = (type: JenisMutasiKas = 'KELUAR') => {
-    if (activeRole === 'Viewer/Pengamat') return;
+    if (!hasFinancialAccess) return;
     setPreselectedCashType(type);
     setIsCashModalOpen(true);
   };
@@ -101,8 +104,6 @@ const MainApp: React.FC = () => {
                   <RfinARequestView />
                 ) : currentView === 'rfin-b-input' ? (
                   <RfinBInputView />
-                ) : currentView === 'reports' ? (
-                  <ReportsView />
                 ) : currentView === 'settings' ? (
                   <SettingsView />
                 ) : (
@@ -121,7 +122,7 @@ const MainApp: React.FC = () => {
                 ) : currentView === 'inventory' ? (
                   <InventoryView
                     onQuickMutate={(item, type) => handleOpenStockModal(type, item)}
-                    canMutate={true}
+                    canMutate={canWriteStock}
                   />
                 ) : currentView === 'stock-mutations' ? (
                   <StockMutationView
@@ -136,21 +137,12 @@ const MainApp: React.FC = () => {
                     setIsModalOpen={setIsCashModalOpen}
                     defaultType={preselectedCashType}
                   />
-                ) : currentView === 'cashflow' && !hasFinancialAccess ? (
-                  <StockMutationView
-                    isModalOpen={isStockModalOpen}
-                    setIsModalOpen={setIsStockModalOpen}
-                    preselectedItem={preselectedStockItem}
-                    preselectedType={preselectedStockType}
-                  />
                 ) : currentView === 'procurement' && hasFinancialAccess ? (
                   <ProcurementView />
-                ) : currentView === 'procurement' && !hasFinancialAccess ? (
-                  <StockMutationView
-                    isModalOpen={isStockModalOpen}
-                    setIsModalOpen={setIsStockModalOpen}
-                    preselectedItem={preselectedStockItem}
-                    preselectedType={preselectedStockType}
+                ) : (currentView === 'cashflow' || currentView === 'procurement') && !hasFinancialAccess ? (
+                  <DashboardView
+                    onOpenStockModal={handleOpenStockModal}
+                    onOpenCashModal={handleOpenCashModal}
                   />
                 ) : currentView === 'daily-progress' ? (
                   <DailyProgressView />

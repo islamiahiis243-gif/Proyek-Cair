@@ -7,10 +7,79 @@
 import { AgentContextSnapshot, AgentIntentResult, parseAgentQuery } from './agentEngine';
 
 const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-const CANDIDATE_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
-const DEFAULT_MODEL = 'gemini-3.5-flash';
+const CANDIDATE_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
 
 let memoryApiKey = '';
+
+function isViewerRole(role?: string): boolean {
+  return /viewer|pengamat|observer/i.test(role || '');
+}
+
+/**
+ * Post-guard privasi & peran yang WAJIB dijalankan pada semua keluaran LLM Gemini
+ * agar Klien/Viewer maupun peran non-finansial tidak pernah mendapat data kas/harga atau aksi tulis.
+ */
+function enforceRolePrivacyGuard(
+  parsed: AgentIntentResult,
+  context: AgentContextSnapshot
+): AgentIntentResult {
+  const isViewer = isViewerRole(context.userRole);
+  const cannotViewFin = context.canViewFinancials === false || isViewer;
+
+  if (isViewer) {
+    parsed.actionRequired = false;
+    if (
+      ['STOCK_IN_AND_CASH', 'STOCK_IN_ONLY', 'STOCK_OUT', 'CASH_EXPENSE', 'CONFIRM_ACTION'].includes(
+        parsed.type
+      )
+    ) {
+      return {
+        ...parsed,
+        type: 'GENERAL_QUERY',
+        actionRequired: false,
+        spokenResponse:
+          'Peran Anda adalah Pengamat (Klien). Anda memiliki akses pantau progres fisik dan tidak dapat mencatat mutasi barang atau kas.',
+        proposedActionTitle: 'Akses Terbatas: Hanya Pantau',
+        proposedActionSubtitle: 'Akun Pengamat tidak memiliki hak mengubah data proyek.',
+        data: {},
+      };
+    }
+  }
+
+  if (cannotViewFin) {
+    if (
+      parsed.type === 'CHECK_CASH_BALANCE' ||
+      parsed.type === 'CHECK_PROFIT_LOSS' ||
+      parsed.type === 'CASH_EXPENSE'
+    ) {
+      return {
+        ...parsed,
+        type: 'GENERAL_QUERY',
+        actionRequired: false,
+        spokenResponse:
+          'Maaf, peran Anda tidak memiliki akses untuk melihat saldo kas, harga satuan, maupun laporan keuangan internal proyek.',
+        proposedActionTitle: 'Akses Finansial Dibatasi',
+        proposedActionSubtitle: 'Hubungi pengelola proyek untuk akses keuangan.',
+        data: {},
+      };
+    }
+    if (
+      parsed.type === 'NAVIGATE' &&
+      (parsed.data?.targetView === 'cashflow' || parsed.data?.targetView === 'procurement')
+    ) {
+      return {
+        ...parsed,
+        type: 'GENERAL_QUERY',
+        actionRequired: false,
+        spokenResponse:
+          'Maaf, halaman Arus Kas dan Pengadaan PO tidak tersedia untuk peran Anda.',
+        data: {},
+      };
+    }
+  }
+
+  return parsed;
+}
 
 /**
  * Mendapatkan API Key Gemini dari penyimpanan lokal pengguna atau environment variable
@@ -174,9 +243,16 @@ export async function processAudioWithGemini(
   const base64Data = await fileToBase64(audioBlob);
   const mimeType = audioBlob.type || 'audio/webm';
 
+  const isViewer = isViewerRole(context.userRole);
+  const cannotViewFin = context.canViewFinancials === false || isViewer;
+
   const boqSummary = context.items
     .slice(0, 35)
-    .map(it => `- [ID: ${it.id}] ${it.nama_barang} (Satuan: ${it.satuan}, Stok: ${it.stok_saat_ini}, Harga: Rp ${it.harga_satuan.toLocaleString('id-ID')})`)
+    .map((it) =>
+      cannotViewFin
+        ? `- [ID: ${it.id}] ${it.nama_barang} (Satuan: ${it.satuan}, Stok: ${it.stok_saat_ini})`
+        : `- [ID: ${it.id}] ${it.nama_barang} (Satuan: ${it.satuan}, Stok: ${it.stok_saat_ini}, Harga: Rp ${it.harga_satuan.toLocaleString('id-ID')})`
+    )
     .join('\n');
 
   const systemPrompt = `
@@ -187,7 +263,8 @@ Tugas Anda:
 3. Konteks Proyek Aktif:
    * Proyek: ${context.projectName}
    * Pengguna: ${context.userName} (Jabatan: ${context.userRole})
-   * Saldo Kas Saat Ini: Rp ${(context.currentCashBalance || 0).toLocaleString('id-ID')}
+   * Hak Akses Finansial: ${cannotViewFin ? 'DIBATASI (Dilarang membocorkan saldo kas, laba rugi, atau harga satuan)' : 'Terbuka'}
+   ${cannotViewFin ? '' : `* Saldo Kas Saat Ini: Rp ${(context.currentCashBalance || 0).toLocaleString('id-ID')}`}
    * Daftar Material Master BOQ Proyek:
 ${boqSummary}
 
@@ -208,7 +285,7 @@ Hasilkan output HANYA JSON valid tanpa teks atau markdown:
     "totalAmount": 650000,
     "storeName": "Nama Toko",
     "paymentScenario": "KAS_PROYEK" | "KANTOR_PUSAT" | "TEMPO_TOKO" | "PANJAR_LAPANGAN",
-    "category": "Material" | "Upah / Tukang" | "Alat" | "Operasional" | "Panjar / Kasbon",
+    "category": "Material" | "Upah" | "Alat" | "Operasional" | "Panjar / Kasbon",
     "notes": "Catatan ringkas"
   }
 }
@@ -250,18 +327,7 @@ Hasilkan output HANYA JSON valid tanpa teks atau markdown:
 
       const cleanText = text.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
       const parsed: AgentIntentResult = JSON.parse(cleanText);
-
-      // Pre-guard keamanan: akun Viewer/Pengamat tidak boleh mengeksekusi mutasi atau melihat finansial
-      if (parsed && context.userRole === 'Viewer/Pengamat') {
-        parsed.actionRequired = false;
-        if (['STOCK_IN_AND_CASH', 'STOCK_IN_ONLY', 'STOCK_OUT', 'CASH_EXPENSE'].includes(parsed.type)) {
-          parsed.spokenResponse = 'Peran Anda adalah Pengamat (Viewer). Anda memiliki akses pantau dan tidak dapat mengajukan mutasi fisik atau kas.';
-          parsed.proposedActionTitle = 'Akses Terbatas: Hanya Pantau';
-          parsed.proposedActionSubtitle = 'Akun Viewer tidak memiliki hak mengubah data proyek.';
-        }
-      }
-
-      return parsed;
+      return enforceRolePrivacyGuard(parsed, context);
     } catch {
       continue;
     }
@@ -285,6 +351,18 @@ export async function analyzeReceiptWithGemini(
   file: File,
   context: AgentContextSnapshot
 ): Promise<AgentIntentResult> {
+  if (isViewerRole(context.userRole) || context.canViewFinancials === false) {
+    return {
+      type: 'GENERAL_QUERY',
+      confidence: 1,
+      spokenResponse:
+        'Maaf, pemindaian nota belanja hanya tersedia bagi pelaksana yang memiliki akses finansial proyek.',
+      actionRequired: false,
+      proposedActionTitle: 'Akses Pindai Nota Dibatasi',
+      proposedActionSubtitle: 'Peran Anda tidak memiliki hak pembukuan nota belanja.',
+      data: {},
+    };
+  }
   const key = getGeminiApiKey();
   if (!key) {
     // Fallback tanpa API Key: ekstraksi cerdas dari nama berkas atau waktu
@@ -463,12 +541,16 @@ export async function processWithGemini(
   }
 
   // Pre-guard keamanan: akun Viewer/Pengamat tidak boleh mengeksekusi mutasi atau melihat finansial
-  const isViewer = context.userRole === 'Viewer/Pengamat';
+  const isViewer = isViewerRole(context.userRole);
   const cannotViewFin = context.canViewFinancials === false || isViewer;
 
   const boqSummary = context.items
     .slice(0, 35)
-    .map(it => `- [ID: ${it.id}] ${it.nama_barang} (Satuan: ${it.satuan}, Stok: ${it.stok_saat_ini}, Harga: Rp ${it.harga_satuan.toLocaleString('id-ID')})`)
+    .map((it) =>
+      cannotViewFin
+        ? `- [ID: ${it.id}] ${it.nama_barang} (Satuan: ${it.satuan}, Stok: ${it.stok_saat_ini})`
+        : `- [ID: ${it.id}] ${it.nama_barang} (Satuan: ${it.satuan}, Stok: ${it.stok_saat_ini}, Harga: Rp ${it.harga_satuan.toLocaleString('id-ID')})`
+    )
     .join('\n');
 
   const systemPrompt = `
@@ -480,8 +562,7 @@ Karakter Anda:
   * Proyek: ${context.projectName}
   * Pengguna: ${context.userName} (Jabatan: ${context.userRole})
   * Hak Akses Finansial: ${cannotViewFin ? 'Dibatasi (Hanya Lihat Fisik Barang, Dilarang Akses Kas/Laba/Uang)' : 'Terbuka'}
-  * Saldo Kas Saat Ini: Rp ${(context.currentCashBalance || 0).toLocaleString('id-ID')}
-  * Valuasi Stok Gudang: Rp ${(context.totalStockAssetValue || 0).toLocaleString('id-ID')}
+  ${cannotViewFin ? '' : `* Saldo Kas Saat Ini: Rp ${(context.currentCashBalance || 0).toLocaleString('id-ID')}\n  * Valuasi Stok Gudang: Rp ${(context.totalStockAssetValue || 0).toLocaleString('id-ID')}`}
   * Antrean Dokumen Pending Approval: ${context.pendingApprovalCount || 0}
   * Daftar Material Master BOQ Proyek:
 ${boqSummary}
@@ -514,7 +595,7 @@ ATURAN KEAMANAN & PRIVASI:
     "totalAmount": 650000,
     "storeName": "Nama Toko",
     "paymentScenario": "KAS_PROYEK" | "KANTOR_PUSAT" | "TEMPO_TOKO" | "PANJAR_LAPANGAN",
-    "category": "Material" | "Upah / Tukang" | "Alat" | "Operasional" | "Panjar / Kasbon",
+    "category": "Material" | "Upah" | "Alat" | "Operasional" | "Panjar / Kasbon",
     "notes": "Catatan ringkas",
     "targetView": "stock-mutations" | "cashflow" | "procurement" | "daily-progress" | "reports" | "dashboard"
   }
@@ -555,7 +636,7 @@ ATURAN KEAMANAN & PRIVASI:
       }
 
       const parsed: AgentIntentResult = JSON.parse(candidateText);
-      return parsed;
+      return enforceRolePrivacyGuard(parsed, context);
     } catch {
       continue;
     }

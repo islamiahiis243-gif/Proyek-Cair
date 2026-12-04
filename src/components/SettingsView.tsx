@@ -67,23 +67,20 @@ export const SettingsView: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // State frasa sandi TTE/QR lapangan
-  const [ttePassphrase, setTtePassphrase] = useState(() => {
-    try {
-      return localStorage.getItem(`pc_tte_passphrase_${user.id}`) || '';
-    } catch {
-      return '';
-    }
-  });
+  // Frasa sandi TTE/QR hanya disimpan di memori sesi aktif (tidak pernah disimpan plaintext di localStorage)
+  const [ttePassphrase, setTtePassphrase] = useState('');
   const [tteSaved, setTteSaved] = useState(false);
 
   const handleSaveTtePassphrase = (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      localStorage.setItem(`pc_tte_passphrase_${user.id}`, ttePassphrase.trim());
-      setTteSaved(true);
-      setTimeout(() => setTteSaved(false), 3000);
-    } catch {}
+      // Bersihkan sisa kunci plaintext lama bila masih ada di perangkat bersama
+      localStorage.removeItem(`pc_tte_passphrase_${user.id}`);
+    } catch {
+      // Abaikan bila storage tidak tersedia
+    }
+    setTteSaved(true);
+    setTimeout(() => setTteSaved(false), 3000);
   };
 
   // Preference density state
@@ -926,9 +923,11 @@ export const SettingsView: React.FC = () => {
             <Database className="w-4 h-4" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Status Database & Server</h2>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Status Server & Sinkronisasi Cloud</h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-              {supabaseConfig.url || 'URL Supabase terpasang via Environment Vercel.'}
+              {supabaseConfig.isConnected
+                ? 'Terhubung aman ke server cloud Proyek Cair (enkripsi TLS).'
+                : 'Menunggu koneksi server cloud.'}
             </p>
           </div>
           <span
@@ -968,7 +967,8 @@ export const SettingsView: React.FC = () => {
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>Master BOQ dan transaksi disinkronkan secara aman ke Postgres Supabase.</span>
           </div>
-          {activeProject?.permissions.includes('data.export') && (
+          {(activeProject?.permissions.includes('data.export') ||
+            (cashAccess && activeProject?.permissions.includes('REPORT_READ'))) && (
             <button
               type="button"
               onClick={exportBackup}

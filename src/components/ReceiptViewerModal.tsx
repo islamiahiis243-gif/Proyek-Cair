@@ -52,18 +52,18 @@ export const ReceiptViewerModal: React.FC<ReceiptViewerModalProps> = ({
     }
   }, [isOpen, primaryMutation?.id, primaryCashMutation?.id]);
 
-  if (!isOpen || (!primaryMutation && !primaryCashMutation)) return null;
-
   const stockUrls = primaryMutation?.lampiran_nota_urls || [];
   const cashUrls = primaryCashMutation?.lampiran_nota_urls || [];
-  const receiptUrls = Array.from(new Set([...stockUrls, ...cashUrls].filter(Boolean)));
+  const receiptUrls = hideFinancialDetails
+    ? []
+    : Array.from(new Set([...stockUrls, ...cashUrls].filter(Boolean)));
 
   const currentUrl = receiptUrls[activePageIndex] || '';
   const [resolvedUrl, setResolvedUrl] = useState<string>(currentUrl);
 
   useEffect(() => {
     let isMounted = true;
-    if (!currentUrl) {
+    if (!isOpen || !currentUrl || hideFinancialDetails) {
       setResolvedUrl('');
       return;
     }
@@ -77,9 +77,11 @@ export const ReceiptViewerModal: React.FC<ReceiptViewerModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [currentUrl]);
+  }, [isOpen, currentUrl, hideFinancialDetails]);
 
-  const effectiveDisplayUrl = resolvedUrl || currentUrl;
+  if (!isOpen || (!primaryMutation && !primaryCashMutation)) return null;
+
+  const effectiveDisplayUrl = hideFinancialDetails ? '' : resolvedUrl || currentUrl;
   const isPdf = effectiveDisplayUrl.toLowerCase().includes('.pdf') || effectiveDisplayUrl.startsWith('data:application/pdf');
 
   const receiptNo =

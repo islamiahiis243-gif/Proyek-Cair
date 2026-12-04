@@ -86,31 +86,9 @@ export const RfinARequestView: React.FC = () => {
     setMessageTone('info');
 
     try {
-      // 1. Pemeriksaan duplikasi di sisi klien sebelum mengirim
+      // Validasi keunikan NPWP, nama perusahaan & email dilakukan secara atomik di sisi server (RPC submit_company_registration)
       const cleanName = companyName.trim().toUpperCase();
       const cleanEmail = superAdminEmail.trim().toLowerCase();
-
-      const [chkComp, chkSeats, chkReqs] = await Promise.all([
-        db.from('companies').select('legal_name,npwp').or(`npwp.eq.${cleanNpwp},legal_name.ilike.${cleanName}`).limit(1),
-        db.from('company_admin_seats').select('recipient_email').ilike('recipient_email', cleanEmail).limit(1),
-        db.from('company_registration_requests').select('legal_name,npwp,super_admin_email')
-          .eq('status', 'PENDING')
-          .or(`npwp.eq.${cleanNpwp},legal_name.ilike.${cleanName},super_admin_email.ilike.${cleanEmail}`).limit(1)
-      ]);
-
-      if (chkComp.data && chkComp.data.length > 0) {
-        const found = chkComp.data[0];
-        const reason = found.npwp === cleanNpwp ? `NPWP ${cleanNpwp}` : `Nama ${found.legal_name}`;
-        throw new Error(`Perusahaan dengan ${reason} telah terdaftar dalam sistem. Pendaftaran ganda tidak diperkenankan.`);
-      }
-
-      if (chkSeats.data && chkSeats.data.length > 0) {
-        throw new Error(`Email calon Admin Utama (${cleanEmail}) telah terdaftar sebagai pengelola perusahaan lain.`);
-      }
-
-      if (chkReqs.data && chkReqs.data.length > 0) {
-        throw new Error(`Permohonan pendaftaran untuk perusahaan / NPWP / email Admin Utama ini sudah ada dan sedang menunggu tinjauan Pengelola Platform.`);
-      }
 
       const { data, error } = await db.rpc('submit_company_registration', {
         p_legal_name: cleanName,

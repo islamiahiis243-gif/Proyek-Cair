@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { SupabaseConfig, UserProfile } from '../types';
+import { CustomRolePermissions, SupabaseConfig, UserProfile } from '../types';
 
 const STORAGE_KEY_USER = 'proyek_cair_user';
 export const DEFAULT_USER: UserProfile = { id:'', name:'Pengguna', email:'', role:'User', provider:'email' };
@@ -48,7 +48,24 @@ export async function initiateGoogleSignIn(): Promise<void> {
 export async function signOutSupabase(): Promise<void> {
   const { error } = await getSupabaseClient().auth.signOut();
   if (error) throw error;
-  localStorage.removeItem(STORAGE_KEY_USER);
+  try {
+    const keysToRemove: string[] = [
+      STORAGE_KEY_USER,
+      'proyek_cair_app_mode',
+      'proyek_cair_active_role',
+      'proyek_cair_active_workspace',
+      'proyek_cair_active_project',
+      'pc_gemini_api_key',
+    ];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('pc_tte_passphrase_')) keysToRemove.push(k);
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+    sessionStorage.clear();
+  } catch {
+    // Abaikan bila storage browser tidak tersedia
+  }
 }
 export async function testSupabaseConnection(_url?: string, _anonKey?: string): Promise<{success:boolean;message:string}> {
   try {
@@ -59,8 +76,6 @@ export async function testSupabaseConnection(_url?: string, _anonKey?: string): 
     return { success:false, message:error.message || 'Koneksi gagal.' };
   }
 }
-
-import { CustomRolePermissions } from '../types';
 
 export interface ActiveContextPersona { persona_code:string; display_name:string; description:string }
 export interface ActiveContextWorkspace {
