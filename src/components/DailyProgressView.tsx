@@ -399,6 +399,7 @@ export const DailyProgressView: React.FC = () => {
       await generateDailyProgressPDF(report, matSummary, tenantBranding, {
         printedBy: user.name || activeRole,
         mediaAssets: projectMediaAssets,
+        weatherLogs: projectWeatherLogs,
       });
     } catch (err: any) {
       showToast('err', err?.message || 'Gagal membuat PDF Laporan Harian.');

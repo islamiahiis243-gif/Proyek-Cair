@@ -355,31 +355,21 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   );
 
   // AUTO-PULL 1: Log Hujan / Cuaca dari pencatatan hujan tersendiri pada tanggal laporan
-  // (Pertahankan log cuaca tersimpan pada laporan lama bila tidak ada log hujan baru di tanggal tsb;
-  // dan bila user menulis kendala "Hujan" di Kartu 3 tanpa log jam hujan, JANGAN tampilkan palsu "Cerah · Normal"!)
+  // (0% data cuaca sintetis/palsu: bersihkan entri lama wx-default-* / wx-issue-* dan jangan pernah membuat log fiktif!)
   const autoWeatherForDate = useMemo(
     () => extractDailyWeatherLogsForDate(projectWeatherLogs, reportDate),
     [projectWeatherLogs, reportDate]
   );
   const effectiveWeatherLogs = useMemo(() => {
     if (autoWeatherForDate.rainEventCount > 0) return autoWeatherForDate.entries;
-    if (editingReport?.weather_logs?.length && !hasWeatherIssueKeyword) {
-      return editingReport.weather_logs;
+    const savedRealWeather = (editingReport?.weather_logs || []).filter(
+      (w) => !w.id?.startsWith('wx-default-') && !w.id?.startsWith('wx-issue-')
+    );
+    if (savedRealWeather.length > 0) {
+      return savedRealWeather;
     }
-    if (hasWeatherIssueKeyword) {
-      return [
-        {
-          id: `wx-issue-${reportDate}`,
-          rentang_jam: 'Jam belum dirinci',
-          kondisi: 'HUJAN_RINGAN' as DailyWeatherCondition,
-          dampak: 'NORMAL' as DailyWeatherImpact,
-          durasi_henti_menit: 0,
-          catatan: 'Tercatat kendala hujan di lapangan (lengkapi jam hujan bila ada henti kerja).',
-        },
-      ];
-    }
-    return autoWeatherForDate.entries;
-  }, [autoWeatherForDate, editingReport, hasWeatherIssueKeyword, reportDate]);
+    return [];
+  }, [autoWeatherForDate, editingReport]);
 
   const handleSaveQuickRain = async () => {
     if (!onAddManualWeatherLog || quickRainSaving) return;
@@ -627,8 +617,22 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     tte_qr_code: editingReport?.tte_qr_code,
   });
 
+  const existingSameDateReport = useMemo(() => {
+    if (editingReport) return null;
+    const target = (reportDate || '').slice(0, 10);
+    if (!target) return null;
+    return existingReports.find((r) => !r.is_batal && (r.report_date || '').slice(0, 10) === target) || null;
+  }, [editingReport, existingReports, reportDate]);
+
   const handleSubmit = async () => {
     if (readOnly) return;
+    if (existingSameDateReport) {
+      setFeedback({
+        type: 'err',
+        text: `Laporan aktif tanggal ${reportDate} (${existingSameDateReport.report_no}) sudah ada. Ubah tanggal atau perbarui laporan yang sudah ada.`,
+      });
+      return;
+    }
     const draft = buildCurrentDraft();
     if (draft.work_items.length === 0 && !executiveSummary.trim()) {
       setFeedback({ type: 'err', text: 'Isi minimal 1 pekerjaan yang dilakukan hari ini pada Kartu 1.' });
@@ -650,7 +654,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         { ...buildCurrentDraft(), id: editingReport?.id || 'preview', project_id: activeProjectId },
         dailyMaterialSummary,
         branding,
-        { printedBy: actorName, mediaAssets: projectMediaAssets }
+        { printedBy: actorName, mediaAssets: projectMediaAssets, weatherLogs: projectWeatherLogs }
       );
     } finally {
       setExportingPdf(false);
@@ -737,6 +741,14 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
         {/* Konten Kartu Aktif */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {!readOnly && existingSameDateReport && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                Sudah ada laporan aktif untuk tanggal <strong>{reportDate}</strong> ({existingSameDateReport.report_no}). Ubah tanggal di atas atau tutup modal ini untuk memperbarui laporan yang sudah ada.
+              </span>
+            </div>
+          )}
           {feedback && (
             <div
               className={`rounded-xl border px-3.5 py-2 text-xs font-medium ${
@@ -2146,9 +2158,15 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   </div>
                   <div className="mt-1.5 space-y-1 text-[11px] text-slate-700 dark:text-slate-300">
                     {effectiveWeatherLogs.length === 0 ? (
-                      <p className="text-slate-500 dark:text-slate-400">
-                        Belum ada catatan hujan/cuaca pada tanggal ini.
-                      </p>
+                      hasWeatherIssueKeyword ? (
+                        <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-amber-800 dark:text-amber-200">
+                          Kendala hujan tercatat di Kartu 3, namun jam hujan belum dicatat. Klik <strong>+ Catat Hujan</strong> agar terhitung di Kurva &quot;S&quot; &amp; PDF.
+                        </p>
+                      ) : (
+                        <p className="text-slate-500 dark:text-slate-400">
+                          Belum ada catatan hujan/cuaca pada tanggal ini.
+                        </p>
+                      )
                     ) : (
                       effectiveWeatherLogs.map((wx) => (
                         <div key={wx.id} className="flex justify-between gap-2">
@@ -2156,9 +2174,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                           <span className="font-semibold">
                             {wx.dampak === 'HENTI_KERJA'
                               ? `Henti ${wx.durasi_henti_menit || 0} mnt`
-                              : wx.id.startsWith('wx-issue-')
-                              ? 'Kendala Hujan'
-                              : 'Normal'}
+                              : 'Tetap Jalan'}
                           </span>
                         </div>
                       ))

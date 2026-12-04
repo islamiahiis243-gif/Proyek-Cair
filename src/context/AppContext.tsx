@@ -43,6 +43,7 @@ import {
   DailyProgressKpiSummary,
   evaluateDailyReportRow,
   extractLocalDateFromIso,
+  getDailyReportStatusDisplay,
   getLocalDateIso,
   summarizeDailyProgressMetrics,
   validateDailyProgressTransition,
@@ -3317,12 +3318,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .eq('id', reportId);
         if (error) throw error;
         await refreshData();
-        return { success: true, message: `Status laporan berhasil dinaikkan ke ${nextStatus}.` };
+        return {
+          success: true,
+          message: `Status laporan berhasil diperbarui: ${getDailyReportStatusDisplay(nextStatus).label}.`,
+        };
       } catch (err: any) {
         return { success: false, message: err?.message || 'Gagal memproses pengesahan laporan.' };
       }
     },
-    [dailyProgressReports, user, activeRole]
+    [dailyProgressReports, user, activeRole, rolePermissions]
   );
 
   const updateDailyClientRequestStatus = useCallback(
@@ -3399,16 +3403,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (/viewer|pengamat|observer/i.test(activeRole || '')) {
         return { success: false, message: 'Peran Viewer/Pengamat tidak dapat membatalkan laporan.' };
       }
+      const target = dailyProgressReports.find((r) => r.id === reportId);
+      if (!target) return { success: false, message: 'Laporan tidak ditemukan.' };
+      if (target.is_batal || target.status_dokumen === 'MENGETAHUI') {
+        return {
+          success: false,
+          message: 'Laporan yang sudah disahkan (TTE) atau dibatalkan terkunci dan tidak dapat dibatalkan lagi.',
+        };
+      }
       const cleanReason = reason.trim();
       if (!cleanReason) return { success: false, message: 'Alasan pembatalan wajib diisi.' };
       const client = getSupabaseClient();
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
+      const nowIso = new Date().toISOString();
       const updates = {
         is_batal: true,
         status_dokumen: 'BATAL' as StatusDokumenWorkflow,
         alasan_batal: cleanReason,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       };
 
       try {
@@ -3417,13 +3430,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .update(updates)
           .eq('id', reportId);
         if (error) throw error;
+
+        // Efek domino: lepaskan tautan media Reel/Feed agar tidak menggantung ke laporan yang dibatalkan
+        if (activeProjectId) {
+          await client
+            .from('project_media_assets')
+            .update({ daily_report_id: null, updated_at: nowIso })
+            .eq('project_id', activeProjectId)
+            .eq('daily_report_id', reportId);
+        }
+
         await refreshData();
         return { success: true, message: 'Laporan berhasil dibatalkan (arsip audit tetap terjaga).' };
       } catch (err: any) {
         return { success: false, message: err?.message || 'Gagal membatalkan laporan.' };
       }
     },
-    [activeRole]
+    [activeRole, activeProjectId, dailyProgressReports]
   );
 
   const startRainWeatherLog = useCallback(

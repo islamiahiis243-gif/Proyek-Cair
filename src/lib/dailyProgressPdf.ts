@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
-import { DailyProgressReport, ProjectMediaAsset, TenantBranding } from '../types';
+import { DailyPhotoAttachment, DailyProgressReport, ProjectMediaAsset, ProjectWeatherLog, TenantBranding } from '../types';
 import {
   CLIENT_REQUEST_CATEGORY_LABEL,
   DailyMaterialDaySummary,
@@ -11,13 +11,17 @@ import {
   WEATHER_CONDITION_LABEL,
   WORK_STATUS_LABEL,
   computeManpowerTotals,
+  extractDailyWeatherLogsForDate,
   getClientRequestStatusLabel,
+  getDailyReportStatusDisplay,
 } from './dailyProgressEngine';
 import { formatDateTime } from './pdfGenerator';
+import { getReceiptSignedUrl } from './receiptStorage';
 
 export interface DailyProgressPdfOptions {
   printedBy?: string;
   mediaAssets?: ProjectMediaAsset[];
+  weatherLogs?: ProjectWeatherLog[];
 }
 
 function addOneDayIso(dateStr?: string | null): string {
@@ -45,7 +49,9 @@ async function fetchImageAsDataUrl(url: string): Promise<string | null> {
     if (!url) return null;
     if (url.startsWith('data:image/')) return url;
     if (url.toLowerCase().includes('.pdf') || url.startsWith('data:application/pdf')) return null;
-    const resp = await fetch(url, { mode: 'cors' });
+    const resolvedUrl = await getReceiptSignedUrl(url);
+    if (!resolvedUrl) return null;
+    const resp = await fetch(resolvedUrl, { mode: 'cors' });
     if (!resp.ok) return null;
     const blob = await resp.blob();
     if (!blob.type.startsWith('image/')) return null;
@@ -133,7 +139,8 @@ export async function generateDailyProgressPDF(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(30, 41, 59);
-  doc.text(`Status Lapangan: ${overallLabel}   |   Status Dokumen: ${report.status_dokumen}`, 14, y);
+  const statusDisplay = getDailyReportStatusDisplay(report.status_dokumen);
+  doc.text(`Status Lapangan: ${overallLabel}   |   Status Dokumen: ${statusDisplay.label}`, 14, y);
   y += 5;
 
   doc.setFont('helvetica', 'normal');
@@ -360,9 +367,18 @@ export async function generateDailyProgressPDF(
     y += 3;
   }
 
+  // Prioritaskan catatan hujan live dari tabel project_weather_logs; bersihkan entri sintetis lama (wx-default-* / wx-issue-*)
+  const liveWeather = options.weatherLogs
+    ? extractDailyWeatherLogsForDate(options.weatherLogs, report.report_date).entries
+    : [];
+  const savedRealWeather = (report.weather_logs || []).filter(
+    (w) => !w.id?.startsWith('wx-default-') && !w.id?.startsWith('wx-issue-')
+  );
+  const effectivePdfWeather = liveWeather.length > 0 ? liveWeather : savedRealWeather;
+
   const weatherBody =
-    (report.weather_logs || []).length > 0
-      ? report.weather_logs.map((w) => [
+    effectivePdfWeather.length > 0
+      ? effectivePdfWeather.map((w) => [
           w.rentang_jam || '-',
           WEATHER_CONDITION_LABEL[w.kondisi] || w.kondisi,
           w.dampak === 'HENTI_KERJA'
@@ -480,9 +496,14 @@ export async function generateDailyProgressPDF(
   y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 18;
   y += 6;
 
-  // Daftar Lampiran PDF & Klip Video Reel Harian pada tanggal laporan (jika ada)
-  const docAndVideoAssets = (options.mediaAssets || []).filter(
-    (a) => a.media_date === report.report_date && (a.media_type === 'PDF' || a.media_type === 'VIDEO')
+  // Daftar Lampiran PDF & Klip Video Reel Resmi pada tanggal/laporan ini (100% aman POV Klien: tidak bocorkan kanal KOORDINASI)
+  const officialMediaAssets = (options.mediaAssets || []).filter(
+    (a) => (a.reel_channel || 'RESMI') === 'RESMI' && a.share_with_client !== false
+  );
+  const docAndVideoAssets = officialMediaAssets.filter(
+    (a) =>
+      (a.daily_report_id === report.id || a.media_date === report.report_date) &&
+      (a.media_type === 'PDF' || a.media_type === 'VIDEO')
   );
   if (docAndVideoAssets.length > 0) {
     y = ensureSpace(doc, y, 24);
@@ -563,9 +584,27 @@ export async function generateDailyProgressPDF(
   }
 
   // ============================================================================
-  // POIN #11: LAMPIRAN FOTO DOKUMENTASI LAPANGAN (GRID 2 KOLOM)
+  // POIN #11: LAMPIRAN FOTO DOKUMENTASI LAPANGAN (GRID 2 KOLOM — TERMASUK FOTO REEL RESMI TERTAUT)
   // ============================================================================
-  const photos = report.photo_attachments || [];
+  const directPhotos = report.photo_attachments || [];
+  const seenPhotoIds = new Set(directPhotos.map((p) => p.id).filter(Boolean));
+  const seenPhotoUrls = new Set(directPhotos.map((p) => p.url).filter(Boolean));
+  const linkedReelPhotos: DailyPhotoAttachment[] = officialMediaAssets
+    .filter(
+      (a) =>
+        a.daily_report_id === report.id &&
+        a.media_type === 'PHOTO' &&
+        !seenPhotoIds.has(a.id) &&
+        !seenPhotoUrls.has(a.media_url)
+    )
+    .map((a) => ({
+      id: a.id,
+      url: a.media_url,
+      caption: a.caption || a.file_name || 'Dokumentasi Reel Resmi',
+      area: a.area_zona,
+      taken_at: a.created_at,
+    }));
+  const photos = [...directPhotos, ...linkedReelPhotos];
   if (photos.length > 0) {
     doc.addPage();
     let py = drawSectionHeading(

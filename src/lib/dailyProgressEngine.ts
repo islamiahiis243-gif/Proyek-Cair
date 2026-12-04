@@ -966,7 +966,7 @@ export function extractDailyOutgoingWorkSuggestions(
   >();
 
   for (const m of stockMutations || []) {
-    if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR') continue;
+    if (m.is_batal || m.is_ganti || m.jenis !== 'KELUAR' || m.is_non_boq) continue;
     const txDate = extractLocalDateFromIso(m.tanggal);
     if (txDate !== targetDate) continue;
     if (!m.barang_id) continue;

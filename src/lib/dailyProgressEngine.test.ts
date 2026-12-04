@@ -466,9 +466,23 @@ test('13. Sinkronisasi 2-arah Gudang (Barang Keluar) <-> Pos BOQ Kartu 1 tanpa p
       stok_sebelum: 50,
       stok_sesudah: 30,
     },
+    {
+      id: 'm-nonboq',
+      barang_id: 'boq-semen',
+      nama_barang: 'Semen PCC 50kg',
+      jenis: 'KELUAR',
+      is_non_boq: true,
+      jumlah: 5,
+      satuan: 'sak',
+      tujuan_keperluan: 'Pekerjaan tambah non-BOQ',
+      pic_penerima_penyerah: 'Mandor B',
+      tanggal: '2026-12-02T10:00:00Z',
+      stok_sebelum: 40,
+      stok_sesudah: 35,
+    },
   ];
 
-  // Arah 1: Gudang -> Laporan Harian
+  // Arah 1: Gudang -> Laporan Harian (mutasi Non-BOQ tidak boleh bocor ke saran pos BOQ)
   const suggestions = extractDailyOutgoingWorkSuggestions(mutations, boqItems, '2026-12-02');
   assert.equal(suggestions.length, 1);
   assert.equal(suggestions[0].kodeBoq, 'I/H/6');
