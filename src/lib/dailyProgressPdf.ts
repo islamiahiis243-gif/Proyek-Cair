@@ -55,12 +55,37 @@ async function fetchImageAsDataUrl(url: string): Promise<string | null> {
     if (!resp.ok) return null;
     const blob = await resp.blob();
     if (!blob.type.startsWith('image/')) return null;
-    return await new Promise<string | null>((resolve) => {
+    const rawDataUrl = await new Promise<string | null>((resolve) => {
       const reader = new FileReader();
       reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
       reader.onerror = () => resolve(null);
       reader.readAsDataURL(blob);
     });
+    if (!rawDataUrl) return null;
+    // AUD-33: Konversi image/webp ke JPEG via canvas agar jsPDF dapat merender foto dari Feed/Reel
+    if (blob.type === 'image/webp' || rawDataUrl.startsWith('data:image/webp')) {
+      return await new Promise<string | null>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth || img.width || 800;
+            canvas.height = img.naturalHeight || img.height || 600;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return resolve(null);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0);
+            resolve(canvas.toDataURL('image/jpeg', 0.88));
+          } catch {
+            resolve(null);
+          }
+        };
+        img.onerror = () => resolve(null);
+        img.src = rawDataUrl;
+      });
+    }
+    return rawDataUrl;
   } catch {
     return null;
   }

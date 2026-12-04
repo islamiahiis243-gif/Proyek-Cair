@@ -308,7 +308,9 @@ export function buildBatchStockMutationPayloads(
     }
 
     if (header.mode === 'MASUK') {
-      const rowIsClient = isClientSupply || row.isJatahKlienDominant;
+      // AUD-42: Item Jatah Klien tetap KLIEN (Rp 0) bila tanpa harga beli; bila user sengaja mengisi harga beli di mode Belanja Kontraktor, dicatat sebagai Talangan Kontraktor
+      const rowIsClient =
+        isClientSupply || (row.isJatahKlienDominant && !(Number(row.hargaSatuanBeli) > 0));
       const unitPrice = rowIsClient ? 0 : Math.max(0, Math.round(Number(row.hargaSatuanBeli) || 0));
       const lineTotal = unitPrice * qty;
       totalEstimatedRp += lineTotal;

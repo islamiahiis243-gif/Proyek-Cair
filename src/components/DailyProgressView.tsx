@@ -46,6 +46,7 @@ import {
   getClientRequestStatusLabel,
   getDailyReportStatusDisplay,
   getLocalDateIso,
+  isClientRequestStillOpen,
 } from '../lib/dailyProgressEngine';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
 import { DailyProgressModal } from './DailyProgressModal';
@@ -956,8 +957,8 @@ export const DailyProgressView: React.FC = () => {
               const smart = evaluateDailyReportRow(report, activeRole, rolePermissions);
               const mp = computeManpowerTotals(report);
               const matSummary = extractDailyMaterialSummary(stockMutations, report.report_date, clientLabel);
-              const openReqs = (report.client_requests || []).filter(
-                (x) => x.status === 'DIAJUKAN' || x.status === 'DIPROSES'
+              const openReqs = (report.client_requests || []).filter((x) =>
+                isClientRequestStillOpen(x)
               ).length;
               const isPendingApproval =
                 !report.is_batal &&
@@ -1623,6 +1624,7 @@ export const DailyProgressView: React.FC = () => {
           onCreateReportFromPost={(date, photos) => {
             setEditingReport(null);
             setPrefillFromPost({ date, photos });
+            setModalAutoCarryOver(false);
             setModalReadOnly(false);
             setModalOpen(true);
           }}

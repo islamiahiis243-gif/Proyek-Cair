@@ -607,9 +607,19 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     client_requests: hasClientReqToday
       ? clientRequests.filter((cr) => cr.uraian_permohonan.trim() !== '')
       : [],
-    planned_cum_pct: scheduleEval?.plannedCumPct ?? editingReport?.planned_cum_pct ?? null,
-    actual_cum_pct: scheduleEval?.actualCumPct ?? editingReport?.actual_cum_pct ?? null,
-    wbs_progress: scheduleEval?.wbsSnapshot ?? editingReport?.wbs_progress ?? [],
+    // AUD-57: Pertahankan snapshot Kurva S historis saat menyunting laporan lama agar progres lampau tidak tertimpa progres hari ini
+    planned_cum_pct:
+      editingReport && typeof editingReport.planned_cum_pct === 'number'
+        ? editingReport.planned_cum_pct
+        : (scheduleEval?.plannedCumPct ?? null),
+    actual_cum_pct:
+      editingReport && typeof editingReport.actual_cum_pct === 'number'
+        ? editingReport.actual_cum_pct
+        : (scheduleEval?.actualCumPct ?? null),
+    wbs_progress:
+      editingReport && Array.isArray(editingReport.wbs_progress) && editingReport.wbs_progress.length > 0
+        ? editingReport.wbs_progress
+        : (scheduleEval?.wbsSnapshot ?? []),
     status_dokumen: editingReport?.status_dokumen || 'DITERBITKAN',
     created_by_name: editingReport?.created_by_name || actorName,
     diperiksa_oleh: editingReport?.diperiksa_oleh,

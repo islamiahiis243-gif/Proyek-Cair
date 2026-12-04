@@ -40,6 +40,7 @@ export const Header: React.FC = () => {
     pendingPoApprovalCount,
     pendingDocumentApprovalCount,
     pendingApprovalCount,
+    pendingDailyProgressApprovalCount,
     setCashTargetTab,
     setStockTargetTab,
     setProcurementTargetTab,
@@ -350,6 +351,21 @@ export const Header: React.FC = () => {
                   onClick: () => {
                     setCashTargetTab('RECONCILIATION');
                     setCurrentView('cashflow');
+                    setNotifOpen(false);
+                  },
+                },
+              ]
+            : []),
+          ...(pendingDailyProgressApprovalCount > 0
+            ? [
+                {
+                  id: 'op-daily-progress-approval',
+                  title: `${pendingDailyProgressApprovalCount} Laporan Progres Harian Menunggu Pengesahan`,
+                  message: 'Tinjau dan sahkan laporan harian pada modul Laporan Progres Harian.',
+                  tone: 'amber' as const,
+                  actionLabel: 'Buka Laporan Harian',
+                  onClick: () => {
+                    setCurrentView('daily-progress');
                     setNotifOpen(false);
                   },
                 },

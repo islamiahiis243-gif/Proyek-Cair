@@ -144,7 +144,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
         return;
       }
 
-      // Mode BOQ
+      // Mode BOQ (AUD-37: Pertahankan realisasi actual_pct lapangan bila kode WBS cocok)
       const built = buildScheduleFromBoq(materials, startDate, totalWeeks, retentionDays, {
         workName: workName || projectName,
         location,
@@ -154,7 +154,14 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
         setErrorMsg('Belum ada item BOQ bernilai anggaran di proyek ini. Gunakan jalur Impor CSV atau lengkapi BOQ dulu.');
         return;
       }
-      setDraftItems(built.items);
+      const prevActualMap = new Map(
+        (existingSchedule?.items || []).map((it) => [it.wbs_code.toUpperCase(), it.actual_pct])
+      );
+      const mergedBoqItems = built.items.map((it) => ({
+        ...it,
+        actual_pct: prevActualMap.get(it.wbs_code.toUpperCase()) ?? it.actual_pct,
+      }));
+      setDraftItems(mergedBoqItems);
       setDraftWeekDates(built.week_dates);
       setDraftRetentionDate(built.retention_date || null);
       setDraftTotalBudgetRp(built.total_budget_rp);

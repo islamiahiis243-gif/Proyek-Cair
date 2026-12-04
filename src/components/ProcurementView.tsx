@@ -141,10 +141,10 @@ export const ProcurementView: React.FC = () => {
     [activeRole, rolePermissions, tenantBranding, canViewFinancials]
   );
 
-  // Tab 1: Kebutuhan Material BOQ (Anti Beli Ganda)
+  // Tab 1: Kebutuhan Material BOQ (Anti Beli Ganda, multi-tenant dinamis dengan clientName)
   const procurementNeeds = useMemo(
-    () => computeProcurementNeeds(items, purchaseOrders, stockMutations),
-    [items, purchaseOrders, stockMutations]
+    () => computeProcurementNeeds(items, purchaseOrders, stockMutations, tenantBranding.clientName),
+    [items, purchaseOrders, stockMutations, tenantBranding.clientName]
   );
   const [needFilter, setNeedFilter] = useState<NeedStatusFilter>('PERLU_DIPESAN');
   const [needSearch, setNeedSearch] = useState('');

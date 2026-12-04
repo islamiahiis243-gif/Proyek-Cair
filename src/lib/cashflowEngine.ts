@@ -1005,6 +1005,8 @@ export function findUnreconciledStockReceipts(
     }
     // Kecualikan Jatah Klien (baik 'KLIEN' maupun 'IMK' dari skema DB)
     if (isClientSuppliedStockMutation(m, clientName)) return false;
+    // AUD-14: Mutasi barang ber-PO dibayar melalui jalur tunggal PO_PENGADAAN (mencegah 2x bayar)
+    if (m.po_id) return false;
 
     const unitPrice = Number(m.harga_satuan_beli || 0);
     const physTotal = Number(m.total_nota_fisik || 0);

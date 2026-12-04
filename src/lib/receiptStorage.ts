@@ -343,12 +343,12 @@ export async function saveSupplierStore(store: {
       return (data as SupplierStore) || null;
     }
 
-    // Cek apakah sudah ada nama toko yang sama
-    const { data: existing } = await client
-      .from('supplier_stores')
-      .select('*')
-      .ilike('nama_toko', cleanName)
-      .limit(1);
+    // AUD-62: Isolasi multi-proyek pada pengecekan duplikasi nama toko
+    let dupQuery = client.from('supplier_stores').select('*').ilike('nama_toko', cleanName);
+    if (store.project_id) {
+      dupQuery = dupQuery.eq('project_id', store.project_id);
+    }
+    const { data: existing } = await dupQuery.limit(1);
 
     if (!existing || existing.length === 0) {
       const { data: inserted, error } = await client
@@ -540,7 +540,7 @@ export async function supersedeProjectReceipt(
 
     // 2. Tandai Nota Lama sebagai DIGANTI jika ID-nya merupakan UUID project_receipts sah
     if (oldIsUuid) {
-      await client
+      const { error: oldReceiptErr } = await client
         .from('project_receipts')
         .update({
           is_ganti: true,
@@ -550,9 +550,10 @@ export async function supersedeProjectReceipt(
           updated_at: new Date().toISOString()
         })
         .eq('id', oldReceiptId);
+      if (oldReceiptErr) throw oldReceiptErr;
 
       // Otomatis alihkan seluruh mutasi barang yang tertaut ke oldReceiptId agar tertaut ke newReceipt.id
-      await client
+      const { error: invErr } = await client
         .from('inventory_transactions')
         .update({
           receipt_id: newReceipt.id,
@@ -561,12 +562,13 @@ export async function supersedeProjectReceipt(
           tanggal_nota: newReceipt.tanggal_nota,
           total_nota_fisik: newReceipt.total_nota_fisik,
           lampiran_nota_urls: newReceipt.lampiran_nota_urls,
-          status_harga: 'ADA_HARGA'
+          status_harga: 'TERCATAT'
         })
         .eq('receipt_id', oldReceiptId);
+      if (invErr) throw invErr;
 
       // Otomatis alihkan seluruh mutasi kas yang tertaut ke oldReceiptId agar tertaut ke newReceipt.id
-      await client
+      const { error: cashErr } = await client
         .from('cash_transactions')
         .update({
           receipt_id: newReceipt.id,
@@ -579,11 +581,12 @@ export async function supersedeProjectReceipt(
           status_bukti: newReceipt.receipt_scope === 'TERPADU' ? 'REKONSILIASI_NOTA' : 'TERLAMPIR'
         })
         .eq('receipt_id', oldReceiptId);
+      if (cashErr) throw cashErr;
     }
 
     // 3. Jika ada mutasi barang target eksplisit (misal data legacy atau mutasi tertentu)
     if (targetMutationIds && targetMutationIds.length > 0) {
-      await client
+      const { error: targetInvErr } = await client
         .from('inventory_transactions')
         .update({
           receipt_id: newReceipt.id,
@@ -592,14 +595,15 @@ export async function supersedeProjectReceipt(
           tanggal_nota: newReceipt.tanggal_nota,
           total_nota_fisik: newReceipt.total_nota_fisik,
           lampiran_nota_urls: newReceipt.lampiran_nota_urls,
-          status_harga: 'ADA_HARGA'
+          status_harga: 'TERCATAT'
         })
         .in('id', targetMutationIds);
+      if (targetInvErr) throw targetInvErr;
     }
 
     // 4. Jika ada mutasi kas target eksplisit
     if (targetCashMutationIds && targetCashMutationIds.length > 0) {
-      await client
+      const { error: targetCashErr } = await client
         .from('cash_transactions')
         .update({
           receipt_id: newReceipt.id,
@@ -612,6 +616,7 @@ export async function supersedeProjectReceipt(
           status_bukti: newReceipt.receipt_scope === 'TERPADU' ? 'REKONSILIASI_NOTA' : 'TERLAMPIR'
         })
         .in('id', targetCashMutationIds);
+      if (targetCashErr) throw targetCashErr;
     }
 
     return newReceipt;

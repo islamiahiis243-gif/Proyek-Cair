@@ -361,6 +361,10 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   );
 
   const openKasbonList = useMemo(() => summarizeOpenKasbon(cashMutations), [cashMutations]);
+  const activeUnsettledKasbonCount = useMemo(
+    () => openKasbonList.filter((k) => k.statusKasbon !== 'LUNAS').length,
+    [openKasbonList]
+  );
   const clientAdvanceSummary = useMemo(
     () => summarizeClientAdvanceReceivables(cashMutations),
     [cashMutations]
@@ -370,7 +374,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     () =>
       evaluateBudgetCategories(cashMutations, items, cashEvalContext, {
         unreconciledReceiptsCount: unreconciledReceipts.length,
-        openKasbonCount: openKasbonList.length,
+        openKasbonCount: activeUnsettledKasbonCount,
         remainingClientAdvanceRp: clientAdvanceSummary.sisaPiutangRp,
       }),
     [
@@ -378,7 +382,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       items,
       cashEvalContext,
       unreconciledReceipts.length,
-      openKasbonList.length,
+      activeUnsettledKasbonCount,
       clientAdvanceSummary.sisaPiutangRp,
     ]
   );
@@ -386,6 +390,8 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   // Total Pagu Kontrak BOQ Kontraktor & Belanja Nota Gudang untuk Kartu KPI 3
   const contractAndWarehouseTotals = useMemo(() => {
     const paguBoqKontraktor = budgetCategories.reduce((s, b) => s + b.paguAcuanRp, 0);
+    // AUD-64: Serapan kontrak dihitung dari realisasi biaya kontraktor bersih (bukan totalKeluarAktif bruto yg memuat Talangan/Panjar)
+    const realisasiBiayaKontraktorBersih = budgetCategories.reduce((s, b) => s + b.realisasiKasRp, 0);
     const belanjaNotaGudang = (stockMutations || [])
       .filter(
         (m) =>
@@ -403,10 +409,10 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       .reduce((s, m) => s + (Number(m.harga_satuan_beli) || 0) * (Number(m.jumlah) || 0), 0);
     const serapanKontrakPct =
       paguBoqKontraktor > 0
-        ? Math.round((cashSummaryMetrics.totalKeluarAktif / paguBoqKontraktor) * 1000) / 10
+        ? Math.round((realisasiBiayaKontraktorBersih / paguBoqKontraktor) * 1000) / 10
         : 0;
     return { paguBoqKontraktor, belanjaNotaGudang, serapanKontrakPct };
-  }, [budgetCategories, stockMutations, cashSummaryMetrics.totalKeluarAktif, tenantBranding.clientName]);
+  }, [budgetCategories, stockMutations, tenantBranding.clientName]);
 
   // Album Kuitansi & Nota Proyek Terpadu
   const projectAlbumItems = useMemo(

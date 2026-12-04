@@ -92,16 +92,33 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
   const currentItem = currentReel?.items[safeItemIdx] || null;
   const goNextRef = useRef<() => void>(() => {});
   const viewedSentRef = useRef<Set<string>>(new Set());
+  const prevReelIdxRef = useRef<number>(safeReelIdx);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (reelIdx !== safeReelIdx) setReelIdx(safeReelIdx);
   }, [reelIdx, safeReelIdx]);
 
+  // AUD-34: Hanya reset itemIdx saat benar-benar berpindah reel (pertahankan initialSlideIndex saat mount)
   useEffect(() => {
-    setItemIdx(0);
+    if (prevReelIdxRef.current !== safeReelIdx) {
+      prevReelIdxRef.current = safeReelIdx;
+      setItemIdx(0);
+    }
     setProgress(0);
     setShowShareMenu(false);
   }, [safeReelIdx]);
+
+  // AUD-34: Sinkronkan pemutaran elemen <video> dengan status jeda / laci komentar / menu bagikan
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (paused || showComments || showShareMenu) {
+      v.pause();
+    } else {
+      void v.play().catch(() => {});
+    }
+  }, [paused, showComments, showShareMenu, currentItem?.id, resolvedUrl]);
 
   // Jejak "Sudah Dilihat Klien" otomatis saat Klien membuka Reel
   useEffect(() => {
@@ -400,6 +417,7 @@ export const DailyReelPlayerModal: React.FC<DailyReelPlayerModalProps> = ({
             (resolvedUrl ? (
               <div className="relative flex h-full w-full items-center justify-center">
                 <video
+                  ref={videoRef}
                   key={currentItem.id}
                   src={resolvedUrl}
                   autoPlay

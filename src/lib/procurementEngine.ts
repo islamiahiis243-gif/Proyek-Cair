@@ -358,7 +358,8 @@ export function computePoPaymentProgress(
 export function computeProcurementNeeds(
   items: ItemBarang[],
   purchaseOrders: PurchaseOrder[],
-  stockMutations: MutasiBarang[]
+  stockMutations: MutasiBarang[],
+  clientName?: string
 ): ProcurementNeedItem[] {
   const pendingQtyByBoqId = new Map<string, number>();
   const activePoNosByBoqId = new Map<string, Set<string>>();
@@ -398,9 +399,9 @@ export function computeProcurementNeeds(
   const results: ProcurementNeedItem[] = [];
 
   for (const item of items || []) {
-    // Kecualikan pos jasa & material jatah klien / IMK
+    // Kecualikan pos jasa & material jatah klien (multi-tenant dinamis via clientName)
     if (!item.is_stock_item) continue;
-    if (isClientProvidedRemark(item.keterangan)) continue;
+    if (isClientProvidedRemark(item.keterangan, clientName)) continue;
 
     const qtyBoq = Math.max(0, Number(item.target_kebutuhan_total || item.qty_boq || 0));
     if (qtyBoq <= 0) continue;

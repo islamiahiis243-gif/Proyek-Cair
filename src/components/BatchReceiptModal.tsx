@@ -446,7 +446,16 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
             .eq('id', oldMutation.id);
 
           if (updateError) {
-            console.error('Gagal update baris lama:', updateError);
+            // AUD-15: Rollback baris baru agar stok & belanja tidak terhitung ganda secara diam-diam
+            await client
+              .from('inventory_transactions')
+              .update({
+                is_batal: true,
+                status_dokumen: 'BATAL',
+                alasan_batal_ganti: 'Rollback otomatis: gagal menandai baris lama DIGANTI',
+              })
+              .eq('id', newRowId);
+            throw new Error(`Gagal menandai baris lama sebagai DIGANTI (${oldMutation.nama_barang}): ${updateError.message}`);
           }
         }
       }

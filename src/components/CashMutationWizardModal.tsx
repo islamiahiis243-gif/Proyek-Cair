@@ -154,7 +154,8 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
     setUploadingFiles(false);
     setSessionSavedCount(0);
     setLastSavedSummary('');
-  }, [isOpen, defaultType, preselectedCategory, preselectedReceipt, preselectedAmount, preselectedPurpose, user.name, items]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, defaultType, preselectedCategory, preselectedReceipt, preselectedAmount, preselectedPurpose, user.name]);
 
   // Muat daftar toko langganan untuk autocomplete
   useEffect(() => {

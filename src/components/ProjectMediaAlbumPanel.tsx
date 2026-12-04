@@ -1493,10 +1493,21 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                         type="button"
                         disabled={promotingId === post.primaryItem.id}
                         onClick={async () => {
+                          // AUD-16: Promosikan seluruh item dalam kolase (post_group_id) secara serentak
                           setPromotingId(post.primaryItem.id);
-                          const res = await onPromoteToOfficial(post.primaryItem.id);
+                          let lastRes = { success: true, message: 'Postingan dipromosikan ke Reel Resmi.' };
+                          for (const item of post.items) {
+                            const res = await onPromoteToOfficial(item.id);
+                            lastRes = res;
+                            if (!res.success) break;
+                          }
                           setPromotingId(null);
-                          onNotify(res.success ? 'ok' : 'err', res.message);
+                          onNotify(
+                            lastRes.success ? 'ok' : 'err',
+                            lastRes.success && post.items.length > 1
+                              ? `${post.items.length} media dalam postingan berhasil dipromosikan ke Reel Resmi.`
+                              : lastRes.message
+                          );
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300"
                         title="Promosikan postingan ini ke Reel Progres Resmi"

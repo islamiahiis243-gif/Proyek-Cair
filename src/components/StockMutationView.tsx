@@ -1527,11 +1527,14 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     const itemName = isCustomMode ? customItemName.trim() : (currentPhysicalMaterial?.nama_barang || gantiTarget.nama_barang || 'Material');
     const itemSatuan = isCustomMode ? customItemUom.trim() : (currentPhysicalMaterial?.satuan || gantiTarget.satuan || 'Unit');
 
-    let computedStatusHarga: 'NOTA_MENYUSUL' | 'BELUM_DIKETAHUI' | undefined = undefined;
+    let computedStatusHarga: 'TERCATAT' | 'NOTA_MENYUSUL' | 'BELUM_DIKETAHUI' | 'JATAH_KLIEN' | undefined =
+      gantiTarget.status_harga;
     if (gantiIsHargaBelumDiketahui) {
       computedStatusHarga = 'BELUM_DIKETAHUI';
     } else if (gantiIsNotaMenyusul) {
       computedStatusHarga = 'NOTA_MENYUSUL';
+    } else if (gantiHargaSatuan !== '' && Number(gantiHargaSatuan) > 0) {
+      computedStatusHarga = 'TERCATAT';
     }
     const computedHargaBeli = (gantiIsHargaBelumDiketahui || gantiIsNotaMenyusul || gantiHargaSatuan === '')
       ? undefined
@@ -1554,13 +1557,26 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           source_name: sourceName || undefined,
           destination_name: destinationName || undefined,
           recipient_name: pic || undefined,
-          owner_type: ownerType,
+          // AUD-41: Wariskan seluruh metadata relasional & kepemilikan dari gantiTarget
+          owner_type: gantiTarget.owner_type || ownerType,
+          asal_barang: gantiTarget.asal_barang,
           purpose: purpose,
           beban_biaya: bebanBiaya,
           is_custom_item: isCustomMode,
           harga_satuan_beli: computedHargaBeli,
           status_harga: computedStatusHarga,
-          nama_item_aktual: gantiNamaItemAktual.trim() || undefined
+          nama_item_aktual: gantiNamaItemAktual.trim() || undefined,
+          po_id: gantiTarget.po_id || undefined,
+          po_item_id: gantiTarget.po_item_id || undefined,
+          is_non_boq: gantiTarget.is_non_boq,
+          non_boq_billing_type: gantiTarget.non_boq_billing_type || undefined,
+          allocation_group_id: gantiTarget.allocation_group_id || undefined,
+          receipt_id: gantiTarget.receipt_id,
+          lampiran_nota_urls: gantiTarget.lampiran_nota_urls,
+          nama_toko: gantiTarget.nama_toko,
+          toko_kontak: gantiTarget.toko_kontak,
+          tanggal_nota: gantiTarget.tanggal_nota,
+          total_nota_fisik: gantiTarget.total_nota_fisik,
         },
         gantiReason
       );
@@ -1973,9 +1989,21 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
         let mutationsToExport = [...filteredMutations];
         if (config.filterScope.providerScope === 'KONTRAKTOR') {
-          mutationsToExport = mutationsToExport.filter(m => m.owner_type === 'KONTRAKTOR' || !isClientProvidedRemark(m.source_name, tenantBranding.clientName));
+          mutationsToExport = mutationsToExport.filter(
+            (m) =>
+              m.owner_type !== 'IMK' &&
+              m.owner_type !== 'KLIEN' &&
+              m.asal_barang !== 'KLIEN' &&
+              !isClientProvidedRemark(m.source_name, tenantBranding.clientName)
+          );
         } else if (config.filterScope.providerScope === 'KLIEN') {
-          mutationsToExport = mutationsToExport.filter(m => m.owner_type === 'IMK' || m.owner_type === 'KLIEN' || isClientProvidedRemark(m.source_name, tenantBranding.clientName));
+          mutationsToExport = mutationsToExport.filter(
+            (m) =>
+              m.owner_type === 'IMK' ||
+              m.owner_type === 'KLIEN' ||
+              m.asal_barang === 'KLIEN' ||
+              isClientProvidedRemark(m.source_name, tenantBranding.clientName)
+          );
         }
 
         if (config.filterScope.transactionType === 'MASUK') {

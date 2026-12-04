@@ -279,6 +279,12 @@ export const PurchaseOrderWizardModal: React.FC<PurchaseOrderWizardModalProps> =
       if (!(Number(l.qty_pesan) > 0)) return `Kuantitas "${l.nama_barang}" harus lebih dari 0.`;
       if (Number(l.harga_satuan_po) < 0) return `Harga satuan PO "${l.nama_barang}" tidak boleh negatif.`;
     }
+    if (paymentTerms === 'DP_PELUNASAN') {
+      if (!(dpAmountRp > 0)) return 'Nominal Uang Muka (DP) wajib lebih dari Rp 0 untuk skema DP + Pelunasan.';
+      if (dpAmountRp > totals.totalPoRp) {
+        return 'Nominal Uang Muka (DP) tidak boleh melebihi total nilai Surat Pesanan (PO).';
+      }
+    }
     return null;
   };
 
