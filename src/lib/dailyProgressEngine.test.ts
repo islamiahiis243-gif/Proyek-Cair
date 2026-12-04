@@ -18,6 +18,7 @@ import {
   extractLocalDateFromIso,
   generateDailyReportNo,
   getClientRequestStatusLabel,
+  getDailyReportStatusDisplay,
   getLocalDateIso,
   isClientRequestStillOpen,
   suggestNextDayNumber,
@@ -487,4 +488,26 @@ test('13. Sinkronisasi 2-arah Gudang (Barang Keluar) <-> Pos BOQ Kartu 1 tanpa p
   assert.equal(multi?.totalLinked, 2);
   assert.equal(multi?.syncedCount, 1);
   assert.equal(multi?.notYetOutCount, 1);
+});
+
+test('14. getDailyReportStatusDisplay menampilkan pihak yang ditunggu secara jelas di setiap tahap', () => {
+  const issued = getDailyReportStatusDisplay('DITERBITKAN');
+  assert.match(issued.label, /Menunggu Diperiksa/);
+  assert.equal(issued.waitingRole, 'Foreman / Supervisor');
+
+  const checked = getDailyReportStatusDisplay('DIPERIKSA');
+  assert.match(checked.label, /Menunggu Disetujui/);
+  assert.equal(checked.waitingRole, 'Dept. Manager');
+
+  const approved = getDailyReportStatusDisplay('DISETUJUI');
+  assert.match(approved.label, /Menunggu TTE/);
+  assert.equal(approved.waitingRole, 'PM / KTT');
+
+  const final = getDailyReportStatusDisplay('MENGETAHUI');
+  assert.equal(final.label, 'Disahkan (TTE)');
+  assert.equal(final.waitingRole, null);
+
+  const cancelled = getDailyReportStatusDisplay('BATAL');
+  assert.equal(cancelled.label, 'Dibatalkan');
+  assert.equal(cancelled.waitingRole, null);
 });

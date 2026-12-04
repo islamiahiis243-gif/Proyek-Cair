@@ -740,6 +740,61 @@ export function evaluateDailyReportRow(
 }
 
 /**
+ * Mengembalikan label status pengesahan yang jelas dan tidak ambigu untuk seluruh POV,
+ * termasuk pihak/jabatan yang sedang ditunggu pada tahap berjalan.
+ */
+export function getDailyReportStatusDisplay(status: StatusDokumenWorkflow): {
+  label: string;
+  waitingRole: string | null;
+  badgeClass: string;
+} {
+  switch (status) {
+    case 'DITERBITKAN':
+      return {
+        label: 'Menunggu Diperiksa · Foreman/Spv.',
+        waitingRole: 'Foreman / Supervisor',
+        badgeClass:
+          'border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+      };
+    case 'DIPERIKSA':
+      return {
+        label: 'Menunggu Disetujui · Dept. Manager',
+        waitingRole: 'Dept. Manager',
+        badgeClass:
+          'border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+      };
+    case 'DISETUJUI':
+      return {
+        label: 'Menunggu TTE · PM/KTT',
+        waitingRole: 'PM / KTT',
+        badgeClass:
+          'border border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300',
+      };
+    case 'MENGETAHUI':
+      return {
+        label: 'Disahkan (TTE)',
+        waitingRole: null,
+        badgeClass:
+          'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      };
+    case 'BATAL':
+      return {
+        label: 'Dibatalkan',
+        waitingRole: null,
+        badgeClass:
+          'border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+      };
+    default:
+      return {
+        label: status,
+        waitingRole: null,
+        badgeClass:
+          'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      };
+  }
+}
+
+/**
  * Efek Domino Gudang/BOQ:
  * Menyaring otomatis item BOQ Jatah Klien yang masih memiliki sisa belum tiba di gudang,
  * agar Kontraktor dapat memilih langsung saat mengajukan Permohonan Dukungan Klien (Material Jatah Klien).

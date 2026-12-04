@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Plus,
@@ -20,6 +20,7 @@ import {
   ChevronUp,
   ArrowLeft,
   ArrowRight,
+  RefreshCw,
 } from 'lucide-react';
 import {
   DailyClientRequest,
@@ -86,6 +87,7 @@ interface DailyProgressModalProps {
   prefillDate?: string;
   prefillPhotos?: DailyPhotoAttachment[];
   readOnly: boolean;
+  autoCarryOver?: boolean;
   canAssess: boolean;
   items: ItemBarang[];
   physicalMaterials: PhysicalMaterialItem[];
@@ -123,6 +125,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   prefillDate,
   prefillPhotos,
   readOnly,
+  autoCarryOver = false,
   canAssess,
   items,
   physicalMaterials,
@@ -489,7 +492,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         hseStatus: hseData.status_k3,
         clientRequestsCount: clientRequests.filter((x) => x.uraian_permohonan.trim()).length,
       }),
-    [reportDate, branding.projectName, overallStatus, workItems, manpowerTotals.totalWorkers, issuesLogs, hseData.status_k3, clientRequests]
+    [reportDate, branding.projectName, overallStatus, workItems, manpowerTotals.totalWorkers, hasIssueToday, issuesLogs, hseData.status_k3, clientRequests]
   );
 
   const handleDateChange = (nextDate: string) => {
@@ -526,6 +529,14 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
           : 'Tidak ada item tertunda dari laporan kemarin.',
     });
   };
+
+  const autoCarryOverRanRef = useRef(false);
+  useEffect(() => {
+    if (!autoCarryOver || autoCarryOverRanRef.current || editingReport || !latestPrevious) return;
+    autoCarryOverRanRef.current = true;
+    handleApplyCarryOver();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoCarryOver, editingReport, latestPrevious]);
 
   const handlePullLoanedEquipment = () => {
     if (activeLoanedEquipment.length === 0) return;
@@ -2033,7 +2044,24 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
               {/* Ringkasan Eksekutif Otomatis */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200">
-                <div className="mb-1 text-[11px] font-bold text-slate-500">Ringkasan Otomatis</div>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    Ringkasan Otomatis
+                  </span>
+                  {!readOnly &&
+                    executiveSummary.trim() !== '' &&
+                    executiveSummary.trim() !== autoSummaryPreview.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setExecutiveSummary(autoSummaryPreview)}
+                        className="inline-flex items-center gap-1 rounded-md bg-blue-600/15 px-2 py-0.5 text-[10px] font-bold text-blue-700 transition-colors hover:bg-blue-600/25 dark:text-blue-300"
+                        title="Perbarui teks ringkasan mengikuti data pekerjaan, kendala, dan tenaga kerja terkini"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Segarkan Otomatis
+                      </button>
+                    )}
+                </div>
                 {canAssess && !readOnly ? (
                   <textarea
                     rows={2}

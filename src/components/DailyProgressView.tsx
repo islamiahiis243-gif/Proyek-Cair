@@ -21,6 +21,9 @@ import {
   TrendingUp,
   Film,
   Play,
+  MessageCircle,
+  Sparkles,
+  ArrowRightCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -41,6 +44,7 @@ import {
   evaluateDailyReportRow,
   extractDailyMaterialSummary,
   getClientRequestStatusLabel,
+  getDailyReportStatusDisplay,
   getLocalDateIso,
 } from '../lib/dailyProgressEngine';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
@@ -245,6 +249,7 @@ export const DailyProgressView: React.FC = () => {
     photos: DailyPhotoAttachment[];
   } | null>(null);
   const [modalReadOnly, setModalReadOnly] = useState(false);
+  const [modalAutoCarryOver, setModalAutoCarryOver] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [actionDialog, setActionDialog] = useState<
@@ -278,6 +283,34 @@ export const DailyProgressView: React.FC = () => {
     [dailyProgressReports]
   );
 
+  // Smart-Suggestion khusus peran pelaksana (Clerk/Foreman/Spv/PM):
+  // deteksi laporan hari ini, mutasi gudang keluar hari ini, dan tanggal Reel Resmi yang belum dibuatkan laporan.
+  const todayIso = getLocalDateIso();
+  const { reportedDates, hasTodayReport, latestActiveReportId } = useMemo(() => {
+    const active = dailyProgressReports
+      .filter((r) => !r.is_batal)
+      .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''));
+    const dates = new Set(active.map((r) => (r.report_date || '').slice(0, 10)).filter(Boolean));
+    return {
+      reportedDates: dates,
+      hasTodayReport: dates.has(todayIso),
+      latestActiveReportId: active[0]?.id || null,
+    };
+  }, [dailyProgressReports, todayIso]);
+
+  const todayOutgoingCount = useMemo(
+    () => extractDailyMaterialSummary(stockMutations, todayIso, clientLabel).totalKeluarEvents,
+    [stockMutations, todayIso, clientLabel]
+  );
+
+  const unreportedOfficialReels = useMemo(
+    () =>
+      allDailyReels
+        .filter((reel) => reel.channel === 'RESMI' && !reportedDates.has(reel.date))
+        .slice(0, 3),
+    [allDailyReels, reportedDates]
+  );
+
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return dailyProgressReports.filter((r) => {
@@ -306,12 +339,55 @@ export const DailyProgressView: React.FC = () => {
 
   const handleOpenNew = () => {
     setEditingReport(null);
+    setPrefillFromPost(null);
+    setModalAutoCarryOver(false);
     setModalReadOnly(false);
     setModalOpen(true);
   };
 
+  const handleCarryOverToday = () => {
+    setEditingReport(null);
+    setPrefillFromPost({ date: todayIso, photos: [] });
+    setModalAutoCarryOver(true);
+    setModalReadOnly(false);
+    setModalOpen(true);
+  };
+
+  const handleCreateFromReel = (reel: DailyReelGroup) => {
+    const photos: DailyPhotoAttachment[] = reel.items
+      .filter((item) => item.media_type === 'PHOTO')
+      .map((item) => ({
+        id: item.id,
+        url: item.media_url,
+        caption: item.caption || item.file_name || `Dokumentasi ${reel.date}`,
+        area: item.area_zona || tenantBranding.projectName,
+        taken_at: item.created_at,
+      }));
+    setEditingReport(null);
+    setPrefillFromPost({ date: reel.date, photos });
+    setModalAutoCarryOver(false);
+    setModalReadOnly(false);
+    setModalOpen(true);
+  };
+
+  const handleRemindApprovalWa = (report: DailyProgressReport) => {
+    const statusInfo = getDailyReportStatusDisplay(report.status_dokumen);
+    const waiting = statusInfo.waitingRole || 'Atasan Terkait';
+    const text = [
+      `Halo Tim ${tenantBranding.projectName},`,
+      `Mohon bantuan tindak lanjut pengesahan Laporan Progres Harian:`,
+      `• Nomor: ${report.report_no}`,
+      `• Tanggal: ${report.report_date}`,
+      `• Status: ${statusInfo.label} (Mohon tinjauan ${waiting})`,
+      `Terima kasih.`,
+    ].join('\n');
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
+
   const handleOpenDetail = (report: DailyProgressReport, readOnlyMode: boolean) => {
     setEditingReport(report);
+    setPrefillFromPost(null);
+    setModalAutoCarryOver(false);
     setModalReadOnly(readOnlyMode || isViewer || Boolean(report.is_batal));
     setModalOpen(true);
   };
@@ -771,6 +847,16 @@ export const DailyProgressView: React.FC = () => {
               <option value="APPROVED">Sudah Disahkan (TTE)</option>
               <option value="BATAL">Arsip Dibatalkan</option>
             </select>
+            {canCreate && (
+              <button
+                type="button"
+                onClick={handleOpenNew}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Laporan Baru
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -778,6 +864,59 @@ export const DailyProgressView: React.FC = () => {
       {/* TAB 1: LIST OF DAILY PROGRESS REPORTS */}
       {activeTab === 'REPORTS' && (
         <div className="space-y-3">
+          {/* Smart-Suggestion Harian Pelaksana: Tanggal Reel Resmi belum dilaporkan & kesiapan hari ini */}
+          {canCreate && (!hasTodayReport || unreportedOfficialReels.length > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-blue-500/25 bg-gradient-to-r from-blue-50/80 via-indigo-50/60 to-sky-50/70 px-4 py-3 dark:border-blue-500/30 dark:from-blue-950/35 dark:via-indigo-950/25 dark:to-sky-950/30">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
+                <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                  <Sparkles className="h-3 w-3" />
+                  Saran Cepat
+                </span>
+                {!hasTodayReport ? (
+                  <span>
+                    Laporan hari ini (<strong>{todayIso}</strong>) belum dibuat
+                    {todayOutgoingCount > 0 ? (
+                      <>
+                        {' '}· <strong className="text-emerald-700 dark:text-emerald-300">{todayOutgoingCount} mutasi gudang keluar</strong> siap ditarik otomatis.
+                      </>
+                    ) : (
+                      '.'
+                    )}
+                  </span>
+                ) : (
+                  <span>
+                    Ada dokumentasi <strong>Reel Resmi</strong> yang belum dibuatkan Laporan Hariannya:
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {unreportedOfficialReels.map((reel) => (
+                  <button
+                    key={reel.key}
+                    type="button"
+                    onClick={() => handleCreateFromReel(reel)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-500/25 dark:text-emerald-200"
+                    title={`Buat Laporan Harian tanggal ${reel.date} dan tarik otomatis ${reel.items.length} media Reel Resmi`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Laporan {reel.date} ({reel.items.length} media)
+                  </button>
+                ))}
+                {!hasTodayReport &&
+                  !unreportedOfficialReels.some((r) => r.date === todayIso) && (
+                    <button
+                      type="button"
+                      onClick={latestActiveReportId ? handleCarryOverToday : handleOpenNew}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs transition-colors hover:bg-blue-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {latestActiveReportId ? 'Buat & Teruskan Hari Ini' : 'Buat Laporan Hari Ini'}
+                    </button>
+                  )}
+              </div>
+            </div>
+          )}
           {filteredReports.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
               <ClipboardCheck className="mx-auto h-10 w-10 text-slate-400" />
@@ -800,12 +939,23 @@ export const DailyProgressView: React.FC = () => {
           ) : (
             filteredReports.map((report) => {
               const overall = OVERALL_STATUS_META[report.overall_status] || OVERALL_STATUS_META.LANCAR;
+              const statusDisplay = getDailyReportStatusDisplay(report.status_dokumen);
               const smart = evaluateDailyReportRow(report, activeRole, rolePermissions);
               const mp = computeManpowerTotals(report);
               const matSummary = extractDailyMaterialSummary(stockMutations, report.report_date, clientLabel);
               const openReqs = (report.client_requests || []).filter(
                 (x) => x.status === 'DIAJUKAN' || x.status === 'DIPROSES'
               ).length;
+              const isPendingApproval =
+                !report.is_batal &&
+                report.status_dokumen !== 'MENGETAHUI' &&
+                report.status_dokumen !== 'BATAL' &&
+                report.status_dokumen !== 'DIGANTI';
+              const canCarryOverThis =
+                canCreate &&
+                !hasTodayReport &&
+                report.id === latestActiveReportId &&
+                report.report_date !== todayIso;
 
               const smartBtnClass =
                 smart.tone === 'amber'
@@ -836,8 +986,8 @@ export const DailyProgressView: React.FC = () => {
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${overall.badgeClass}`}>
                           {overall.shortLabel}
                         </span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                          {report.status_dokumen}
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusDisplay.badgeClass}`}>
+                          {statusDisplay.label}
                         </span>
                         {report.client_acknowledged_by && (
                           <span className="rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
@@ -893,7 +1043,7 @@ export const DailyProgressView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Smart Action & Secondary Buttons */}
+                    {/* Smart Action & Secondary Buttons (Dikonsolidasikan tanpa duplikasi tombol) */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
@@ -904,40 +1054,70 @@ export const DailyProgressView: React.FC = () => {
                       >
                         {smart.label}
                       </button>
-                      <button
-                        type="button"
-                        disabled={busyId === report.id}
-                        onClick={() => handleDownloadPdf(report)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                        title="Unduh PDF Resmi"
-                      >
-                        <FileDown className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenDetail(report, true)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                        title="Lihat Detail"
-                      >
-                        <Eye className="h-4 w-4" />
-                      </button>
-                      {!isViewer && !report.is_batal && report.status_dokumen !== 'MENGETAHUI' && (
+                      {smart.type !== 'DETAIL' && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDetail(report, true)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                          title="Lihat Detail Laporan"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          Detail
+                        </button>
+                      )}
+                      {smart.type !== 'UNDUH_PDF' && (
+                        <button
+                          type="button"
+                          disabled={busyId === report.id}
+                          onClick={() => handleDownloadPdf(report)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                          title="Unduh PDF Resmi"
+                        >
+                          <FileDown className="h-3.5 w-3.5" />
+                          PDF
+                        </button>
+                      )}
+                      {!isViewer && isPendingApproval && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemindApprovalWa(report)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                          title={`Kirim pengingat WhatsApp ke ${statusDisplay.waitingRole || 'atasan terkait'}`}
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Ingatkan WA
+                        </button>
+                      )}
+                      {canCarryOverThis && (
+                        <button
+                          type="button"
+                          onClick={handleCarryOverToday}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+                          title="Buat laporan hari ini dengan menarik pekerjaan tertunda & rencana kerja dari laporan ini"
+                        >
+                          <ArrowRightCircle className="h-3.5 w-3.5" />
+                          Teruskan Hari Ini
+                        </button>
+                      )}
+                      {!isViewer && isPendingApproval && (
                         <>
                           <button
                             type="button"
                             onClick={() => handleOpenDetail(report, false)}
-                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                            title="Ubah Laporan"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                            title="Ubah isi laporan sebelum disahkan"
                           >
-                            <Edit3 className="h-4 w-4" />
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Ubah
                           </button>
                           <button
                             type="button"
                             onClick={() => handleVoid(report)}
-                            className="rounded-lg border border-rose-500/20 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
                             title="Batalkan Laporan (Arsip Audit)"
                           >
-                            <Ban className="h-4 w-4" />
+                            <Ban className="h-3.5 w-3.5" />
+                            Batal
                           </button>
                         </>
                       )}
@@ -1476,6 +1656,7 @@ export const DailyProgressView: React.FC = () => {
           prefillDate={prefillFromPost?.date}
           prefillPhotos={prefillFromPost?.photos}
           readOnly={modalReadOnly}
+          autoCarryOver={modalAutoCarryOver}
           canAssess={!isViewer && activeRole !== 'Clerk'}
           items={items}
           physicalMaterials={physicalMaterials}
@@ -1486,6 +1667,7 @@ export const DailyProgressView: React.FC = () => {
           onClose={() => {
             setModalOpen(false);
             setPrefillFromPost(null);
+            setModalAutoCarryOver(false);
           }}
           onAddManualWeatherLog={!isViewer ? addManualWeatherLog : undefined}
           onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
