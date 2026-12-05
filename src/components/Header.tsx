@@ -360,11 +360,11 @@ export const Header: React.FC = () => {
           ...(pendingDailyProgressApprovalCount > 0
             ? [
                 {
-                  id: 'op-daily-progress-approval',
-                  title: `${pendingDailyProgressApprovalCount} Laporan Progres Harian Menunggu Pengesahan`,
-                  message: 'Tinjau dan sahkan laporan harian pada modul Laporan Progres Harian.',
+                  id: 'op-daily-progress-dispute',
+                  title: `${pendingDailyProgressApprovalCount} Sub-Divisi Memiliki Selisih Pandang dengan Klien`,
+                  message: 'Tinjau perbandingan capaian Kontraktor vs penilaian Klien di Kurva "S" & Laporan Harian.',
                   tone: 'amber' as const,
-                  actionLabel: 'Buka Laporan Harian',
+                  actionLabel: 'Buka Kurva S',
                   onClick: () => {
                     setCurrentView('daily-progress');
                     setNotifOpen(false);

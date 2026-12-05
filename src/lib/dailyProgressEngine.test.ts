@@ -19,6 +19,7 @@ import {
   generateDailyReportNo,
   getClientRequestStatusLabel,
   getDailyReportStatusDisplay,
+  getDirectDailyReportBadge,
   getLocalDateIso,
   isClientRequestStillOpen,
   suggestNextDayNumber,
@@ -524,4 +525,41 @@ test('14. getDailyReportStatusDisplay menampilkan pihak yang ditunggu secara jel
   const cancelled = getDailyReportStatusDisplay('BATAL');
   assert.equal(cancelled.label, 'Dibatalkan');
   assert.equal(cancelled.waitingRole, null);
+});
+
+test('15. getDirectDailyReportBadge menampilkan status berlaku langsung, koreksi atasan, dan kesepakatan/estimasi klien', () => {
+  const fresh = makeReport({ status_dokumen: 'DITERBITKAN' });
+  assert.equal(getDirectDailyReportBadge(fresh, 'PT IMK').label, 'Aktif · Berlaku Langsung');
+
+  const corrected = makeReport({
+    review_meta: {
+      author_role: 'Clerk',
+      author_rank: 1,
+      corrected_by_role: 'Spv.',
+      corrected_by_rank: 3,
+      correction_note: 'Penyesuaian volume pasangan batako',
+    },
+  });
+  const corrBadge = getDirectDailyReportBadge(corrected, 'PT IMK');
+  assert.equal(corrBadge.label, 'Aktif · Dikoreksi Spv.');
+  assert.equal(corrBadge.subHint, 'Penyesuaian volume pasangan batako');
+
+  const agreed = makeReport({
+    review_meta: {
+      client_review_status: 'SEPAKAT',
+    },
+    client_acknowledged_by: 'Bpk. Hendra (PT IMK)',
+  });
+  assert.equal(getDirectDailyReportBadge(agreed, 'PT IMK').label, 'Disepakati PT IMK');
+
+  const disputed = makeReport({
+    review_meta: {
+      client_review_status: 'BEDA_PANDANG',
+      client_estimated_cum_pct: 22.5,
+      client_review_note: 'Finishing plesteran sisi timur belum selesai',
+    },
+  });
+  const dispBadge = getDirectDailyReportBadge(disputed, 'PT IMK');
+  assert.equal(dispBadge.label, 'Catatan PT IMK (22.5%)');
+  assert.equal(dispBadge.subHint, 'Finishing plesteran sisi timur belum selesai');
 });

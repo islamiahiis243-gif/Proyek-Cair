@@ -569,6 +569,8 @@ export interface DailyWbsProgressSnapshot {
   weight_pct: number;
   actual_pct: number; // 0..100
   weighted_pct: number; // (actual_pct / 100) * weight_pct
+  client_estimate_pct?: number | null;
+  client_estimate_note?: string | null;
 }
 
 export interface ProjectScheduleWeek {
@@ -588,9 +590,16 @@ export interface ProjectScheduleItem {
   start_week: number; // 1..N
   end_week: number; // 1..N
   is_time_based?: boolean; // True untuk Manpower / Operasional berbasis hari kalender
-  actual_pct: number; // 0..100 progres fisik terkini dikonfirmasi Supervisor/PM
+  actual_pct: number; // 0..100 progres fisik terkini
   actual_updated_at?: string;
   actual_updated_by?: string;
+  locked_by_role?: ImpersonateRole;
+  locked_by_rank?: number;
+  correction_note?: string;
+  client_estimate_pct?: number | null;
+  client_estimate_note?: string | null;
+  client_estimated_by?: string | null;
+  client_estimated_at?: string | null;
 }
 
 export interface ProjectSchedule {
@@ -713,6 +722,22 @@ export interface P2pResourceListing {
   created_at?: string;
 }
 
+export interface DailyReportReviewMeta {
+  author_role?: ImpersonateRole;
+  author_rank?: number;
+  corrected_by_role?: ImpersonateRole;
+  corrected_by_rank?: number;
+  corrected_by_name?: string;
+  corrected_at?: string;
+  correction_note?: string;
+  client_review_status?: 'SEPAKAT' | 'BEDA_PANDANG';
+  client_review_note?: string | null;
+  client_wbs_estimates?: Record<string, { pct: number; note?: string }>;
+  client_estimated_cum_pct?: number | null;
+  client_reviewed_by?: string;
+  client_reviewed_at?: string;
+}
+
 export interface DailyProgressReport {
   id: string;
   workspace_id?: string;
@@ -735,6 +760,7 @@ export interface DailyProgressReport {
   planned_cum_pct?: number | null;
   actual_cum_pct?: number | null;
   wbs_progress?: DailyWbsProgressSnapshot[];
+  review_meta?: DailyReportReviewMeta;
   status_dokumen: StatusDokumenWorkflow;
   created_by?: string;
   created_by_name?: string;

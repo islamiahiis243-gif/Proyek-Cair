@@ -1185,3 +1185,59 @@ export function buildAutoExecutiveSummary(params: {
 
   return parts.join(' ');
 }
+
+export interface DirectDailyReportBadge {
+  label: string;
+  badgeClass: string;
+  subHint?: string | null;
+}
+
+/**
+ * Menampilkan status langsung berlaku (tanpa antrean persetujuan berantai)
+ * beserta informasi Koreksi Atasan & Kesepakatan / Estimasi Klien.
+ */
+export function getDirectDailyReportBadge(
+  report: DailyProgressReport,
+  clientName?: string
+): DirectDailyReportBadge {
+  const cLabel = (clientName || 'Klien').trim();
+  if (report.is_batal || report.status_dokumen === 'BATAL') {
+    return {
+      label: 'Dibatalkan',
+      badgeClass: 'border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+    };
+  }
+
+  if (report.review_meta?.client_review_status === 'BEDA_PANDANG') {
+    const est =
+      typeof report.review_meta.client_estimated_cum_pct === 'number'
+        ? ` (${report.review_meta.client_estimated_cum_pct.toFixed(1)}%)`
+        : '';
+    return {
+      label: `Catatan ${cLabel}${est}`,
+      badgeClass: 'border border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300',
+      subHint: report.review_meta.client_review_note || `Terdapat penilaian pembanding dari ${cLabel}`,
+    };
+  }
+
+  if (report.review_meta?.client_review_status === 'SEPAKAT' || report.client_acknowledged_by) {
+    return {
+      label: `Disepakati ${cLabel}`,
+      badgeClass: 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+      subHint: report.client_acknowledged_by ? `Oleh ${report.client_acknowledged_by}` : null,
+    };
+  }
+
+  if (report.review_meta?.corrected_by_role) {
+    return {
+      label: `Aktif · Dikoreksi ${report.review_meta.corrected_by_role}`,
+      badgeClass: 'border border-indigo-500/35 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+      subHint: report.review_meta.correction_note || null,
+    };
+  }
+
+  return {
+    label: 'Aktif · Berlaku Langsung',
+    badgeClass: 'border border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300',
+  };
+}

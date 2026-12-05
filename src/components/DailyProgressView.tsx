@@ -8,7 +8,6 @@ import {
   Users,
   Send,
   CheckCircle2,
-  Clock,
   AlertTriangle,
   Eye,
   Edit3,
@@ -21,13 +20,15 @@ import {
   TrendingUp,
   Film,
   Play,
-  MessageCircle,
   Sparkles,
   ArrowRightCircle,
+  Scale,
+  Lock,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
+  DailyClientRequestCategory,
   DailyClientRequestStatus,
   DailyPhotoAttachment,
   DailyProgressReport,
@@ -38,14 +39,15 @@ import {
   CLIENT_COMMENT_QUICK_TEMPLATES,
   CLIENT_REQUEST_CATEGORY_LABEL,
   OVERALL_STATUS_META,
+  PTW_PERMIT_TYPES,
   WEATHER_CONDITION_LABEL,
   checkClientRequestMaterialArrived,
   collectOpenClientRequests,
   computeManpowerTotals,
-  evaluateDailyReportRow,
+  extractClientSuppliedShortageItems,
   extractDailyMaterialSummary,
   getClientRequestStatusLabel,
-  getDailyReportStatusDisplay,
+  getDirectDailyReportBadge,
   getLocalDateIso,
   isClientRequestStillOpen,
 } from '../lib/dailyProgressEngine';
@@ -62,7 +64,9 @@ import {
 } from '../lib/projectMediaEngine';
 import {
   computeDailyReportScheduleSyncPreview,
+  evaluateContractorClientMitigation,
   evaluateLookAheadMaterialAlerts,
+  evaluateReportCorrectionAccess,
   evaluateScheduleProgress,
   type DailyReportScheduleSyncPreview,
 } from '../lib/scheduleEngine';
@@ -84,9 +88,9 @@ export const DailyProgressView: React.FC = () => {
     promoteNonBoqToAddendum,
     dailyProgressKpi,
     saveDailyProgressReport,
-    advanceDailyProgressWorkflow,
     updateDailyClientRequestStatus,
-    acknowledgeDailyProgressReport,
+    submitClientProgressReview,
+    createStandaloneClientRequest,
     batalDailyProgressReport,
     startRainWeatherLog,
     stopRainWeatherLog,
@@ -257,7 +261,7 @@ export const DailyProgressView: React.FC = () => {
     return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
   }, [rainElapsedSec]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'BATAL'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DISPUTED' | 'CORRECTED' | 'AGREED' | 'BATAL'>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingReport, setEditingReport] = useState<DailyProgressReport | null>(null);
   const [prefillFromPost, setPrefillFromPost] = useState<{
@@ -266,8 +270,21 @@ export const DailyProgressView: React.FC = () => {
   } | null>(null);
   const [modalReadOnly, setModalReadOnly] = useState(false);
   const [modalAutoCarryOver, setModalAutoCarryOver] = useState(false);
+  const [modalClientReviewMode, setModalClientReviewMode] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // State pengajuan permohonan dukungan klien berdiri sendiri (2-arah kapan saja tanpa harus buka wizard penuh)
+  const [showNewClientReqForm, setShowNewClientReqForm] = useState(false);
+  const [reqDate, setReqDate] = useState(() => getLocalDateIso());
+  const [reqCategory, setReqCategory] = useState<DailyClientRequestCategory>('MATERIAL_JATAH_KLIEN');
+  const [reqPriority, setReqPriority] = useState<'NORMAL' | 'MENDESAK'>('NORMAL');
+  const [reqBoqItemId, setReqBoqItemId] = useState('');
+  const [reqPtwType, setReqPtwType] = useState<string>(PTW_PERMIT_TYPES[0]);
+  const [reqTitle, setReqTitle] = useState('');
+  const [reqSpec, setReqSpec] = useState('');
+  const [reqTargetDate, setReqTargetDate] = useState(() => getLocalDateIso());
+  const [reqReturnDate, setReqReturnDate] = useState('');
   const [actionDialog, setActionDialog] = useState<
     | null
     | { kind: 'VOID'; report: DailyProgressReport; input: string }
@@ -285,13 +302,15 @@ export const DailyProgressView: React.FC = () => {
   useEffect(() => {
     setModalOpen(false);
     setEditingReport(null);
+    setModalClientReviewMode(false);
+    setShowNewClientReqForm(false);
     setActionDialog(null);
     setSearchQuery('');
     setStatusFilter('ALL');
   }, [activeProjectId, activeRole]);
 
   const isViewer = activeRole === 'Viewer/Pengamat';
-  const canCreate = !isViewer && (rolePermissions.canIssue || activeRole === 'Clerk' || activeRole === 'Foreman' || activeRole === 'Spv.');
+  const canCreate = !isViewer;
   const clientLabel = (tenantBranding.clientName || 'Klien').trim();
 
   const openClientRequests = useMemo(
@@ -299,17 +318,30 @@ export const DailyProgressView: React.FC = () => {
     [dailyProgressReports]
   );
 
+  const clientSuppliedShortages = useMemo(
+    () => extractClientSuppliedShortageItems(items, physicalMaterials, clientLabel),
+    [items, physicalMaterials, clientLabel]
+  );
+
+  const scheduleMitigation = useMemo(
+    () => evaluateContractorClientMitigation(projectSchedule),
+    [projectSchedule]
+  );
+
   // Smart-Suggestion khusus peran pelaksana (Clerk/Foreman/Spv/PM):
   // deteksi laporan hari ini, mutasi gudang keluar hari ini, dan tanggal Reel Resmi yang belum dibuatkan laporan.
   const todayIso = getLocalDateIso();
-  const { reportedDates, hasTodayReport, latestActiveReportId } = useMemo(() => {
+  const { reportedDates, hasTodayReport, todayActiveReport, latestActiveReport, latestActiveReportId } = useMemo(() => {
     const active = dailyProgressReports
       .filter((r) => !r.is_batal)
       .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''));
     const dates = new Set(active.map((r) => (r.report_date || '').slice(0, 10)).filter(Boolean));
+    const todayRep = active.find((r) => (r.report_date || '').slice(0, 10) === todayIso) || null;
     return {
       reportedDates: dates,
       hasTodayReport: dates.has(todayIso),
+      todayActiveReport: todayRep,
+      latestActiveReport: active[0] || null,
       latestActiveReportId: active[0]?.id || null,
     };
   }, [dailyProgressReports, todayIso]);
@@ -334,8 +366,19 @@ export const DailyProgressView: React.FC = () => {
         if (!r.is_batal) return false;
       } else {
         if (r.is_batal) return false;
-        if (statusFilter === 'PENDING' && r.status_dokumen === 'MENGETAHUI') return false;
-        if (statusFilter === 'APPROVED' && r.status_dokumen !== 'MENGETAHUI') return false;
+        if (statusFilter === 'DISPUTED' && r.review_meta?.client_review_status !== 'BEDA_PANDANG') {
+          return false;
+        }
+        if (statusFilter === 'CORRECTED' && !r.review_meta?.corrected_by_role) {
+          return false;
+        }
+        if (
+          statusFilter === 'AGREED' &&
+          r.review_meta?.client_review_status !== 'SEPAKAT' &&
+          !r.client_acknowledged_by
+        ) {
+          return false;
+        }
       }
       if (!q) return true;
       return (
@@ -357,14 +400,30 @@ export const DailyProgressView: React.FC = () => {
     setEditingReport(null);
     setPrefillFromPost(null);
     setModalAutoCarryOver(false);
+    setModalClientReviewMode(false);
     setModalReadOnly(false);
     setModalOpen(true);
+  };
+
+  const handleOpenSmartToday = () => {
+    if (todayActiveReport) {
+      const access = evaluateReportCorrectionAccess(activeRole, todayActiveReport);
+      setEditingReport(todayActiveReport);
+      setPrefillFromPost(null);
+      setModalAutoCarryOver(false);
+      setModalClientReviewMode(isViewer);
+      setModalReadOnly(!access.canEdit || isViewer);
+      setModalOpen(true);
+      return;
+    }
+    handleOpenNew();
   };
 
   const handleCarryOverToday = () => {
     setEditingReport(null);
     setPrefillFromPost({ date: todayIso, photos: [] });
     setModalAutoCarryOver(true);
+    setModalClientReviewMode(false);
     setModalReadOnly(false);
     setModalOpen(true);
   };
@@ -382,28 +441,20 @@ export const DailyProgressView: React.FC = () => {
     setEditingReport(null);
     setPrefillFromPost({ date: reel.date, photos });
     setModalAutoCarryOver(false);
+    setModalClientReviewMode(false);
     setModalReadOnly(false);
     setModalOpen(true);
   };
 
-  const handleRemindApprovalWa = (report: DailyProgressReport) => {
-    const statusInfo = getDailyReportStatusDisplay(report.status_dokumen);
-    const waiting = statusInfo.waitingRole || 'Atasan Terkait';
-    const text = [
-      `Halo Tim ${tenantBranding.projectName},`,
-      `Mohon bantuan tindak lanjut pengesahan Laporan Progres Harian:`,
-      `• Nomor: ${report.report_no}`,
-      `• Tanggal: ${report.report_date}`,
-      `• Status: ${statusInfo.label} (Mohon tinjauan ${waiting})`,
-      `Terima kasih.`,
-    ].join('\n');
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
-  };
-
-  const handleOpenDetail = (report: DailyProgressReport, readOnlyMode: boolean) => {
+  const handleOpenDetail = (
+    report: DailyProgressReport,
+    readOnlyMode: boolean,
+    clientReviewMode = false
+  ) => {
     setEditingReport(report);
     setPrefillFromPost(null);
     setModalAutoCarryOver(false);
+    setModalClientReviewMode(clientReviewMode);
     setModalReadOnly(readOnlyMode || isViewer || Boolean(report.is_batal));
     setModalOpen(true);
   };
@@ -424,28 +475,46 @@ export const DailyProgressView: React.FC = () => {
     }
   };
 
-  const handleSmartAction = async (report: DailyProgressReport) => {
-    const action = evaluateDailyReportRow(report, activeRole, rolePermissions);
-    if (action.type === 'UNDUH_PDF') {
-      await handleDownloadPdf(report);
+  const handleQuickClientAgree = async (report: DailyProgressReport) => {
+    setBusyId(report.id);
+    const res = await submitClientProgressReview({
+      reportId: report.id,
+      status: 'SEPAKAT',
+    });
+    setBusyId(null);
+    showToast(res.success ? 'ok' : 'err', res.message);
+  };
+
+  const handleSubmitStandaloneClientReq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reqTitle.trim()) {
+      showToast('err', 'Uraian permohonan dukungan ke Klien wajib diisi.');
       return;
     }
-    if (action.type === 'AKUI_KLIEN') {
-      setBusyId(report.id);
-      const res = await acknowledgeDailyProgressReport(report.id);
-      setBusyId(null);
-      showToast(res.success ? 'ok' : 'err', res.message);
-      return;
-    }
-    if (action.type === 'DETAIL') {
-      handleOpenDetail(report, true);
-      return;
-    }
-    if (action.nextStatus) {
-      setBusyId(report.id);
-      const res = await advanceDailyProgressWorkflow(report.id, action.nextStatus);
-      setBusyId(null);
-      showToast(res.success ? 'ok' : 'err', res.message);
+    setBusyId('new-client-req');
+    const res = await createStandaloneClientRequest(
+      {
+        id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kategori: reqCategory,
+        uraian_permohonan: reqTitle.trim(),
+        spesifikasi_jumlah: reqSpec.trim() || undefined,
+        prioritas: reqPriority,
+        kebutuhan_tanggal: reqTargetDate || undefined,
+        tanggal_rencana_kembali:
+          reqCategory === 'PEMINJAMAN_ALAT' && reqReturnDate ? reqReturnDate : undefined,
+        jenis_izin_ptw: reqCategory === 'IZIN_KERJA_PTW' ? reqPtwType : undefined,
+        boq_item_id: reqCategory === 'MATERIAL_JATAH_KLIEN' && reqBoqItemId ? reqBoqItemId : null,
+        status: 'DIAJUKAN',
+      },
+      reqDate
+    );
+    setBusyId(null);
+    showToast(res.success ? 'ok' : 'err', res.message);
+    if (res.success) {
+      setReqTitle('');
+      setReqSpec('');
+      setReqBoqItemId('');
+      setShowNewClientReqForm(false);
     }
   };
 
@@ -453,7 +522,7 @@ export const DailyProgressView: React.FC = () => {
     setActionDialog({ kind: 'VOID', report, input: '' });
   };
 
-  const canSyncSchedule = !isViewer && activeRole !== 'Clerk';
+  const canSyncSchedule = !isViewer;
 
   const handleSyncReportToSchedule = async (
     report: DailyProgressReport,
@@ -581,7 +650,20 @@ export const DailyProgressView: React.FC = () => {
           </p>
         </div>
 
-        {!isViewer && (
+        {isViewer ? (
+          latestActiveReport && (
+            <button
+              type="button"
+              onClick={() => handleOpenDetail(todayActiveReport || latestActiveReport, true, true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-purple-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-purple-700"
+            >
+              <Scale className="h-4 w-4" />
+              {todayActiveReport
+                ? 'Tinjau / Sepakati Laporan Hari Ini'
+                : `Tinjau Laporan Terbaru (${latestActiveReport.report_date})`}
+            </button>
+          )
+        ) : (
           <div className="flex flex-wrap items-center gap-2">
             {/* Stopwatch Hujan Real-Time 1-Klik (Tersedia untuk seluruh peran Kontraktor non-Viewer) */}
             {ongoingRainLog ? (
@@ -620,16 +702,48 @@ export const DailyProgressView: React.FC = () => {
               </button>
             )}
 
-            {canCreate && (
-              <button
-                type="button"
-                onClick={handleOpenNew}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
-              >
-                <Plus className="h-4 w-4" />
-                Buat Laporan Hari Ini
-              </button>
-            )}
+            {canCreate && (() => {
+              if (!todayActiveReport) {
+                return (
+                  <button
+                    type="button"
+                    onClick={handleOpenNew}
+                    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Buat Laporan Hari Ini
+                  </button>
+                );
+              }
+              const todayAcc = evaluateReportCorrectionAccess(activeRole, todayActiveReport);
+              if (todayAcc.canEdit) {
+                return (
+                  <button
+                    type="button"
+                    onClick={handleOpenSmartToday}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm ${
+                      todayAcc.isHigherCorrection
+                        ? 'bg-indigo-600 hover:bg-indigo-700'
+                        : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
+                  >
+                    <Edit3 className="h-4 w-4" />
+                    {todayAcc.isHigherCorrection ? 'Koreksi Laporan Hari Ini' : 'Perbarui Laporan Hari Ini'}
+                  </button>
+                );
+              }
+              return (
+                <button
+                  type="button"
+                  onClick={handleOpenSmartToday}
+                  title={todayAcc.lockedReason}
+                  className="inline-flex items-center gap-2 rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-slate-800"
+                >
+                  <Lock className="h-4 w-4" />
+                  Lihat Laporan Hari Ini (Dikunci {todayAcc.lockedByRole})
+                </button>
+              );
+            })()}
           </div>
         )}
       </div>
@@ -663,14 +777,27 @@ export const DailyProgressView: React.FC = () => {
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Menunggu Pengesahan</span>
-            <Clock className="h-4 w-4 text-amber-500" />
+            <span>Zona Sepakat Progres</span>
+            <Scale className="h-4 w-4 text-purple-500" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
-            {dailyProgressKpi.pendingApprovalCount}
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-slate-900 dark:text-white">
+              {scheduleMitigation.hasAnyClientReview
+                ? `${scheduleMitigation.agreedSafeCumPct.toFixed(1)}%`
+                : feedScheduleEval
+                ? `${feedScheduleEval.actualCumPct.toFixed(1)}%`
+                : `${dailyProgressKpi.totalReports} Dok`}
+            </span>
+            {scheduleMitigation.disputedItems.length > 0 && (
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                {scheduleMitigation.disputedItems.length} Beda Pandang
+              </span>
+            )}
           </div>
           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            Alur berantai hingga TTE QR resmi
+            {scheduleMitigation.hasAnyClientReview
+              ? `Kontraktor ${scheduleMitigation.contractorCumPct.toFixed(1)}% · ${clientLabel} ${scheduleMitigation.clientCumPct.toFixed(1)}%`
+              : 'Berlaku langsung ke Kurva "S" & Koreksi Atasan'}
           </p>
         </div>
 
@@ -920,8 +1047,9 @@ export const DailyProgressView: React.FC = () => {
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             >
               <option value="ALL">Semua Aktif</option>
-              <option value="PENDING">Menunggu Pengesahan</option>
-              <option value="APPROVED">Sudah Disahkan (TTE)</option>
+              <option value="DISPUTED">Ada Catatan / Selisih {clientLabel}</option>
+              <option value="CORRECTED">Dikoreksi Atasan</option>
+              <option value="AGREED">Disepakati {clientLabel}</option>
               <option value="BATAL">Arsip Dibatalkan</option>
             </select>
             {canCreate && (
@@ -931,7 +1059,7 @@ export const DailyProgressView: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-700"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Laporan Baru
+                {hasTodayReport ? 'Pilih Tanggal Lain' : 'Laporan Baru'}
               </button>
             )}
           </div>
@@ -1016,37 +1144,22 @@ export const DailyProgressView: React.FC = () => {
           ) : (
             filteredReports.map((report) => {
               const overall = OVERALL_STATUS_META[report.overall_status] || OVERALL_STATUS_META.LANCAR;
-              const statusDisplay = getDailyReportStatusDisplay(report.status_dokumen);
-              const smart = evaluateDailyReportRow(report, activeRole, rolePermissions);
+              const directBadge = getDirectDailyReportBadge(report, clientLabel);
+              const corrAccess = evaluateReportCorrectionAccess(activeRole, report);
               const mp = computeManpowerTotals(report);
               const matSummary = extractDailyMaterialSummary(stockMutations, report.report_date, clientLabel);
               const openReqs = (report.client_requests || []).filter((x) =>
                 isClientRequestStillOpen(x)
               ).length;
-              const isPendingApproval =
-                !report.is_batal &&
-                report.status_dokumen !== 'MENGETAHUI' &&
-                report.status_dokumen !== 'BATAL' &&
-                report.status_dokumen !== 'DIGANTI';
               const canCarryOverThis =
                 canCreate &&
                 !hasTodayReport &&
                 report.id === latestActiveReportId &&
                 report.report_date !== todayIso;
-              const scheduleSyncPreview = canSyncSchedule
-                ? computeDailyReportScheduleSyncPreview(report, projectSchedule, items)
-                : null;
-
-              const smartBtnClass =
-                smart.tone === 'amber'
-                  ? 'bg-amber-600 text-white hover:bg-amber-700'
-                  : smart.tone === 'indigo'
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                  : smart.tone === 'purple'
-                  ? 'bg-purple-600 text-white hover:bg-purple-700'
-                  : smart.tone === 'emerald'
-                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                  : 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700';
+              const scheduleSyncPreview =
+                !report.is_batal && canSyncSchedule
+                  ? computeDailyReportScheduleSyncPreview(report, projectSchedule, items)
+                  : null;
 
               return (
                 <div
@@ -1066,12 +1179,17 @@ export const DailyProgressView: React.FC = () => {
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${overall.badgeClass}`}>
                           {overall.shortLabel}
                         </span>
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusDisplay.badgeClass}`}>
-                          {statusDisplay.label}
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${directBadge.badgeClass}`}>
+                          {directBadge.label}
                         </span>
-                        {report.client_acknowledged_by && (
-                          <span className="rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
-                            Diketahui Klien
+                        {typeof report.actual_cum_pct === 'number' && (
+                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            Fisik {report.actual_cum_pct.toFixed(1)}%
+                          </span>
+                        )}
+                        {typeof report.review_meta?.client_estimated_cum_pct === 'number' && (
+                          <span className="rounded-full bg-purple-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                            {clientLabel} {report.review_meta.client_estimated_cum_pct.toFixed(1)}%
                           </span>
                         )}
                       </div>
@@ -1079,6 +1197,12 @@ export const DailyProgressView: React.FC = () => {
                       <p className="text-xs text-slate-700 dark:text-slate-300">
                         {report.executive_summary || 'Belum ada ringkasan eksekutif.'}
                       </p>
+
+                      {directBadge.subHint && (
+                        <p className="rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                          {directBadge.subHint}
+                        </p>
+                      )}
 
                       {/* Chips Ringkasan Lintas Modul */}
                       <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1123,95 +1247,120 @@ export const DailyProgressView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Smart Action & Secondary Buttons (Dikonsolidasikan tanpa duplikasi tombol) */}
+                    {/* Aksi Langsung Sesuai Peran: Koreksi Atasan vs Mitigasi Klien */}
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {!report.is_batal && isViewer && (
+                        <>
+                          {report.review_meta?.client_review_status !== 'SEPAKAT' && (
+                            <button
+                              type="button"
+                              disabled={busyId === report.id}
+                              onClick={() => handleQuickClientAgree(report)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60"
+                              title="Sepakati progres laporan ini sesuai kondisi lapangan"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Sepakat
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDetail(report, true, true)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-purple-700"
+                            title="Beri catatan atau estimasi persentase versi Klien secara berdampingan"
+                          >
+                            <Scale className="h-3.5 w-3.5" />
+                            Estimasi / Catatan Klien
+                          </button>
+                        </>
+                      )}
+
+                      {!report.is_batal && !isViewer && (
+                        <>
+                          {corrAccess.canEdit ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDetail(report, false, false)}
+                              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors ${
+                                corrAccess.isHigherCorrection
+                                  ? 'bg-indigo-600 hover:bg-indigo-700'
+                                  : 'bg-blue-600 hover:bg-blue-700'
+                              }`}
+                              title={
+                                corrAccess.isHigherCorrection
+                                  ? `Koreksi laporan oleh ${activeRole} (mengunci perubahan dari level di bawahnya)`
+                                  : 'Perbarui isi laporan harian'
+                              }
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              {corrAccess.isHigherCorrection ? 'Koreksi Atasan' : 'Perbarui'}
+                            </button>
+                          ) : (
+                            <span
+                              title={corrAccess.lockedReason}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300"
+                            >
+                              <Lock className="h-3.5 w-3.5" />
+                              Dikunci {corrAccess.lockedByRole || 'Atasan'}
+                            </span>
+                          )}
+                          {scheduleSyncPreview && (
+                            <button
+                              type="button"
+                              disabled={busyId === report.id}
+                              onClick={() => handleSyncReportToSchedule(report, scheduleSyncPreview)}
+                              title={`Sinkronkan ${scheduleSyncPreview.matchedWbsCount} WBS dari laporan ini ke garis hijau Kurva "S" (${scheduleSyncPreview.currentCumPct.toFixed(1)}% → ${scheduleSyncPreview.projectedCumPct.toFixed(1)}%)`}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/15 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-600/25 disabled:opacity-60 dark:text-emerald-300"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              Sinkronkan Kurva &quot;S&quot; (+{scheduleSyncPreview.deltaCumPct.toFixed(1)}%)
+                            </button>
+                          )}
+                          {canCarryOverThis && (
+                            <button
+                              type="button"
+                              onClick={handleCarryOverToday}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+                              title="Buat laporan hari ini dengan menarik pekerjaan tertunda & rencana kerja dari laporan ini"
+                            >
+                              <ArrowRightCircle className="h-3.5 w-3.5" />
+                              Teruskan Hari Ini
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDetail(report, true, false)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                        title="Lihat Detail Laporan"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Detail
+                      </button>
+
                       <button
                         type="button"
                         disabled={busyId === report.id}
-                        onClick={() => handleSmartAction(report)}
-                        title={smart.hint}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold shadow-sm transition-colors disabled:opacity-60 ${smartBtnClass}`}
+                        onClick={() => handleDownloadPdf(report)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                        title="Unduh PDF Resmi"
                       >
-                        {smart.label}
+                        <FileDown className="h-3.5 w-3.5" />
+                        PDF
                       </button>
-                      {scheduleSyncPreview && (
+
+                      {!isViewer && !report.is_batal && corrAccess.canEdit && (
                         <button
                           type="button"
-                          disabled={busyId === report.id}
-                          onClick={() => handleSyncReportToSchedule(report, scheduleSyncPreview)}
-                          title={`Sinkronkan ${scheduleSyncPreview.matchedWbsCount} WBS dari laporan ini ke garis hijau Kurva "S" (${scheduleSyncPreview.currentCumPct.toFixed(1)}% → ${scheduleSyncPreview.projectedCumPct.toFixed(1)}%)`}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/15 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-600/25 disabled:opacity-60 dark:text-emerald-300"
+                          onClick={() => handleVoid(report)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                          title="Batalkan Laporan (Arsip Audit)"
                         >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          Sinkronkan ke Kurva &quot;S&quot; (+{scheduleSyncPreview.deltaCumPct.toFixed(1)}%)
+                          <Ban className="h-3.5 w-3.5" />
+                          Batal
                         </button>
-                      )}
-                      {smart.type !== 'DETAIL' && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDetail(report, true)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                          title="Lihat Detail Laporan"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Detail
-                        </button>
-                      )}
-                      {smart.type !== 'UNDUH_PDF' && (
-                        <button
-                          type="button"
-                          disabled={busyId === report.id}
-                          onClick={() => handleDownloadPdf(report)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                          title="Unduh PDF Resmi"
-                        >
-                          <FileDown className="h-3.5 w-3.5" />
-                          PDF
-                        </button>
-                      )}
-                      {!isViewer && isPendingApproval && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemindApprovalWa(report)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-                          title={`Kirim pengingat WhatsApp ke ${statusDisplay.waitingRole || 'atasan terkait'}`}
-                        >
-                          <MessageCircle className="h-3.5 w-3.5" />
-                          Ingatkan WA
-                        </button>
-                      )}
-                      {canCarryOverThis && (
-                        <button
-                          type="button"
-                          onClick={handleCarryOverToday}
-                          className="inline-flex items-center gap-1 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
-                          title="Buat laporan hari ini dengan menarik pekerjaan tertunda & rencana kerja dari laporan ini"
-                        >
-                          <ArrowRightCircle className="h-3.5 w-3.5" />
-                          Teruskan Hari Ini
-                        </button>
-                      )}
-                      {!isViewer && isPendingApproval && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDetail(report, false)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                            title="Ubah isi laporan sebelum disahkan"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                            Ubah
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleVoid(report)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/25 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
-                            title="Batalkan Laporan (Arsip Audit)"
-                          >
-                            <Ban className="h-3.5 w-3.5" />
-                            Batal
-                          </button>
-                        </>
                       )}
                     </div>
                   </div>
@@ -1222,9 +1371,178 @@ export const DailyProgressView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: OPEN CLIENT REQUESTS TRACKER (POIN #13) */}
+      {/* TAB 2: OPEN CLIENT REQUESTS TRACKER (2-ARAH: BISA AJUKAN LANGSUNG & OTOMATIS TERSINKRON KE LAPORAN HARIAN) */}
       {activeTab === 'CLIENT_REQUESTS' && (
         <div className="space-y-3">
+          {!isViewer && (
+            <div className="rounded-2xl border border-purple-500/25 bg-white p-4 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                    <Send className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+                    Komunikasi &amp; Permohonan Dukungan ke {clientLabel} (2-Arah)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Permohonan yang diajukan di sini otomatis terhubung ke Laporan Harian tanggal terkait dan langsung tampil di dasbor {clientLabel}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowNewClientReqForm((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-purple-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {showNewClientReqForm ? 'Tutup Form' : `Ajukan Permohonan ke ${clientLabel}`}
+                </button>
+              </div>
+
+              {showNewClientReqForm && (
+                <form
+                  onSubmit={handleSubmitStandaloneClientReq}
+                  className="mt-3 space-y-3 rounded-xl border border-purple-200/80 bg-purple-50/40 p-3.5 dark:border-purple-900/60 dark:bg-purple-950/20"
+                >
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Tanggal Pengajuan
+                      </label>
+                      <input
+                        type="date"
+                        value={reqDate}
+                        onChange={(e) => setReqDate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Kategori Dukungan
+                      </label>
+                      <select
+                        value={reqCategory}
+                        onChange={(e) => setReqCategory(e.target.value as DailyClientRequestCategory)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      >
+                        <option value="MATERIAL_JATAH_KLIEN">Material Jatah Klien</option>
+                        <option value="PEMINJAMAN_ALAT">Peminjaman Alat / Unit</option>
+                        <option value="IZIN_KERJA_PTW">Izin Kerja / PTW</option>
+                        <option value="KEPUTUSAN_TEKNIS">Keputusan Teknis / Gambar</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Prioritas
+                      </label>
+                      <select
+                        value={reqPriority}
+                        onChange={(e) => setReqPriority(e.target.value as 'NORMAL' | 'MENDESAK')}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      >
+                        <option value="NORMAL">Normal</option>
+                        <option value="MENDESAK">Mendesak (Hambat Kerja)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Target Dibutuhkan
+                      </label>
+                      <input
+                        type="date"
+                        value={reqTargetDate}
+                        onChange={(e) => setReqTargetDate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {reqCategory === 'MATERIAL_JATAH_KLIEN' && clientSuppliedShortages.length > 0 && (
+                    <div>
+                      <div className="mb-1 text-[11px] font-semibold text-purple-800 dark:text-purple-300">
+                        Saran Cepat Material Jatah {clientLabel} yang Belum Tiba Penuh:
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {clientSuppliedShortages.slice(0, 6).map((sh) => (
+                          <button
+                            key={sh.boqItemId}
+                            type="button"
+                            onClick={() => {
+                              setReqBoqItemId(sh.boqItemId);
+                              setReqTitle(`Penyediaan ${sh.namaBarang} (${sh.kodeBoq})`);
+                              setReqSpec(`Sisa kebutuhan ${sh.sisaBelumTiba} ${sh.satuan}`);
+                            }}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              reqBoqItemId === sh.boqItemId
+                                ? 'border-purple-600 bg-purple-600 text-white'
+                                : 'border-purple-300 bg-white text-purple-800 hover:bg-purple-100 dark:border-purple-800 dark:bg-slate-800 dark:text-purple-200'
+                            }`}
+                          >
+                            {sh.namaBarang} (Sisa {sh.sisaBelumTiba} {sh.satuan})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {reqCategory === 'IZIN_KERJA_PTW' && (
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Jenis Izin Kerja (PTW)
+                      </label>
+                      <select
+                        value={reqPtwType}
+                        onChange={(e) => setReqPtwType(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      >
+                        {PTW_PERMIT_TYPES.map((ptw) => (
+                          <option key={ptw} value={ptw}>
+                            {ptw}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {reqCategory === 'PEMINJAMAN_ALAT' && (
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Rencana Tanggal Pengembalian Alat
+                      </label>
+                      <input
+                        type="date"
+                        value={reqReturnDate}
+                        onChange={(e) => setReqReturnDate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:w-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                    <input
+                      type="text"
+                      value={reqTitle}
+                      onChange={(e) => setReqTitle(e.target.value)}
+                      placeholder="Uraian permohonan (mis. Persetujuan jalur instalasi pipa / Pengiriman material jatah)..."
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-7 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={reqSpec}
+                      onChange={(e) => setReqSpec(e.target.value)}
+                      placeholder="Spesifikasi / jumlah / lokasi (opsional)..."
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-3 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyId === 'new-client-req'}
+                      className="rounded-lg bg-purple-600 px-3 py-2 text-xs font-bold text-white hover:bg-purple-700 disabled:opacity-60 sm:col-span-2"
+                    >
+                      {busyId === 'new-client-req' ? 'Mengirim...' : 'Kirim Permohonan'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
           {openClientRequests.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
               <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" />
@@ -1649,6 +1967,7 @@ export const DailyProgressView: React.FC = () => {
           purchaseOrders={purchaseOrders}
           cashTransactions={cashMutations}
           isClientViewer={isViewer}
+          activeRole={activeRole}
           canViewFinancials={!isViewer && Boolean(canViewFinancials)}
           canUpdateProgress={!isViewer && activeRole !== 'Clerk'}
           canManageSchedule={!isViewer && activeRole !== 'Clerk'}
@@ -1657,6 +1976,11 @@ export const DailyProgressView: React.FC = () => {
           clientName={tenantBranding.clientName}
           onSaveSchedule={saveProjectSchedule}
           onUpdateWbsProgress={updateScheduleWbsProgress}
+          onOpenClientReview={
+            isViewer && latestActiveReport
+              ? () => handleOpenDetail(todayActiveReport || latestActiveReport, true, true)
+              : undefined
+          }
           onPromoteNonBoqToAddendum={
             !isViewer && Boolean(canViewFinancials) ? promoteNonBoqToAddendum : undefined
           }
@@ -1746,7 +2070,7 @@ export const DailyProgressView: React.FC = () => {
         />
       ) : null}
 
-      {/* Conditionally mounted 13-point composer/detail modal */}
+      {/* Wizard 6 Kartu QA&S Laporan Progres Harian + Mitigasi 2-Pihak */}
       {modalOpen && (
         <DailyProgressModal
           existingReports={dailyProgressReports}
@@ -1758,7 +2082,9 @@ export const DailyProgressView: React.FC = () => {
           prefillPhotos={prefillFromPost?.photos}
           readOnly={modalReadOnly}
           autoCarryOver={modalAutoCarryOver}
+          initialClientReviewMode={modalClientReviewMode}
           canAssess={!isViewer && activeRole !== 'Clerk'}
+          activeRole={activeRole}
           items={items}
           physicalMaterials={physicalMaterials}
           stockMutations={stockMutations}
@@ -1769,9 +2095,30 @@ export const DailyProgressView: React.FC = () => {
             setModalOpen(false);
             setPrefillFromPost(null);
             setModalAutoCarryOver(false);
+            setModalClientReviewMode(false);
           }}
           onAddManualWeatherLog={!isViewer ? addManualWeatherLog : undefined}
+          onPublishPhotoToReel={
+            !isViewer
+              ? async (p) =>
+                  addProjectMediaAsset({
+                    media_date: p.media_date,
+                    media_type: 'PHOTO',
+                    reel_channel: 'RESMI',
+                    share_with_client: true,
+                    media_url: p.media_url,
+                    file_name: p.file_name,
+                    mime_type: p.mime_type,
+                    file_size_bytes: p.file_size_bytes,
+                    caption: p.caption,
+                    area_zona: p.area_zona,
+                    daily_report_id: p.daily_report_id ?? null,
+                  })
+              : undefined
+          }
+          onSubmitClientReview={submitClientProgressReview}
           onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
+          onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
           onAutoSyncSchedule={canSyncSchedule ? updateScheduleWbsProgress : undefined}
           onSave={saveDailyProgressReport}
         />

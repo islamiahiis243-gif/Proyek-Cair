@@ -13,7 +13,7 @@ import {
   computeManpowerTotals,
   extractDailyWeatherLogsForDate,
   getClientRequestStatusLabel,
-  getDailyReportStatusDisplay,
+  getDirectDailyReportBadge,
 } from './dailyProgressEngine';
 import { formatDateTime } from './pdfGenerator';
 import { getReceiptSignedUrl } from './receiptStorage';
@@ -164,8 +164,8 @@ export async function generateDailyProgressPDF(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(30, 41, 59);
-  const statusDisplay = getDailyReportStatusDisplay(report.status_dokumen);
-  doc.text(`Status Lapangan: ${overallLabel}   |   Status Dokumen: ${statusDisplay.label}`, 14, y);
+  const directBadge = getDirectDailyReportBadge(report, clientName);
+  doc.text(`Status Lapangan: ${overallLabel}   |   Status Dokumen: ${directBadge.label}`, 14, y);
   y += 5;
 
   doc.setFont('helvetica', 'normal');
@@ -189,8 +189,12 @@ export async function generateDailyProgressPDF(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(22, 101, 52);
+    const clientEstLine =
+      typeof report.review_meta?.client_estimated_cum_pct === 'number'
+        ? `   |   Versi ${clientName}: ${report.review_meta.client_estimated_cum_pct.toFixed(2)}%   |   Zona Sepakat: ${Math.min(actual, report.review_meta.client_estimated_cum_pct).toFixed(2)}%`
+        : '';
     doc.text(
-      `Progres Kurva "S":   Rencana Kumulatif: ${planned.toFixed(2)}%   |   Realisasi Fisik: ${actual.toFixed(2)}%   |   Deviasi: ${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%`,
+      `Progres Kurva "S":   Rencana: ${planned.toFixed(2)}%   |   Realisasi Kontraktor: ${actual.toFixed(2)}%   |   Deviasi: ${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%${clientEstLine}`,
       17,
       y + 6.2
     );
@@ -553,21 +557,33 @@ export async function generateDailyProgressPDF(
   }
 
   // ============================================================================
-  // LEMBAR PENGESAHAN INTERNAL KONTRAKTOR & TANDA TERIMA KLIEN
+  // LEMBAR PENERBITAN, KOREKSI ATASAN & KESEPAKATAN / TINJAUAN KLIEN
   // ============================================================================
   y = ensureSpace(doc, y, 52);
-  y = drawSectionHeading(doc, '10. Pengesahan Internal Kontraktor & Tanda Terima Klien', y);
+  y = drawSectionHeading(doc, '10. Penerbitan Pelaksana, Koreksi Atasan & Kesepakatan Klien', y);
 
-  const colW = (pageWidth - 28) / 5;
+  const colW = (pageWidth - 28) / 3;
+  const clientReviewStamp =
+    report.review_meta?.client_review_status === 'BEDA_PANDANG'
+      ? `${report.review_meta.client_reviewed_by || clientName} (Catatan/Estimasi)`
+      : report.review_meta?.client_review_status === 'SEPAKAT' || report.client_acknowledged_by
+      ? `${report.review_meta?.client_reviewed_by || report.client_acknowledged_by} (Sepakat)`
+      : '(Belum Ditinjau Klien)';
   const signBoxes = [
-    { title: 'Dibuat Oleh', sub: contractorName, name: report.created_by_name || '-' },
-    { title: 'Diperiksa Oleh', sub: 'Pengawas / Foreman', name: report.diperiksa_oleh || '(Menunggu)' },
-    { title: 'Disetujui Oleh', sub: 'Pimpinan Lapangan', name: report.disetujui_oleh || '(Menunggu)' },
-    { title: 'Disahkan (TTE)', sub: 'Pimpinan Kontraktor', name: report.mengetahui_oleh || '(Menunggu)' },
     {
-      title: 'Diterima / Diketahui',
+      title: 'Diterbitkan Oleh',
+      sub: `Pelaksana · ${contractorName}`,
+      name: report.created_by_name || '-',
+    },
+    {
+      title: 'Koreksi Atasan (Opsional)',
+      sub: report.review_meta?.corrected_by_role || 'Berlaku Langsung Tanpa Antrean',
+      name: report.review_meta?.corrected_by_name || '(Sesuai Laporan Pelaksana)',
+    },
+    {
+      title: 'Tinjauan / Kesepakatan Klien',
       sub: `Klien · ${clientName}`,
-      name: report.client_acknowledged_by || '(Menunggu Klien)',
+      name: clientReviewStamp,
     },
   ];
 

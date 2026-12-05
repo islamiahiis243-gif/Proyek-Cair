@@ -11,13 +11,18 @@ import {
   Package,
   RefreshCw,
   Save,
+  Scale,
   ShieldAlert,
   Sparkles,
   TrendingUp,
   Wallet,
+  Lock,
+  Minus,
+  Plus,
 } from 'lucide-react';
 import type {
   DailyProgressReport,
+  ImpersonateRole,
   ItemBarang,
   MutasiBarang,
   MutasiKas,
@@ -28,9 +33,12 @@ import type {
 } from '../types';
 import {
   buildWbsBoqDrilldown,
+  buildWbsScheduleStepTicks,
+  canRoleEditScheduleItem,
   computeSuggestedActualPct,
   evaluateAutoLiveCurve,
   evaluateBoqBaselineDrift,
+  evaluateContractorClientMitigation,
   evaluateEarnedValueMetrics,
   evaluateLookAheadMaterialAlerts,
   evaluateOutOfSequenceStatus,
@@ -39,6 +47,7 @@ import {
   extractNonBoqVoItems,
   NonBoqVoSummaryItem,
   recalculateScheduleWeightsFromBoq,
+  stepWbsPctByHalfSchedule,
 } from '../lib/scheduleEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { ScheduleSetupModal } from './ScheduleSetupModal';
@@ -52,6 +61,7 @@ interface ScheduleCurvePanelProps {
   purchaseOrders: PurchaseOrder[];
   cashTransactions?: MutasiKas[];
   isClientViewer: boolean;
+  activeRole?: ImpersonateRole;
   canViewFinancials?: boolean;
   canUpdateProgress: boolean; // Supervisor / PM / Admin (bukan Clerk, bukan Klien)
   canManageSchedule: boolean; // Non-viewer yang bisa impor/atur jadwal
@@ -62,8 +72,10 @@ interface ScheduleCurvePanelProps {
     draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
   ) => Promise<{ success: boolean; message: string }>;
   onUpdateWbsProgress: (
-    updatedItems: ProjectScheduleItem[]
+    updatedItems: ProjectScheduleItem[],
+    correctionNote?: string
   ) => Promise<{ success: boolean; message: string }>;
+  onOpenClientReview?: () => void;
   onPromoteNonBoqToAddendum?: (payload: {
     txId: string;
     targetWbsCode?: string;
@@ -93,6 +105,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   purchaseOrders,
   cashTransactions = [],
   isClientViewer,
+  activeRole = isClientViewer ? 'Viewer/Pengamat' : 'Spv.',
   canViewFinancials = !isClientViewer,
   canUpdateProgress,
   canManageSchedule,
@@ -101,6 +114,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   clientName,
   onSaveSchedule,
   onUpdateWbsProgress,
+  onOpenClientReview,
   onPromoteNonBoqToAddendum,
   onOpenProcurement,
   onOpenWarehouse,
@@ -259,10 +273,17 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     return evaluateOutOfSequenceStatus(effectiveSchedule, evaluation);
   }, [effectiveSchedule, evaluation]);
 
+  // 7. Mitigasi Adil 2-Pihak: Klaim Kontraktor vs Penilaian Klien + Zona Sepakat Bersama
+  const mitigation = useMemo(
+    () => evaluateContractorClientMitigation(effectiveSchedule),
+    [effectiveSchedule]
+  );
+
   const handleConfirmAutoLiveToOfficial = async () => {
     if (!effectiveSchedule || !canUpdateProgress) return;
     const prevItems = localItems;
     const nextItems = localItems.map((it) => {
+      if (!canRoleEditScheduleItem(activeRole, it).canEdit) return it;
       const sug = suggestionsById.get(it.id);
       if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
       return { ...it, actual_pct: sug.suggestedPct };
@@ -331,9 +352,17 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   };
 
   const handleChangeActual = (id: string, nextPct: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(nextPct * 10) / 10));
+    const clamped = Math.max(0, Math.min(100, Math.round(nextPct * 100) / 100));
     setLocalItems((prev) =>
-      prev.map((it) => (it.id === id ? { ...it, actual_pct: clamped } : it))
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        const perm = canRoleEditScheduleItem(activeRole, it);
+        if (!perm.canEdit) {
+          onNotify('err', perm.lockedReason || 'Item dikunci oleh koreksi jabatan yang lebih tinggi.');
+          return it;
+        }
+        return { ...it, actual_pct: clamped };
+      })
     );
     setHasUnsavedChanges(true);
   };
@@ -341,6 +370,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   const handleApplyAllSuggestions = () => {
     setLocalItems((prev) =>
       prev.map((it) => {
+        if (!canRoleEditScheduleItem(activeRole, it).canEdit) return it;
         const sug = suggestionsById.get(it.id);
         if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
         return { ...it, actual_pct: sug.suggestedPct };
@@ -644,6 +674,119 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Mitigasi 2-Pihak: Zona Sepakat Bersama Kontraktor vs Klien */}
+      {(mitigation.hasAnyClientReview || isClientViewer) && (
+        <div className="rounded-2xl border border-purple-300/60 bg-gradient-to-r from-purple-50/80 via-white to-emerald-50/70 p-4 dark:border-purple-800/60 dark:from-purple-950/30 dark:via-slate-900 dark:to-emerald-950/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                <Scale className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+                Mitigasi Penilaian Lapangan: {contractorName || 'Kontraktor'} &amp; {clientName || 'Klien'}
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                  mitigation.disputedItems.length > 0
+                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    : mitigation.hasAnyClientReview
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {mitigation.disputedItems.length > 0
+                  ? `${mitigation.disputedItems.length} Sub-Divisi Perlu Cek Bersama`
+                  : mitigation.hasAnyClientReview
+                  ? 'Selaras & Disepakati Bersama'
+                  : 'Menunggu Penilaian Klien'}
+              </span>
+            </div>
+            {isClientViewer && onOpenClientReview && (
+              <button
+                type="button"
+                onClick={onOpenClientReview}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-purple-700"
+              >
+                <Scale className="h-3.5 w-3.5" />
+                Beri Penilaian / Sepakati Progres
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="rounded-xl border border-blue-200/80 bg-white/90 p-3 dark:border-blue-900/50 dark:bg-slate-900/80">
+              <div className="text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+                Klaim Realisasi {contractorName || 'Kontraktor'}
+              </div>
+              <div className="mt-0.5 font-mono text-base font-extrabold text-blue-700 dark:text-blue-300">
+                {mitigation.contractorCumPct.toFixed(2)}%
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">
+                Tercatat utuh dari laporan lapangan
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-purple-200/80 bg-white/90 p-3 dark:border-purple-900/50 dark:bg-slate-900/80">
+              <div className="text-[10px] font-semibold text-purple-700 dark:text-purple-300">
+                Penilaian {clientName || 'Klien'}
+              </div>
+              <div className="mt-0.5 font-mono text-base font-extrabold text-purple-700 dark:text-purple-300">
+                {mitigation.hasAnyClientReview ? `${mitigation.clientCumPct.toFixed(2)}%` : 'Belum Dinilai'}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">
+                {mitigation.hasAnyClientReview
+                  ? `Selisih total: ${mitigation.cumGapPct >= 0 ? '+' : ''}${mitigation.cumGapPct.toFixed(2)}%`
+                  : 'Klien dapat menyepakati atau memberi estimasi'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-emerald-300/80 bg-emerald-50/70 p-3 dark:border-emerald-800/60 dark:bg-emerald-950/30">
+              <div className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                Zona Sepakat Bersama (Aman Tanpa Sengketa)
+              </div>
+              <div className="mt-0.5 font-mono text-base font-extrabold text-emerald-700 dark:text-emerald-300">
+                {mitigation.agreedSafeCumPct.toFixed(2)}%
+              </div>
+              <div className="mt-0.5 text-[10px] text-emerald-800/80 dark:text-emerald-300/80">
+                Nilai minimal yang diakui kedua belah pihak
+              </div>
+            </div>
+          </div>
+
+          {mitigation.disputedItems.length > 0 && (
+            <div className="mt-3 rounded-xl border border-amber-300/60 bg-amber-50/70 p-2.5 dark:border-amber-800/60 dark:bg-amber-950/30">
+              <div className="mb-1.5 text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                Daftar Sub-Divisi Berbeda Pandangan (Fokus Opname Bersama):
+              </div>
+              <div className="space-y-1">
+                {mitigation.disputedItems.map((d) => (
+                  <div
+                    key={d.wbsCode}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/85 px-2.5 py-1.5 text-[11px] dark:bg-slate-900/80"
+                  >
+                    <div className="font-semibold text-slate-800 dark:text-slate-100">
+                      <span className="font-mono text-blue-700 dark:text-blue-300">{d.wbsCode}</span> · {d.wbsName}
+                      {d.clientNote && (
+                        <span className="ml-1.5 font-normal italic text-purple-700 dark:text-purple-300">
+                          — &ldquo;{d.clientNote}&rdquo;
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] font-bold">
+                      <span className="text-blue-700 dark:text-blue-300">Kontraktor {d.contractorPct}%</span>
+                      <span className="text-purple-700 dark:text-purple-300">
+                        {clientName || 'Klien'} {d.clientPct}%
+                      </span>
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">
+                        Sepakat {d.agreedPct}%
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Kartu Earned Value vs Biaya Riil (EV vs AC — Khusus POV Kontraktor berakses finansial) */}
       {showFinancials && earnedValue && (
@@ -1335,6 +1478,31 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                               Tertinggal Jadwal (Wajib M{it.start_week}–M{it.end_week})
                             </span>
                           )}
+                          {it.locked_by_role && (
+                            <span
+                              title={it.correction_note || `Dikoreksi oleh ${it.locked_by_role}`}
+                              className="inline-flex items-center gap-0.5 rounded bg-indigo-100 px-1.5 py-0.2 text-[9px] font-bold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
+                            >
+                              <Lock className="h-2.5 w-2.5" />
+                              Koreksi {it.locked_by_role}
+                            </span>
+                          )}
+                          {typeof it.client_estimate_pct === 'number' && (
+                            <span
+                              title={
+                                it.client_estimate_note
+                                  ? `Catatan ${clientName || 'Klien'}: ${it.client_estimate_note}`
+                                  : `Penilaian ${clientName || 'Klien'}`
+                              }
+                              className={`rounded px-1.5 py-0.2 text-[9px] font-bold ${
+                                Math.abs((it.actual_pct || 0) - it.client_estimate_pct) >= 0.5
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                              }`}
+                            >
+                              {clientName || 'Klien'}: {it.client_estimate_pct.toFixed(1)}%
+                            </span>
+                          )}
                           {matchedBoqCount > 0 && (
                             <button
                               type="button"
@@ -1446,43 +1614,77 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                           if (canUpdateProgress) e.stopPropagation();
                         }}
                       >
-                        {canUpdateProgress ? (
-                          <div className="flex flex-col items-end gap-1">
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="range"
-                                min={0}
-                                max={100}
-                                step={5}
-                                value={it.actual_pct || 0}
-                                onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
-                                className="h-1.5 w-20 cursor-pointer accent-emerald-600"
-                              />
-                              <input
-                                type="number"
-                                min={0}
-                                max={100}
-                                step={0.5}
-                                value={it.actual_pct || 0}
-                                onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
-                                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                              />
+                        {(() => {
+                          const rowPerm = canRoleEditScheduleItem(activeRole, it);
+                          const stepGrid = buildWbsScheduleStepTicks(it);
+                          if (canUpdateProgress && rowPerm.canEdit) {
+                            return (
+                              <div className="flex flex-col items-end gap-1">
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    title={`Turun ½ kolom jadwal (-${stepGrid.halfStepPct}%)`}
+                                    onClick={() =>
+                                      handleChangeActual(
+                                        it.id,
+                                        stepWbsPctByHalfSchedule(it, it.actual_pct || 0, -1)
+                                      )
+                                    }
+                                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    step={stepGrid.halfStepPct}
+                                    value={it.actual_pct || 0}
+                                    onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
+                                    className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    title={`Naik ½ kolom jadwal (+${stepGrid.halfStepPct}%)`}
+                                    onClick={() =>
+                                      handleChangeActual(
+                                        it.id,
+                                        stepWbsPctByHalfSchedule(it, it.actual_pct || 0, 1)
+                                      )
+                                    }
+                                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-emerald-400/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </button>
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[10px]">
+                                  <span className="text-slate-400">
+                                    ±{stepGrid.halfStepPct}% ({stepGrid.spanWeeks} kol)
+                                  </span>
+                                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                    Bobot: {weightedContrib.toFixed(2)}%
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="flex flex-col items-end">
+                              <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-900 dark:text-white">
+                                {!rowPerm.canEdit && !isClientViewer && (
+                                  <span title={rowPerm.lockedReason}>
+                                    <Lock className="h-3 w-3 text-indigo-500" />
+                                  </span>
+                                )}
+                                {it.actual_pct >= 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
+                                {(it.actual_pct || 0).toFixed(1)}%
+                              </span>
+                              <span className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                                Bobot: {weightedContrib.toFixed(2)}%
+                              </span>
                             </div>
-                            <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                              Bobot: {weightedContrib.toFixed(2)}%
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-end">
-                            <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-900 dark:text-white">
-                              {it.actual_pct >= 100 && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />}
-                              {(it.actual_pct || 0).toFixed(1)}%
-                            </span>
-                            <span className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                              Bobot: {weightedContrib.toFixed(2)}%
-                            </span>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </td>
                     </tr>
 

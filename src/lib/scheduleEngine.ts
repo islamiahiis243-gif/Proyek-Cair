@@ -9,6 +9,7 @@ import type {
   DailyWbsProgressSnapshot,
   DailyWorkBoqLink,
   DailyWorkItem,
+  ImpersonateRole,
   ItemBarang,
   MutasiBarang,
   MutasiKas,
@@ -2086,4 +2087,395 @@ export function buildAutoDailyReportFromSchedule(params: {
     summaryText,
     updatedScheduleItems,
   };
+}
+
+// ============================================================================
+// Hirarki Koreksi Pihak Lebih Tinggi, Patokan Setengah-Kolom Plan Schedule,
+// Autocomplete QA&S Sub-Divisi BOQ, & Mitigasi Adil Kontraktor vs Klien
+// ============================================================================
+
+const ROLE_HIERARCHY_RANK: Record<ImpersonateRole, number> = {
+  'Viewer/Pengamat': 0,
+  Clerk: 1,
+  Foreman: 2,
+  'Spv.': 3,
+  'Dept. Manager': 4,
+  'KTT/Proj. Manager': 5,
+  'CEO/Direktur': 6,
+};
+
+export function getRoleHierarchyRank(role?: ImpersonateRole | string | null): number {
+  if (!role) return 1;
+  if (role in ROLE_HIERARCHY_RANK) {
+    return ROLE_HIERARCHY_RANK[role as ImpersonateRole];
+  }
+  if (/viewer|pengamat|observer/i.test(role)) return 0;
+  if (/ceo|direktur/i.test(role)) return 6;
+  if (/ktt|proj/i.test(role)) return 5;
+  if (/dept/i.test(role)) return 4;
+  if (/spv|supervisor/i.test(role)) return 3;
+  if (/foreman/i.test(role)) return 2;
+  return 1;
+}
+
+export interface ReportCorrectionAccess {
+  actorRank: number;
+  effectiveLockRank: number;
+  lockedByRole?: ImpersonateRole;
+  canEdit: boolean;
+  isHigherCorrection: boolean;
+  canClientReview: boolean;
+  lockedReason?: string;
+}
+
+export function evaluateReportCorrectionAccess(
+  actorRole: ImpersonateRole,
+  report: Pick<DailyProgressReport, 'is_batal' | 'review_meta'> | null | undefined
+): ReportCorrectionAccess {
+  const actorRank = getRoleHierarchyRank(actorRole);
+  if (report?.is_batal) {
+    return {
+      actorRank,
+      effectiveLockRank: 99,
+      canEdit: false,
+      isHigherCorrection: false,
+      canClientReview: false,
+      lockedReason: 'Laporan ini sudah dibatalkan.',
+    };
+  }
+
+  if (actorRank === 0) {
+    return {
+      actorRank: 0,
+      effectiveLockRank: 0,
+      canEdit: false,
+      isHigherCorrection: false,
+      canClientReview: true,
+    };
+  }
+
+  const authorRank = report?.review_meta?.author_rank || 1;
+  const correctedRank = report?.review_meta?.corrected_by_rank || 0;
+  const effectiveLockRank = Math.max(authorRank, correctedRank);
+  const lockedByRole = report?.review_meta?.corrected_by_role || report?.review_meta?.author_role;
+
+  if (actorRank < effectiveLockRank) {
+    return {
+      actorRank,
+      effectiveLockRank,
+      lockedByRole,
+      canEdit: false,
+      isHigherCorrection: false,
+      canClientReview: false,
+      lockedReason: `Telah dikunci/dikoreksi oleh jabatan lebih tinggi (${lockedByRole || 'Atasan'}). Hanya jabatan setara atau lebih tinggi yang dapat mengoreksi ulang.`,
+    };
+  }
+
+  return {
+    actorRank,
+    effectiveLockRank,
+    lockedByRole,
+    canEdit: true,
+    isHigherCorrection: Boolean(report) && actorRank > authorRank,
+    canClientReview: false,
+  };
+}
+
+export function canRoleEditScheduleItem(
+  actorRole: ImpersonateRole,
+  item: Pick<ProjectScheduleItem, 'locked_by_rank' | 'locked_by_role'>
+): { canEdit: boolean; lockedReason?: string } {
+  const actorRank = getRoleHierarchyRank(actorRole);
+  if (actorRank <= 0) {
+    return { canEdit: false, lockedReason: 'Peran Klien menggunakan jalur Penilaian Versi Klien.' };
+  }
+  const lockedRank = Number(item.locked_by_rank || 0);
+  if (lockedRank > 0 && actorRank < lockedRank) {
+    return {
+      canEdit: false,
+      lockedReason: `Dikunci oleh koreksi ${item.locked_by_role || 'Atasan'}`,
+    };
+  }
+  return { canEdit: true };
+}
+
+export interface WbsScheduleStepTick {
+  pct: number;
+  isMajor: boolean;
+}
+
+export interface WbsScheduleStepGrid {
+  spanWeeks: number;
+  fullStepPct: number;
+  halfStepPct: number;
+  ticks: WbsScheduleStepTick[];
+}
+
+/**
+ * Membagi rentang persentase 0..100% secara proporsional terhadap jumlah kolom minggu aktif
+ * pada Plan Schedule WBS, lengkap dengan spasi setengah-kolom:
+ * Contoh 5 kolom -> kolom penuh: 0, 20, 40, 60, 80, 100%; spasi setengah: 0, 10, 20, ..., 100%.
+ */
+export function buildWbsScheduleStepTicks(
+  wbsItem?: Pick<ProjectScheduleItem, 'weekly_weights' | 'start_week' | 'end_week'> | null
+): WbsScheduleStepGrid {
+  let activeCols = 0;
+  if (wbsItem?.weekly_weights) {
+    for (const val of Object.values(wbsItem.weekly_weights)) {
+      if (Number(val) > 0.0001) activeCols += 1;
+    }
+  }
+  if (activeCols <= 0 && wbsItem) {
+    const start = Math.max(1, Number(wbsItem.start_week || 1));
+    const end = Math.max(start, Number(wbsItem.end_week || start));
+    activeCols = end - start + 1;
+  }
+  const spanWeeks = Math.max(1, Math.min(20, activeCols || 4));
+  const totalHalfSteps = spanWeeks * 2;
+  const fullStepPct = round2(100 / spanWeeks);
+  const halfStepPct = round2(100 / totalHalfSteps);
+
+  const ticks: WbsScheduleStepTick[] = [];
+  for (let k = 0; k <= totalHalfSteps; k++) {
+    const pct = k === totalHalfSteps ? 100 : round2((k * 100) / totalHalfSteps);
+    ticks.push({
+      pct,
+      isMajor: k % 2 === 0,
+    });
+  }
+
+  return {
+    spanWeeks,
+    fullStepPct,
+    halfStepPct,
+    ticks,
+  };
+}
+
+/**
+ * Menaikkan (+1) atau menurunkan (-1) persentase WBS sebesar setengah spasi kolom plan schedule.
+ */
+export function stepWbsPctByHalfSchedule(
+  wbsItem: Pick<ProjectScheduleItem, 'weekly_weights' | 'start_week' | 'end_week'> | null | undefined,
+  currentPct: number,
+  direction: 1 | -1
+): number {
+  const grid = buildWbsScheduleStepTicks(wbsItem);
+  const clamped = Math.max(0, Math.min(100, Number(currentPct) || 0));
+  const eps = 0.05;
+  if (direction > 0) {
+    const next = grid.ticks.find((t) => t.pct > clamped + eps);
+    return next ? next.pct : 100;
+  }
+  for (let i = grid.ticks.length - 1; i >= 0; i--) {
+    if (grid.ticks[i].pct < clamped - eps) {
+      return grid.ticks[i].pct;
+    }
+  }
+  return 0;
+}
+
+export interface ClientDisputedWbsItem {
+  wbsCode: string;
+  wbsName: string;
+  weightPct: number;
+  contractorPct: number;
+  clientPct: number;
+  agreedPct: number;
+  deltaPct: number;
+  clientNote?: string | null;
+  clientEstimatedBy?: string | null;
+}
+
+export interface ContractorClientMitigationSummary {
+  hasAnyClientReview: boolean;
+  contractorCumPct: number;
+  clientCumPct: number;
+  agreedSafeCumPct: number;
+  cumGapPct: number;
+  disputedItems: ClientDisputedWbsItem[];
+}
+
+/**
+ * Menghitung mitigasi adil 2-pihak antara Capaian Kontraktor vs Penilaian Klien:
+ * - Klaim Kontraktor tetap utuh (contractorCumPct).
+ * - Penilaian Klien tampil berdampingan (clientCumPct).
+ * - Zona Sepakat Bersama (agreedSafeCumPct = min per WBS) menjadi acuan aman bebas sengketa.
+ */
+export function evaluateContractorClientMitigation(
+  schedule: ProjectSchedule | null | undefined
+): ContractorClientMitigationSummary {
+  if (!schedule || !Array.isArray(schedule.items) || schedule.items.length === 0) {
+    return {
+      hasAnyClientReview: false,
+      contractorCumPct: 0,
+      clientCumPct: 0,
+      agreedSafeCumPct: 0,
+      cumGapPct: 0,
+      disputedItems: [],
+    };
+  }
+
+  let hasAnyClientReview = false;
+  let contractorCum = 0;
+  let clientCum = 0;
+  let agreedCum = 0;
+  const disputedItems: ClientDisputedWbsItem[] = [];
+
+  for (const it of schedule.items) {
+    const weight = Math.max(0, Number(it.weight_pct || 0));
+    const contractorPct = round2(Math.max(0, Math.min(100, Number(it.actual_pct || 0))));
+    const hasClientVal = typeof it.client_estimate_pct === 'number' && Number.isFinite(it.client_estimate_pct);
+    if (hasClientVal) hasAnyClientReview = true;
+
+    const clientPct = hasClientVal
+      ? round2(Math.max(0, Math.min(100, Number(it.client_estimate_pct))))
+      : contractorPct;
+    const agreedPct = Math.min(contractorPct, clientPct);
+    const deltaPct = round2(contractorPct - clientPct);
+
+    contractorCum += (contractorPct / 100) * weight;
+    clientCum += (clientPct / 100) * weight;
+    agreedCum += (agreedPct / 100) * weight;
+
+    if (hasClientVal && Math.abs(deltaPct) >= 0.5) {
+      disputedItems.push({
+        wbsCode: it.wbs_code,
+        wbsName: it.name,
+        weightPct: round2(weight),
+        contractorPct,
+        clientPct,
+        agreedPct,
+        deltaPct,
+        clientNote: it.client_estimate_note || null,
+        clientEstimatedBy: it.client_estimated_by || null,
+      });
+    }
+  }
+
+  const contractorCumPct = round2(Math.min(100, contractorCum));
+  const clientCumPct = round2(Math.min(100, clientCum));
+  const agreedSafeCumPct = round2(Math.min(100, agreedCum));
+
+  return {
+    hasAnyClientReview,
+    contractorCumPct,
+    clientCumPct,
+    agreedSafeCumPct,
+    cumGapPct: round2(contractorCumPct - clientCumPct),
+    disputedItems,
+  };
+}
+
+export interface QaWorkAutocompleteSuggestion {
+  key: string;
+  wbsCode?: string;
+  title: string;
+  subtitle: string;
+  plannedPct: number;
+  suggestedPct: number;
+  isServiceOrTimeBased: boolean;
+  boqLinks: DailyWorkBoqLink[];
+  wbsItem?: ProjectScheduleItem;
+}
+
+/**
+ * Autocomplete cerdas QA&S Kartu 1:
+ * Saat Klerk mengetik kata pekerjaan (mis. "keramik", "batako", "pipa", "atap"),
+ * sistem mencari Sub-Divisi WBS & item BOQ yang relevan beserta saran persentase jadwalnya.
+ */
+export function searchWbsAndBoqForWorkAutocomplete(params: {
+  query: string;
+  schedule: ProjectSchedule | null | undefined;
+  boqItems: ItemBarang[];
+  reportDate: string;
+}): QaWorkAutocompleteSuggestion[] {
+  const q = (params.query || '').trim().toLowerCase();
+  if (!q) return [];
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const results: Array<{ score: number; item: QaWorkAutocompleteSuggestion }> = [];
+
+  if (params.schedule && Array.isArray(params.schedule.items) && params.schedule.items.length > 0) {
+    for (const wbs of params.schedule.items) {
+      const matchedBoq = matchBoqItemsToWbs(wbs.wbs_code, params.boqItems);
+      const wbsHaystack = `${wbs.wbs_code} ${wbs.name} ${wbs.division_code || ''}`.toLowerCase();
+      const matchingSubBoqs = matchedBoq.filter((b) => {
+        const bHay = `${b.kode_boq} ${b.nama_barang} ${b.kategori || ''}`.toLowerCase();
+        return tokens.every((t) => bHay.includes(t) || wbsHaystack.includes(t));
+      });
+      const directWbsMatch = tokens.every((t) => wbsHaystack.includes(t));
+
+      if (!directWbsMatch && matchingSubBoqs.length === 0) continue;
+
+      const score = (directWbsMatch ? 10 : 0) + Math.min(8, matchingSubBoqs.length * 2);
+      const plannedPct = computeWbsPlannedPctAtDate(wbs, params.schedule, params.reportDate);
+      const grid = buildWbsScheduleStepTicks(wbs);
+      const defaultPct =
+        Number(wbs.actual_pct || 0) > 0
+          ? Number(wbs.actual_pct)
+          : plannedPct > 0
+          ? plannedPct
+          : grid.halfStepPct;
+      const isSvc =
+        Boolean(wbs.is_time_based) ||
+        (matchedBoq.length > 0 && matchedBoq.every((b) => b.is_stock_item === false));
+
+      const targetBoqs = matchingSubBoqs.length > 0 ? matchingSubBoqs : matchedBoq;
+      const sampleNames = targetBoqs
+        .slice(0, 3)
+        .map((b) => b.nama_barang)
+        .join(', ');
+
+      results.push({
+        score,
+        item: {
+          key: `wbs:${wbs.wbs_code}`,
+          wbsCode: wbs.wbs_code,
+          title: `${wbs.wbs_code} - ${wbs.name}`,
+          subtitle: sampleNames
+            ? `Sub-Divisi BOQ (${targetBoqs.length} item: ${sampleNames}${targetBoqs.length > 3 ? '...' : ''})`
+            : `Sub-Divisi Jadwal (${grid.spanWeeks} minggu · tiap ½ tahap = ${grid.halfStepPct}%)`,
+          plannedPct,
+          suggestedPct: round2(defaultPct),
+          isServiceOrTimeBased: isSvc,
+          boqLinks: matchedBoq.map((b) => ({
+            boq_item_id: b.id,
+            kode_boq: b.kode_boq || '',
+            nama_barang: b.nama_barang,
+          })),
+          wbsItem: wbs,
+        },
+      });
+    }
+  } else {
+    // Fallback proyek yang belum menyusun Kurva S: cari langsung dari Master BOQ
+    for (const b of params.boqItems) {
+      if (!b.is_stock_item) continue;
+      const hay = `${b.kode_boq} ${b.nama_barang} ${b.kategori || ''}`.toLowerCase();
+      if (!tokens.every((t) => hay.includes(t))) continue;
+      results.push({
+        score: 5,
+        item: {
+          key: `boq:${b.id}`,
+          title: `[${b.kode_boq}] ${b.nama_barang}`,
+          subtitle: `${b.kategori || 'Item BOQ'} · Target ${b.qty_boq} ${b.satuan}`,
+          plannedPct: 0,
+          suggestedPct: 25,
+          isServiceOrTimeBased: false,
+          boqLinks: [
+            {
+              boq_item_id: b.id,
+              kode_boq: b.kode_boq || '',
+              nama_barang: b.nama_barang,
+            },
+          ],
+        },
+      });
+    }
+  }
+
+  return results
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 8)
+    .map((x) => x.item);
 }

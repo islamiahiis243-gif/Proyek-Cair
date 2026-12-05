@@ -19,7 +19,15 @@ import {
   matchBoqItemsToWbs,
   parseScheduleCsv,
   recalculateScheduleWeightsFromBoq,
+  buildWbsScheduleStepTicks,
+  stepWbsPctByHalfSchedule,
+  getRoleHierarchyRank,
+  evaluateReportCorrectionAccess,
+  canRoleEditScheduleItem,
+  evaluateContractorClientMitigation,
+  searchWbsAndBoqForWorkAutocomplete,
 } from './scheduleEngine';
+import { createDefaultHseChecklist } from './dailyProgressEngine';
 import type { DailyProgressReport, ItemBarang, MutasiBarang, MutasiKas, ProjectSchedule, PurchaseOrder } from '../types';
 
 const makeItem = (overrides: Partial<ItemBarang> & { id: string; kode_boq: string; nama_barang: string }): ItemBarang => ({
@@ -916,4 +924,142 @@ test('buildAutoDailyReportFromSchedule, computeServiceBoqProgressFromSchedule & 
     mode: 'IKUTI_KURVA_S_PLAN',
   });
   assert.equal(autoPlanOnly.suggestedActualCumPct, 80);
+});
+
+test('Schedule half-step ticks, Higher-Role Correction lock, Client Mitigation & QA&S Autocomplete work end-to-end', () => {
+  // 1. 5 kolom di plan -> major 0, 20, 40, 60, 80, 100% & spasi setengah 0, 10, 20, 30, ..., 100%
+  const wbs5Col = {
+    weekly_weights: { M1: 4, M2: 4, M3: 4, M4: 4, M5: 4 },
+    start_week: 1,
+    end_week: 5,
+  };
+  const grid5 = buildWbsScheduleStepTicks(wbs5Col);
+  assert.equal(grid5.spanWeeks, 5);
+  assert.equal(grid5.fullStepPct, 20);
+  assert.equal(grid5.halfStepPct, 10);
+  assert.deepEqual(
+    grid5.ticks.filter((t) => t.isMajor).map((t) => t.pct),
+    [0, 20, 40, 60, 80, 100]
+  );
+  assert.deepEqual(
+    grid5.ticks.map((t) => t.pct),
+    [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+  );
+  assert.equal(stepWbsPctByHalfSchedule(wbs5Col, 20, 1), 30);
+  assert.equal(stepWbsPctByHalfSchedule(wbs5Col, 20, -1), 10);
+  assert.equal(stepWbsPctByHalfSchedule(wbs5Col, 0, -1), 0);
+  assert.equal(stepWbsPctByHalfSchedule(wbs5Col, 100, 1), 100);
+
+  // 2. Hierarki Koreksi Atasan: Clerk (1) < Foreman (2) < Spv. (3) < Dept. Manager (4) < PM (5) < CEO (6)
+  assert.ok(getRoleHierarchyRank('Spv.') > getRoleHierarchyRank('Clerk'));
+  assert.ok(getRoleHierarchyRank('KTT/Proj. Manager') > getRoleHierarchyRank('Spv.'));
+  assert.equal(getRoleHierarchyRank('Viewer/Pengamat'), 0);
+
+  const correctedReport: DailyProgressReport = {
+    id: 'rep-corr',
+    project_id: 'prj-1',
+    report_date: '2026-12-05',
+    report_no: 'LPH-01',
+    overall_status: 'LANCAR',
+    executive_summary: 'Tes',
+    work_items: [],
+    manpower_logs: [],
+    equipment_logs: [],
+    issues_logs: [],
+    hse_data: createDefaultHseChecklist(),
+    weather_logs: [],
+    next_day_plan: [],
+    photo_attachments: [],
+    client_requests: [],
+    review_meta: {
+      author_role: 'Clerk',
+      author_rank: 1,
+      corrected_by_role: 'Spv.',
+      corrected_by_rank: 3,
+    },
+    status_dokumen: 'DITERBITKAN',
+  };
+
+  // Clerk & Foreman terkunci setelah dikoreksi Spv.; Spv. & PM tetap bisa mengoreksi
+  assert.equal(evaluateReportCorrectionAccess('Clerk', correctedReport).canEdit, false);
+  assert.equal(evaluateReportCorrectionAccess('Foreman', correctedReport).canEdit, false);
+  assert.equal(evaluateReportCorrectionAccess('Spv.', correctedReport).canEdit, true);
+  assert.equal(evaluateReportCorrectionAccess('KTT/Proj. Manager', correctedReport).canEdit, true);
+  assert.equal(evaluateReportCorrectionAccess('KTT/Proj. Manager', correctedReport).isHigherCorrection, true);
+  assert.equal(evaluateReportCorrectionAccess('Viewer/Pengamat', correctedReport).canClientReview, true);
+
+  assert.equal(
+    canRoleEditScheduleItem('Clerk', { locked_by_rank: 3, locked_by_role: 'Spv.' }).canEdit,
+    false
+  );
+  assert.equal(
+    canRoleEditScheduleItem('Dept. Manager', { locked_by_rank: 3, locked_by_role: 'Spv.' }).canEdit,
+    true
+  );
+
+  // 3. Mitigasi Adil Kontraktor vs Klien (Zona Sepakat Bersama = min per WBS)
+  const schMit: ProjectSchedule = {
+    id: 'sch-mit',
+    project_id: 'prj-1',
+    title: 'Jadwal Mitigasi',
+    revision: '01',
+    start_date: '2026-12-01',
+    total_weeks: 4,
+    retention_days: 30,
+    total_budget_rp: 100000000,
+    week_dates: [{ week: 1, label: 'M1', date: '2026-12-01' }],
+    items: [
+      {
+        id: 'w-1',
+        wbs_code: 'I.D',
+        division_code: 'I',
+        name: 'Pasangan Dinding Keramik',
+        budget_rp: 60000000,
+        weight_pct: 60,
+        weekly_weights: { M1: 60 },
+        start_week: 1,
+        end_week: 1,
+        actual_pct: 80, // Kontraktor klaim 80% (terbobot 48%)
+        client_estimate_pct: 60, // Klien menilai 60% (terbobot 36%)
+        client_estimate_note: 'Nat keramik sudut belum rapi',
+      },
+      {
+        id: 'w-2',
+        wbs_code: 'IV.B',
+        division_code: 'IV',
+        name: 'Tenaga Kerja & Operasional',
+        budget_rp: 40000000,
+        weight_pct: 40,
+        weekly_weights: { M1: 40 },
+        start_week: 1,
+        end_week: 1,
+        is_time_based: true,
+        actual_pct: 50, // Terbobot 20%, disepakati
+        client_estimate_pct: 50,
+      },
+    ],
+  };
+
+  const mit = evaluateContractorClientMitigation(schMit);
+  assert.equal(mit.hasAnyClientReview, true);
+  assert.equal(mit.contractorCumPct, 68); // 48 + 20
+  assert.equal(mit.clientCumPct, 56); // 36 + 20
+  assert.equal(mit.agreedSafeCumPct, 56); // min(80,60)*0.6 + min(50,50)*0.4
+  assert.equal(mit.disputedItems.length, 1);
+  assert.equal(mit.disputedItems[0].wbsCode, 'I.D');
+
+  // 4. Autocomplete QA&S Kartu 1
+  const boqKeramik = makeItem({
+    id: 'b-krm',
+    kode_boq: 'I.D.01',
+    nama_barang: 'Keramik Lantai 40x40 Roman',
+  });
+  const hits = searchWbsAndBoqForWorkAutocomplete({
+    query: 'keramik roman',
+    schedule: schMit,
+    boqItems: [boqKeramik],
+    reportDate: '2026-12-05',
+  });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].wbsCode, 'I.D');
 });

@@ -199,7 +199,7 @@ export const Sidebar: React.FC = () => {
       dailyProgressKpi.urgentClientRequestsCount > 0
         ? { text: `${dailyProgressKpi.urgentClientRequestsCount} Mendesak`, tone: 'rose' as BadgeTone }
         : pendingDailyProgressApprovalCount > 0
-        ? { text: `${pendingDailyProgressApprovalCount} Antrean`, tone: approvalRoleTone }
+        ? { text: `${pendingDailyProgressApprovalCount} Selisih`, tone: 'amber' as BadgeTone }
         : dailyProgressKpi.openClientRequestsCount > 0
         ? { text: `${dailyProgressKpi.openClientRequestsCount} Mohon`, tone: 'indigo' as BadgeTone }
         : null;
