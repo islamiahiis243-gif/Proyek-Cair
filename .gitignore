@@ -11,3 +11,5 @@ desktop.ini
 !.env.example
 scratch/
 supabase/.temp/
+
+.vercel
