@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp, CashflowTabKey } from '../context/AppContext';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import {
   CashOutCategory,
@@ -2529,19 +2530,24 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                       ✓ Nota Gudang Terpadu
                                     </span>
                                   )}
-                                  {c.source_module === 'PO_PENGADAAN' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setProcurementTargetTab('PO_LIST');
-                                        setCurrentView('procurement');
-                                      }}
-                                      className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-bold transition-colors cursor-pointer"
-                                      title="Pembayaran tertaut Surat Pesanan (PO) — klik untuk membuka modul Pengadaan & PO"
-                                    >
-                                      PO: {c.source_entity_no || 'PO Toko'}
-                                    </button>
-                                  )}
+                                  {c.source_module === 'PO_PENGADAAN' &&
+                                    (ENABLE_PROCUREMENT_MODULE ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setProcurementTargetTab('PO_LIST');
+                                          setCurrentView('procurement');
+                                        }}
+                                        className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-bold transition-colors cursor-pointer"
+                                        title="Pembayaran tertaut Surat Pesanan (PO) — klik untuk membuka modul Pengadaan & PO"
+                                      >
+                                        PO: {c.source_entity_no || 'PO Toko'}
+                                      </button>
+                                    ) : (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
+                                        Arsip PO: {c.source_entity_no || 'PO Toko'}
+                                      </span>
+                                    ))}
                                   {hasProofFiles && (
                                     <button
                                       type="button"

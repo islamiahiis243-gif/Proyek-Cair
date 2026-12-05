@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { formatRupiah } from '../lib/formatters';
 import { resolveStockApprovalTargetTab } from '../lib/cashflowEngine';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import { getSupabaseClient } from '../lib/supabase';
 import { ImpersonateRole } from '../types';
 
@@ -309,7 +310,7 @@ export const Header: React.FC = () => {
                 },
               ]
             : []),
-          ...(pendingPoApprovalCount > 0 && activeRole !== 'Viewer/Pengamat'
+          ...(ENABLE_PROCUREMENT_MODULE && pendingPoApprovalCount > 0 && activeRole !== 'Viewer/Pengamat'
             ? [
                 {
                   id: 'op-po-approval',
@@ -371,7 +372,7 @@ export const Header: React.FC = () => {
                 },
               ]
             : []),
-          ...(activeRole === 'Clerk' && procurementSummary.waitingDeliveryCount > 0
+          ...(ENABLE_PROCUREMENT_MODULE && activeRole === 'Clerk' && procurementSummary.waitingDeliveryCount > 0
             ? [
                 {
                   id: 'op-waiting-delivery',
@@ -395,7 +396,8 @@ export const Header: React.FC = () => {
     (appMode === 'IMPERSONATE'
       ? pendingApprovalCount +
         (activeRole === 'Clerk'
-          ? (cashSummaryMetrics.unreconciledStockReceiptsCount + procurementSummary.waitingDeliveryCount)
+          ? (cashSummaryMetrics.unreconciledStockReceiptsCount +
+              (ENABLE_PROCUREMENT_MODULE ? procurementSummary.waitingDeliveryCount : 0))
           : 0)
       : 0);
 

@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatRupiah, formatDateTime } from '../lib/formatters';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import { isClientProvidedRemark } from '../lib/stockMutationEngine';
 import { resolveEvalContext, evaluateBoqPos } from '../lib/boqExecutionEngine';
 import { isCashRowExcluded } from '../lib/cashflowEngine';
@@ -730,8 +731,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </button>
                     )}
 
-                    {/* 5. Buat Surat Pesanan (PO Toko) — Khusus Clerk / Kontraktor */}
-                    {rolePermissions.canIssue && hasFinancialAccess && (
+                    {/* 5. Buat Surat Pesanan (PO Toko) — Khusus Clerk / Kontraktor (saat modul PO aktif) */}
+                    {ENABLE_PROCUREMENT_MODULE && rolePermissions.canIssue && hasFinancialAccess && (
                       <button
                         type="button"
                         onClick={() => {
@@ -882,8 +883,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      {/* Ringkasan Komitmen Pengadaan & PO Toko (Khusus Kontraktor / Non-Pengamat dengan Akses Finansial) */}
-      {hasFinancialAccess && (procurementSummary.activePoCount > 0 || procurementSummary.needOrderItemsCount > 0) && (
+      {/* Ringkasan Komitmen Pengadaan & PO Toko (Hanya bila modul PO diaktifkan) */}
+      {ENABLE_PROCUREMENT_MODULE && hasFinancialAccess && (procurementSummary.activePoCount > 0 || procurementSummary.needOrderItemsCount > 0) && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200/70 dark:border-purple-800/60 flex items-center justify-center shrink-0">

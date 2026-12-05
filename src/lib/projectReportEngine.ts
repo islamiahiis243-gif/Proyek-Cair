@@ -7,8 +7,10 @@ import {
   PhysicalMaterialItem,
   ProjectModuleCode,
   ProjectReceipt,
+  ProjectSchedule,
 } from '../types';
 import { evaluateBoqPos, PartyPOV, resolveEvalContext } from './boqExecutionEngine';
+import { computeServiceBoqProgressFromSchedule } from './scheduleEngine';
 import {
   BudgetCategoryEvaluation,
   CashSummaryMetrics,
@@ -146,6 +148,7 @@ export function buildIntegratedProjectReport(params: {
   projectReceipts: ProjectReceipt[];
   documents: DokumenLaporan[];
   branding: { projectName?: string; contractorName?: string; clientName?: string };
+  projectSchedule?: ProjectSchedule | null;
   externalContributions?: ProjectModuleContribution[];
 }): IntegratedProjectReportData {
   const {
@@ -158,6 +161,7 @@ export function buildIntegratedProjectReport(params: {
     projectReceipts,
     documents,
     branding,
+    projectSchedule,
     externalContributions = [],
   } = params;
 
@@ -219,7 +223,21 @@ export function buildIntegratedProjectReport(params: {
         (p.budget_lines && p.budget_lines.some((bl) => bl.id === it.id)) ||
         p.nama_barang === it.nama_barang
     );
-    const ev = evaluateBoqPos(it, pm, stockMutations || [], boqCtx);
+    const effectiveIt =
+      !it.is_stock_item && (Number(it.qty_keluar_total) || 0) <= 0 && projectSchedule
+        ? (() => {
+            const svc = computeServiceBoqProgressFromSchedule(it, projectSchedule);
+            if (svc.progressPct <= 0) return it;
+            const eqOut = Number(((svc.progressPct / 100) * (Number(it.qty_boq) || 0)).toFixed(3));
+            return {
+              ...it,
+              qty_keluar_total: eqOut,
+              qty_pemenuhan_sisa: Math.max(0, Number(((Number(it.qty_boq) || 0) - eqOut).toFixed(3))),
+              progress_pemenuhan: svc.progressPct,
+            };
+          })()
+        : it;
+    const ev = evaluateBoqPos(effectiveIt, pm, stockMutations || [], boqCtx);
 
     if (ev.statusKey === 'TUNTAS' || ev.statusKey === 'LEBIH') {
       tuntasCount += 1;
@@ -237,9 +255,10 @@ export function buildIntegratedProjectReport(params: {
       jatahKlienBelumSerahCount += 1;
     }
 
-    const itemPct =
-      (Number(it.qty_boq) || 0) > 0
-        ? Math.min(100, ((Number(it.qty_keluar_total) || 0) / Number(it.qty_boq)) * 100)
+    const itemPct = !effectiveIt.is_stock_item && projectSchedule
+      ? computeServiceBoqProgressFromSchedule(effectiveIt, projectSchedule).progressPct
+      : (Number(effectiveIt.qty_boq) || 0) > 0
+        ? Math.min(100, ((Number(effectiveIt.qty_keluar_total) || 0) / Number(effectiveIt.qty_boq)) * 100)
         : 0;
     sumProgressPct += itemPct;
 

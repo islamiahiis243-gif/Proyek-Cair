@@ -1195,7 +1195,13 @@ export function findUnreconciledStockReceipts(
 
   const results: UnreconciledStockReceiptItem[] = [];
   for (const g of groups.values()) {
-    const totalAmountRp = g.explicitTotalRp > 0 ? g.explicitTotalRp : Math.round(g.computedItemsTotalRp);
+    const computedRounded = Math.round(g.computedItemsTotalRp);
+    const totalAmountRp =
+      g.explicitTotalRp > 0
+        ? g.itemCount > 1 && computedRounded > g.explicitTotalRp
+          ? computedRounded
+          : g.explicitTotalRp
+        : computedRounded;
     if (totalAmountRp <= 0) continue;
 
     const previewItems = g.itemNames.slice(0, 3).join(', ');

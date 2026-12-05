@@ -76,7 +76,12 @@ import {
 } from '../lib/dailyProgressEngine';
 import { getReceiptSignedUrl, uploadReceiptFile } from '../lib/receiptStorage';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
-import { evaluateScheduleProgress } from '../lib/scheduleEngine';
+import {
+  AutoDailyReportMode,
+  buildAutoDailyReportFromSchedule,
+  evaluateScheduleProgress,
+} from '../lib/scheduleEngine';
+import type { ProjectScheduleItem } from '../types';
 
 interface DailyProgressModalProps {
   existingReports: DailyProgressReport[];
@@ -105,6 +110,7 @@ interface DailyProgressModalProps {
     catatan?: string;
   }) => Promise<{ success: boolean; message: string }>;
   onOpenScheduleTab?: () => void;
+  onAutoSyncSchedule?: (updatedItems: ProjectScheduleItem[]) => Promise<{ success: boolean; message?: string }>;
   onSave: (
     payload: Omit<DailyProgressReport, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> & {
       id?: string;
@@ -136,6 +142,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   onClose,
   onAddManualWeatherLog,
   onOpenScheduleTab,
+  onAutoSyncSchedule,
   onSave,
 }) => {
   const todayStr = getLocalDateIso();
@@ -164,9 +171,30 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   );
   const [executiveSummary, setExecutiveSummary] = useState(editingReport?.executive_summary || '');
 
+  const [autoPlanMode, setAutoPlanMode] = useState<AutoDailyReportMode>('HYBRID_GUDANG_DAN_PLAN');
+  const [autoSyncCurveOnSave, setAutoSyncCurveOnSave] = useState<boolean>(canAssess && !editingReport);
+
+  const initialAutoReport = useMemo(
+    () =>
+      !editingReport && projectSchedule && projectSchedule.items.length > 0
+        ? buildAutoDailyReportFromSchedule({
+            schedule: projectSchedule,
+            boqItems: items,
+            stockMutations,
+            reportDate: initialDate,
+            mode: 'HYBRID_GUDANG_DAN_PLAN',
+          })
+        : null,
+    // Hanya dievaluasi sekali saat mount untuk laporan baru
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   const [workItems, setWorkItems] = useState<DailyWorkItem[]>(
     editingReport?.work_items?.length
       ? editingReport.work_items
+      : initialAutoReport && initialAutoReport.workItems.length > 0
+      ? initialAutoReport.workItems
       : [
           {
             id: makeId('work'),
@@ -487,10 +515,54 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     [reportDate, branding.projectName, overallStatus, workItems, manpowerTotals.totalWorkers, hasIssueToday, issuesLogs, hseData.status_k3, clientRequests]
   );
 
+  const autoSuggestionForDate = useMemo(
+    () =>
+      projectSchedule && projectSchedule.items.length > 0
+        ? buildAutoDailyReportFromSchedule({
+            schedule: projectSchedule,
+            boqItems: items,
+            stockMutations,
+            reportDate,
+            mode: autoPlanMode,
+          })
+        : null,
+    [projectSchedule, items, stockMutations, reportDate, autoPlanMode]
+  );
+
+  const applyAutoFromScheduleForDate = (targetDate: string, targetMode: AutoDailyReportMode) => {
+    if (!projectSchedule || projectSchedule.items.length === 0) return;
+    const auto = buildAutoDailyReportFromSchedule({
+      schedule: projectSchedule,
+      boqItems: items,
+      stockMutations,
+      reportDate: targetDate,
+      mode: targetMode,
+    });
+    if (auto.workItems.length > 0) {
+      setWorkItems(auto.workItems);
+      setFeedback({
+        type: 'ok',
+        text: `Progres diisi otomatis untuk ${targetDate}: ${auto.workItems.length} sub-divisi aktif (Realisasi ${auto.suggestedActualCumPct.toFixed(2)}% vs Rencana ${auto.plannedCumPct.toFixed(2)}%).`,
+      });
+    }
+  };
+
   const handleDateChange = (nextDate: string) => {
     setReportDate(nextDate);
     if (!editingReport) {
       setReportNo(generateDailyReportNo(existingReports, nextDate, branding.projectCode));
+      if (projectSchedule && projectSchedule.items.length > 0) {
+        const auto = buildAutoDailyReportFromSchedule({
+          schedule: projectSchedule,
+          boqItems: items,
+          stockMutations,
+          reportDate: nextDate,
+          mode: autoPlanMode,
+        });
+        if (auto.workItems.length > 0) {
+          setWorkItems(auto.workItems);
+        }
+      }
     }
   };
 
@@ -611,14 +683,22 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     planned_cum_pct:
       editingReport && typeof editingReport.planned_cum_pct === 'number'
         ? editingReport.planned_cum_pct
-        : (scheduleEval?.plannedCumPct ?? null),
+        : (autoSuggestionForDate?.plannedCumPct ?? scheduleEval?.plannedCumPct ?? null),
     actual_cum_pct:
       editingReport && typeof editingReport.actual_cum_pct === 'number'
         ? editingReport.actual_cum_pct
-        : (scheduleEval?.actualCumPct ?? null),
+        : (autoSuggestionForDate?.suggestedActualCumPct ?? scheduleEval?.actualCumPct ?? null),
     wbs_progress:
       editingReport && Array.isArray(editingReport.wbs_progress) && editingReport.wbs_progress.length > 0
         ? editingReport.wbs_progress
+        : autoSuggestionForDate && autoSuggestionForDate.updatedScheduleItems.length > 0
+        ? autoSuggestionForDate.updatedScheduleItems.map((it) => ({
+            wbs_code: it.wbs_code,
+            name: it.name,
+            weight_pct: Number(it.weight_pct || 0),
+            actual_pct: Number(it.actual_pct || 0),
+            weighted_pct: Math.round((Number(it.actual_pct || 0) / 100) * Number(it.weight_pct || 0) * 100) / 100,
+          }))
         : (scheduleEval?.wbsSnapshot ?? []),
     status_dokumen: editingReport?.status_dokumen || 'DITERBITKAN',
     created_by_name: editingReport?.created_by_name || actorName,
@@ -654,6 +734,16 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     setSaving(true);
     setFeedback(null);
     const res = await onSave({ ...draft, id: editingReport?.id });
+    if (
+      res.success &&
+      canAssess &&
+      autoSyncCurveOnSave &&
+      onAutoSyncSchedule &&
+      autoSuggestionForDate &&
+      autoSuggestionForDate.updatedScheduleItems.length > 0
+    ) {
+      await onAutoSyncSchedule(autoSuggestionForDate.updatedScheduleItems);
+    }
     setSaving(false);
     if (res.success) onClose();
     else setFeedback({ type: 'err', text: res.message });
@@ -785,7 +875,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     Apa saja yang dikerjakan hari ini?
                   </h3>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Ketik kegiatan lapangan atau tarik 1-klik dari Barang Keluar Gudang hari ini.
+                    Otomatis terisi dari Kurva S Rencana, Jasa/Upah BOQ &amp; mutasi gudang — Anda tinggal koreksi jika ada penyesuaian lapangan.
                   </p>
                 </div>
                 {remainingOutgoingSuggestions.length > 0 ? (
@@ -804,6 +894,63 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   </span>
                 ) : null}
               </div>
+
+              {/* Otomatisasi Progres Harian Berbasis Kurva "S" Rencana */}
+              {!readOnly && projectSchedule && projectSchedule.items.length > 0 && autoSuggestionForDate && (
+                <div className="rounded-xl border border-emerald-300/80 bg-emerald-50/70 p-3 text-xs dark:border-emerald-800/70 dark:bg-emerald-950/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-emerald-900 dark:text-emerald-200">
+                      <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>
+                        Otomatis Kurva "S": Realisasi {autoSuggestionForDate.suggestedActualCumPct.toFixed(2)}% vs Rencana {autoSuggestionForDate.plannedCumPct.toFixed(2)}%
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAutoPlanMode('HYBRID_GUDANG_DAN_PLAN');
+                          applyAutoFromScheduleForDate(reportDate, 'HYBRID_GUDANG_DAN_PLAN');
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                          autoPlanMode === 'HYBRID_GUDANG_DAN_PLAN'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        Gudang + Kurva S Plan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAutoPlanMode('IKUTI_KURVA_S_PLAN');
+                          applyAutoFromScheduleForDate(reportDate, 'IKUTI_KURVA_S_PLAN');
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                          autoPlanMode === 'IKUTI_KURVA_S_PLAN'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        Samakan Target Plan ({autoSuggestionForDate.plannedCumPct.toFixed(1)}%)
+                      </button>
+                    </div>
+                  </div>
+                  {canAssess && (
+                    <label className="mt-2 flex items-center gap-2 text-[11px] text-emerald-800 dark:text-emerald-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoSyncCurveOnSave}
+                        onChange={(e) => setAutoSyncCurveOnSave(e.target.checked)}
+                        className="rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>
+                        Otomatis perbarui Garis Hijau Kurva "S" Proyek saat laporan diterbitkan/disimpan
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
 
               {/* Mass-Toggle Sub-Divisi BOQ / WBS Paralel (bisa centang banyak sub-bagian sekaligus!) */}
               {!readOnly && projectSchedule && projectSchedule.items.length > 0 && (() => {

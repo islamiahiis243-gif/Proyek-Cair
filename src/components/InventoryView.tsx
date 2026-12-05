@@ -8,9 +8,10 @@ import {makeBoqCsv,parseBoqCsv} from '../lib/boqCsv';
 import {resolveEvalContext,evaluateBoqPos,getActionVariantClass,BoqPosEvaluation} from '../lib/boqExecutionEngine';
 import {isClientProvidedRemark} from '../lib/stockMutationEngine';
 import {buildClientSupplyRemark,evaluateBatchBoqEdit} from '../lib/massActionEngine';
+import {computeServiceBoqProgressFromSchedule} from '../lib/scheduleEngine';
 interface InventoryViewProps{onQuickMutate:(item:ItemBarang,type:'MASUK'|'KELUAR')=>void;canMutate:boolean;}
 export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutate})=>{
- const {items,boqSections,stockMutations,purchaseOrders,physicalMaterials,tenantBranding,dataReady,dataError,activeProject,activeWorkspaceId,refreshData,activeRole,canViewFinancials,setCurrentView,goBack}=useApp();
+ const {items,boqSections,stockMutations,purchaseOrders,physicalMaterials,projectSchedule,tenantBranding,dataReady,dataError,activeProject,activeWorkspaceId,refreshData,activeRole,canViewFinancials,setCurrentView,goBack}=useApp();
  const isViewer=activeRole==='Viewer/Pengamat';
  const canReadBoq=Boolean(activeProject?.permissions.includes('boq.read'));
  const canReadInventory=Boolean(activeProject?.permissions.includes('inventory.read'));
@@ -174,12 +175,12 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
     <div className="flex items-center justify-center gap-1">
      <button
       type="button"
-      onClick={() => onQuickMutate(item, 'KELUAR')}
-      title={evalPos.actionTooltip}
+      onClick={() => setCurrentView(!isViewer && canViewFinancials ? 'cashflow' : 'daily-progress')}
+      title="Pos Jasa/Upah dibayar lewat Mutasi Kas & progresnya terhitung otomatis di Kurva S / Laporan Harian"
       className={`inline-flex items-center justify-center gap-1 min-w-[76px] h-7 px-2 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${getActionVariantClass('indigo')}`}
      >
       <ClipboardCheck className="w-3 h-3" />
-      <span>Catat</span>
+      <span>{!isViewer && canViewFinancials ? 'Kas Upah' : 'Kurva S'}</span>
      </button>
      <button
       type="button"
@@ -396,7 +397,7 @@ export const InventoryView:React.FC<InventoryViewProps>=({onQuickMutate,canMutat
       <td className="px-3 py-3 text-right font-mono text-rose-700 dark:text-rose-400">{canReadInventory?(x.qty_keluar_total>0?x.qty_keluar_total.toLocaleString('id-ID',{maximumFractionDigits:4}):(x.is_stock_item?'0':'—')):'—'}</td>
       <td className="px-3 py-3 text-right font-mono font-semibold text-amber-700 dark:text-amber-400">{canReadInventory?x.qty_pemenuhan_sisa.toLocaleString('id-ID',{maximumFractionDigits:4}):'—'}</td>
       <td className="px-3 py-3 text-right font-mono font-semibold text-slate-900 dark:text-white">{canReadInventory&&x.is_stock_item?x.stok_saat_ini.toLocaleString('id-ID',{maximumFractionDigits:4}):canReadInventory?'— (Jasa)':'—'}</td>
-      <td className="min-w-[145px] px-3 py-3">{!canReadInventory?<span className="text-[10px] text-slate-400">—</span>:x.is_stock_item||x.qty_keluar_total>0?<div><div className="flex items-center justify-between gap-2 text-[10px]"><span className="font-semibold text-slate-700 dark:text-slate-200">{x.status_pemenuhan}</span><span className="font-mono text-slate-500">{x.progress_pemenuhan.toLocaleString('id-ID',{maximumFractionDigits:1})}%</span></div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700"><div className={`h-full rounded-full ${x.status_pemenuhan==='Terpenuhi'?'bg-emerald-500':x.status_pemenuhan==='Melebihi BOQ'?'bg-violet-500':'bg-blue-500'}`} style={{width:`${Math.min(x.progress_pemenuhan,100)}%`}}/></div><div className="mt-1 text-[9px] text-slate-400">{x.is_stock_item?'Masuk kumulatif ÷ Qty BOQ':'Realisasi keluar ÷ Qty BOQ'}</div></div>:<span className="text-[10px] text-slate-400">Belum ada realisasi</span>}</td>
+      <td className="min-w-[145px] px-3 py-3">{!canReadInventory?<span className="text-[10px] text-slate-400">—</span>:!x.is_stock_item?(()=>{const svc=computeServiceBoqProgressFromSchedule(x,projectSchedule);const pct=svc.progressPct;return <div><div className="flex items-center justify-between gap-2 text-[10px]"><span className="font-semibold text-indigo-700 dark:text-indigo-300">{pct>=100?'Tuntas':pct>0?'Berjalan (Kurva S)':'Sesuai Jadwal'}</span><span className="font-mono text-slate-500">{pct.toLocaleString('id-ID',{maximumFractionDigits:1})}%</span></div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700"><div className={`h-full rounded-full ${pct>=100?'bg-emerald-500':'bg-indigo-500'}`} style={{width:`${Math.min(pct,100)}%`}}/></div><div className="mt-1 text-[9px] text-slate-400">{svc.basisLabel}</div></div>;})():<div><div className="flex items-center justify-between gap-2 text-[10px]"><span className="font-semibold text-slate-700 dark:text-slate-200">{x.status_pemenuhan}</span><span className="font-mono text-slate-500">{x.progress_pemenuhan.toLocaleString('id-ID',{maximumFractionDigits:1})}%</span></div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700"><div className={`h-full rounded-full ${x.status_pemenuhan==='Terpenuhi'?'bg-emerald-500':x.status_pemenuhan==='Melebihi BOQ'?'bg-violet-500':'bg-blue-500'}`} style={{width:`${Math.min(x.progress_pemenuhan,100)}%`}}/></div><div className="mt-1 text-[9px] text-slate-400">Masuk kumulatif ÷ Qty BOQ</div></div>}</td>
       <td className="px-3 py-3 text-center">{canReadInventory?renderBoqStatusBadge(x, evalPos):<span className="text-[10px] text-slate-400">—</span>}</td>
       <td className="px-3 py-3 text-center">{renderActionButtons(x, evalPos)}</td>
      </tr>

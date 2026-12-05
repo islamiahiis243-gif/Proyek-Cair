@@ -139,18 +139,34 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
   const trimmedQuery = deferredSearchQuery.trim();
   const hasTypedSearch = trimmedQuery.length > 0;
 
-  // Pra-indeks teks pencarian material & pos jasa BOQ agar tidak re-map/re-join array pada setiap ketukan tuts
+  // Pra-indeks teks pencarian KHUSUS barang fisik (Pos Jasa/Upah BOQ dipisahkan ke Kas & Kurva S)
   const searchableBoqList = useMemo(() => {
-    return physicalMaterials.map((pm) => {
-      const boqInfo = pm.budget_lines.map((bl) => `${bl.kode_boq} ${bl.kategori}`).join(' ');
-      return {
-        pm,
-        name: pm.nama_barang,
-        uom: pm.satuan || '',
-        boqInfo
-      };
-    });
+    return physicalMaterials
+      .filter((pm) => pm.is_stock_item)
+      .map((pm) => {
+        const boqInfo = pm.budget_lines.map((bl) => `${bl.kode_boq} ${bl.kategori}`).join(' ');
+        return {
+          pm,
+          name: pm.nama_barang,
+          uom: pm.satuan || '',
+          boqInfo
+        };
+      });
   }, [physicalMaterials]);
+
+  const matchedServiceBoqItems = useMemo(() => {
+    if (!hasTypedSearch) return [];
+    return physicalMaterials
+      .filter((pm) => !pm.is_stock_item)
+      .map((pm) => ({
+        pm,
+        score: scoreFuzzyMatch(trimmedQuery, pm.nama_barang, pm.satuan || '', pm.budget_lines.map((b) => b.kode_boq).join(' '))
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map((x) => x.pm);
+  }, [hasTypedSearch, trimmedQuery, physicalMaterials]);
 
   const filteredBoqMatches = useMemo(() => {
     if (!hasTypedSearch) return [];
@@ -654,9 +670,21 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                     </button>
                   ))}
 
-                  {filteredBoqMatches.length === 0 && filteredCustomMatches.length === 0 && (
+                  {filteredBoqMatches.length === 0 && filteredCustomMatches.length === 0 && matchedServiceBoqItems.length === 0 && (
                     <div className="p-5 text-center text-sm text-slate-600 dark:text-slate-300 font-medium">
                       "{trimmedQuery}" tidak ditemukan di daftar. Klik <b>Lainnya</b> di bawah untuk mencatatnya.
+                    </div>
+                  )}
+
+                  {matchedServiceBoqItems.length > 0 && (
+                    <div className="p-3.5 bg-violet-50/80 dark:bg-violet-950/40 text-xs text-violet-900 dark:text-violet-200 space-y-1">
+                      <div className="font-bold flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+                        <span>Pos Jasa / Upah BOQ Ditemukan (Jalur Non-Gudang):</span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-violet-800/90 dark:text-violet-300/90">
+                        {matchedServiceBoqItems.map((s) => s.nama_barang).join(', ')} — pos jasa/upah tidak dicatat di Gudang agar tidak dobel tagihan kas. Pembayaran dicatat di <b>Mutasi Dana (Kas)</b> dan progresnya terhitung otomatis di <b>Kurva S / Laporan Harian</b>.
+                      </p>
                     </div>
                   )}
                 </div>

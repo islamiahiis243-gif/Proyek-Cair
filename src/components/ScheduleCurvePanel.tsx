@@ -1156,7 +1156,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 Peringatan Dini Material (Jadwal 2 Minggu Ke Depan — {lookAheadAlerts.length} Sub-Divisi)
               </span>
             </div>
-            {onOpenProcurement && (
+            {onOpenProcurement ? (
               <button
                 type="button"
                 onClick={onOpenProcurement}
@@ -1164,7 +1164,15 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
               >
                 Buka Pengadaan / PO
               </button>
-            )}
+            ) : onOpenWarehouse ? (
+              <button
+                type="button"
+                onClick={onOpenWarehouse}
+                className="rounded-xl bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+              >
+                Buka Mutasi Barang →
+              </button>
+            ) : null}
           </div>
           <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {lookAheadAlerts.slice(0, 4).map((al) => (
@@ -1554,7 +1562,9 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                   <tr>
                                     <th className="py-1.5 pr-2">Kode, Jenis & Nama Item BOQ</th>
                                     <th className="px-2 py-1.5 text-right">Vol. BOQ</th>
-                                    {showFinancials && <th className="px-2 py-1.5 text-right">PO</th>}
+                                    {showFinancials && Boolean(onOpenProcurement) && (
+                                      <th className="px-2 py-1.5 text-right">PO</th>
+                                    )}
                                     <th className="px-2 py-1.5 text-right">Masuk / Pakai</th>
                                     {showFinancials && <th className="px-2 py-1.5 text-right">Subtotal</th>}
                                     <th className="pl-2 py-1.5 text-right">Status & Aksi</th>
@@ -1576,14 +1586,22 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                         ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                                         : 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300';
 
+                                    const effectiveActionTarget =
+                                      row.smart_action_target === 'PROCUREMENT' && !onOpenProcurement
+                                        ? 'WAREHOUSE'
+                                        : row.smart_action_target;
+                                    const effectiveActionLabel =
+                                      row.smart_action_target === 'PROCUREMENT' && !onOpenProcurement
+                                        ? 'Catat Masuk'
+                                        : row.smart_action_label;
                                     const canRunAction =
                                       !isClientViewer &&
-                                      row.smart_action_target !== 'NONE' &&
-                                      (row.smart_action_target === 'WAREHOUSE'
+                                      effectiveActionTarget !== 'NONE' &&
+                                      (effectiveActionTarget === 'WAREHOUSE'
                                         ? Boolean(onOpenWarehouse)
-                                        : row.smart_action_target === 'PROCUREMENT'
+                                        : effectiveActionTarget === 'PROCUREMENT'
                                         ? Boolean(onOpenProcurement)
-                                        : row.smart_action_target === 'CASHFLOW'
+                                        : effectiveActionTarget === 'CASHFLOW'
                                         ? showFinancials && Boolean(onOpenCashflow)
                                         : false);
 
@@ -1614,7 +1632,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                         <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
                                           {row.qty_boq} {row.satuan}
                                         </td>
-                                        {showFinancials && (
+                                        {showFinancials && Boolean(onOpenProcurement) && (
                                           <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-600 dark:text-slate-400">
                                             {row.is_stock_item ? row.qty_po : '—'}
                                           </td>
@@ -1640,16 +1658,16 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() => {
-                                                  if (row.smart_action_target === 'PROCUREMENT')
+                                                  if (effectiveActionTarget === 'PROCUREMENT')
                                                     onOpenProcurement?.();
-                                                  else if (row.smart_action_target === 'WAREHOUSE')
+                                                  else if (effectiveActionTarget === 'WAREHOUSE')
                                                     onOpenWarehouse?.();
-                                                  else if (row.smart_action_target === 'CASHFLOW')
+                                                  else if (effectiveActionTarget === 'CASHFLOW')
                                                     onOpenCashflow?.();
                                                 }}
                                                 className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-indigo-700"
                                               >
-                                                {row.smart_action_label}
+                                                {effectiveActionLabel}
                                               </button>
                                             )}
                                           </div>

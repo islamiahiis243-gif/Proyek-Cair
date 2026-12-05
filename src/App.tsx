@@ -2,6 +2,7 @@ import React, { useState, Suspense, lazy } from 'react';
 import { Analytics } from '@vercel/analytics/react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import { AppProvider, useApp } from './context/AppContext';
+import { ENABLE_PROCUREMENT_MODULE } from './lib/featureFlags';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
@@ -137,9 +138,9 @@ const MainApp: React.FC = () => {
                     setIsModalOpen={setIsCashModalOpen}
                     defaultType={preselectedCashType}
                   />
-                ) : currentView === 'procurement' && hasFinancialAccess ? (
+                ) : currentView === 'procurement' && hasFinancialAccess && ENABLE_PROCUREMENT_MODULE ? (
                   <ProcurementView />
-                ) : (currentView === 'cashflow' || currentView === 'procurement') && !hasFinancialAccess ? (
+                ) : (currentView === 'cashflow' || (currentView === 'procurement' && (!hasFinancialAccess || !ENABLE_PROCUREMENT_MODULE))) ? (
                   <DashboardView
                     onOpenStockModal={handleOpenStockModal}
                     onOpenCashModal={handleOpenCashModal}

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAutoDailyReportFromSchedule,
   buildScheduleFromBoq,
   buildWbsBoqDrilldown,
   computeDailyReportScheduleSyncPreview,
+  computeServiceBoqProgressFromSchedule,
   computeSuggestedActualPct,
   evaluateAutoLiveCurve,
   evaluateBoqBaselineDrift,
@@ -801,4 +803,117 @@ test('computeDailyReportScheduleSyncPreview hanya aktif pada laporan DIPERIKSA/D
     ),
     null
   );
+});
+
+test('buildAutoDailyReportFromSchedule, computeServiceBoqProgressFromSchedule & surplus pool allocation', () => {
+  const schedule: ProjectSchedule = {
+    id: 'sch-auto-1',
+    project_id: 'prj-1',
+    title: 'Jadwal Otomatis',
+    revision: '01',
+    start_date: '2026-11-13',
+    total_weeks: 4,
+    retention_days: 30,
+    total_budget_rp: 100000000,
+    week_dates: [
+      { week: 1, label: 'M1', date: '2026-11-13' },
+      { week: 2, label: 'M2', date: '2026-11-20' },
+      { week: 3, label: 'M3', date: '2026-11-27' },
+      { week: 4, label: 'M4', date: '2026-12-04' },
+    ],
+    items: [
+      {
+        id: 'w-mat-b',
+        wbs_code: 'I.B',
+        division_code: 'I. SIPIL',
+        name: 'Pondasi',
+        budget_rp: 40000000,
+        weight_pct: 40,
+        weekly_weights: { M1: 20, M2: 20 },
+        start_week: 1,
+        end_week: 2,
+        is_time_based: false,
+        actual_pct: 0,
+      },
+      {
+        id: 'w-mat-c',
+        wbs_code: 'I.C',
+        division_code: 'I. SIPIL',
+        name: 'Slab Concrete',
+        budget_rp: 20000000,
+        weight_pct: 20,
+        weekly_weights: { M2: 20 },
+        start_week: 2,
+        end_week: 2,
+        is_time_based: false,
+        actual_pct: 0,
+      },
+      {
+        id: 'w-jasa',
+        wbs_code: 'IV.B',
+        division_code: 'IV. JASA',
+        name: 'Tenaga Kerja',
+        budget_rp: 40000000,
+        weight_pct: 40,
+        weekly_weights: { M1: 10, M2: 10, M3: 10, M4: 10 },
+        start_week: 1,
+        end_week: 4,
+        is_time_based: true,
+        actual_pct: 0,
+      },
+    ],
+  };
+
+  const matB = makeItem({ id: 'm-pasir-b', kode_boq: 'I.B.1', nama_barang: 'Pasir', satuan: 'm3', qty_boq: 5 });
+  const matC = makeItem({ id: 'm-pasir-c', kode_boq: 'I.C.1', nama_barang: 'Pasir', satuan: 'm3', qty_boq: 5 });
+  const jasa = makeItem({ id: 'j-1', kode_boq: 'IV/B/1', nama_barang: 'Tenaga Kerja Sipil', satuan: 'H.O', qty_boq: 100, is_stock_item: false });
+
+  // Surplus Pasir KELUAR di I.B.1 (8 m3 padahal BOQ I.B.1 = 5 m3) mengalir mengisi 3/5 = 60% ke I.C.1
+  const txs: MutasiBarang[] = [
+    {
+      id: 'tx-pool-1',
+      barang_id: 'm-pasir-b',
+      nama_barang: 'Pasir',
+      jenis: 'KELUAR',
+      jumlah: 8,
+      satuan: 'm3',
+      tujuan_keperluan: 'Cor & Pondasi',
+      pic_penerima_penyerah: 'Mandor',
+      tanggal: '2026-11-26',
+      stok_sebelum: 10,
+      stok_sesudah: 2,
+      status_dokumen: 'DITERBITKAN',
+    },
+  ];
+
+  const poolSug = computeSuggestedActualPct(schedule.items[1], [matB, matC, jasa], txs, '2026-11-26', schedule);
+  assert.equal(poolSug.basis, 'GUDANG_KELUAR');
+  assert.equal(poolSug.suggestedPct, 60);
+
+  // Pos Jasa BOQ tetap mendapat progres otomatis dari Kurva S Plan meski tidak melalui gudang
+  const svcProg = computeServiceBoqProgressFromSchedule(jasa, schedule, '2026-11-26');
+  assert.equal(svcProg.progressPct, 50);
+
+  // Laporan harian terisi otomatis dari Kurva S Plan + Gudang (akhir M2: I.B 100%, I.C 60%, IV.B 50%)
+  const autoDaily = buildAutoDailyReportFromSchedule({
+    schedule,
+    boqItems: [matB, matC, jasa],
+    stockMutations: txs,
+    reportDate: '2026-11-26',
+    mode: 'HYBRID_GUDANG_DAN_PLAN',
+  });
+  assert.equal(autoDaily.workItems.length, 3);
+  assert.equal(autoDaily.plannedCumPct, 80); // M1+M2 = 40 + 20 + 20 = 80
+  assert.equal(autoDaily.suggestedActualCumPct, 72); // 100%*40 + 60%*20 + 50%*40 = 40 + 12 + 20 = 72
+  assert.ok(autoDaily.summaryText.includes('2026-11-26'));
+
+  // Mode Samakan Target Plan: mengikuti tepat Kurva S Plan (80%)
+  const autoPlanOnly = buildAutoDailyReportFromSchedule({
+    schedule,
+    boqItems: [matB, matC, jasa],
+    stockMutations: txs,
+    reportDate: '2026-11-26',
+    mode: 'IKUTI_KURVA_S_PLAN',
+  });
+  assert.equal(autoPlanOnly.suggestedActualCumPct, 80);
 });

@@ -7,6 +7,8 @@
 import type {
   DailyProgressReport,
   DailyWbsProgressSnapshot,
+  DailyWorkBoqLink,
+  DailyWorkItem,
   ItemBarang,
   MutasiBarang,
   MutasiKas,
@@ -603,6 +605,108 @@ export function matchBoqItemsToWbs(wbsCode: string, materials: ItemBarang[]): It
 }
 
 /**
+ * Menghitung target persentase kumulatif rencana (0..100%) untuk 1 baris sub-divisi WBS
+ * hingga tanggal asOfDate mengikuti Kurva S Rencana (weekly_weights atau proporsi hari kalender).
+ */
+export function computeWbsPlannedPctAtDate(
+  item: ProjectScheduleItem,
+  schedule: Pick<ProjectSchedule, 'start_date' | 'total_weeks' | 'week_dates'>,
+  asOfDate: string = getLocalDateIso()
+): number {
+  const totalWeeks = Math.max(1, schedule.total_weeks || schedule.week_dates?.length || 12);
+  const weekDates: ProjectScheduleWeek[] =
+    Array.isArray(schedule.week_dates) && schedule.week_dates.length > 0
+      ? schedule.week_dates
+      : Array.from({ length: totalWeeks }, (_, i) => ({
+          week: i + 1,
+          label: `M${i + 1}`,
+          date: addDaysToIso(schedule.start_date, i * 7),
+        }));
+
+  const startDate = weekDates[0]?.date || schedule.start_date;
+  const rawElapsed = diffDaysIso(startDate, asOfDate);
+  if (rawElapsed < 0) return 0;
+
+  const totalWeeklyWeight = weekDates.reduce(
+    (sum, w) => sum + Math.max(0, Number(item.weekly_weights?.[w.label] || 0)),
+    0
+  );
+
+  if (totalWeeklyWeight > 0) {
+    let earnedWeight = 0;
+    for (const w of weekDates) {
+      const weightW = Math.max(0, Number(item.weekly_weights?.[w.label] || 0));
+      if (weightW <= 0) continue;
+      const wStart = w.date;
+      const wElapsed = diffDaysIso(wStart, asOfDate);
+      if (wElapsed < 0) continue;
+      if (wElapsed >= 6) {
+        earnedWeight += weightW;
+      } else {
+        const dayFraction = Math.min(1, (wElapsed + 1) / 7);
+        earnedWeight += weightW * dayFraction;
+      }
+    }
+    return round2(Math.min(100, Math.max(0, (earnedWeight / totalWeeklyWeight) * 100)));
+  }
+
+  // Fallback linear berdasarkan rentang minggu start_week..end_week
+  const startWeekDate =
+    weekDates.find((w) => w.week === item.start_week)?.date ||
+    addDaysToIso(schedule.start_date, (Math.max(1, item.start_week) - 1) * 7);
+  const endWeekStart =
+    weekDates.find((w) => w.week === item.end_week)?.date ||
+    addDaysToIso(schedule.start_date, (Math.max(1, item.end_week) - 1) * 7);
+  const endDate = addDaysToIso(endWeekStart, 7);
+  const totalDays = Math.max(1, diffDaysIso(startWeekDate, endDate));
+  const elapsed = Math.max(0, Math.min(totalDays, diffDaysIso(startWeekDate, asOfDate)));
+  return round2((elapsed / totalDays) * 100);
+}
+
+/**
+ * Mengambil progres otomatis pos Jasa / Upah / Operasional (is_stock_item === false) di BOQ
+ * dari WBS Kurva "S" terkait (agar jasa/upah tetap menggerakkan progres tanpa jalur gudang).
+ */
+export function computeServiceBoqProgressFromSchedule(
+  boqItem: ItemBarang,
+  schedule: ProjectSchedule | null | undefined,
+  asOfDate: string = getLocalDateIso()
+): { progressPct: number; basisLabel: string; wbsCode?: string; wbsName?: string } {
+  const existingPct = Math.max(0, Math.min(100, Number(boqItem.progress_pemenuhan || 0)));
+  if (!schedule || !Array.isArray(schedule.items) || schedule.items.length === 0) {
+    return { progressPct: existingPct, basisLabel: existingPct > 0 ? 'Realisasi Tercatat' : 'Belum dimulai' };
+  }
+
+  const matchedWbs = schedule.items.filter(
+    (wbs) => matchBoqItemsToWbs(wbs.wbs_code, [boqItem]).length > 0
+  );
+  if (matchedWbs.length === 0) {
+    return { progressPct: existingPct, basisLabel: existingPct > 0 ? 'Realisasi Tercatat' : 'Belum tertaut WBS' };
+  }
+
+  let totalBudgetWeight = 0;
+  let weightedPct = 0;
+  for (const wbs of matchedWbs) {
+    const w = Math.max(0.01, Number(wbs.budget_rp || wbs.weight_pct || 1));
+    const officialActual = Math.max(0, Math.min(100, Number(wbs.actual_pct || 0)));
+    const planPct = computeWbsPlannedPctAtDate(wbs, schedule, asOfDate);
+    const effective = Math.max(officialActual, planPct);
+    totalBudgetWeight += w;
+    weightedPct += effective * w;
+  }
+
+  const computedPct = round2(Math.min(100, Math.max(existingPct, weightedPct / totalBudgetWeight)));
+  const primary = matchedWbs[0];
+  const anyOfficial = matchedWbs.some((w) => Number(w.actual_pct || 0) > 0);
+  return {
+    progressPct: computedPct,
+    basisLabel: anyOfficial ? `Kurva S (${primary.wbs_code})` : `Otomatis Kurva S Plan (${primary.wbs_code})`,
+    wbsCode: primary.wbs_code,
+    wbsName: primary.name,
+  };
+}
+
+/**
  * Opsi A (Hibrida Cerdas): Menghitung saran otomatis % progres fisik suatu sub-divisi WBS
  * untuk membantu Supervisor/PM mengambil keputusan (bukan memaksa angka).
  */
@@ -635,12 +739,22 @@ export function computeSuggestedActualPct(
     };
   }
 
-  // 2. Sub-divisi fisik/material -> rasio pemakaian gudang (KELUAR) terhadap BOQ
+  // 2. Sub-divisi fisik/material -> rasio pemakaian gudang (KELUAR) terhadap BOQ (termasuk fallback pool sejenis)
   const physicalBoq = matchedBoq.filter(
     (m) => m.is_stock_item !== false && Number(m.qty_boq || 0) > 0
   );
 
+  // Bila WBS hanya berisi pos Jasa/Non-Stok BOQ (tanpa item material gudang), ikuti Kurva S Rencana
   if (physicalBoq.length === 0) {
+    if (matchedBoq.length > 0) {
+      const planPct = computeWbsPlannedPctAtDate(item, schedule, asOfDate);
+      return {
+        suggestedPct: planPct,
+        basis: 'HARI_KALENDER',
+        explanation: `Pos jasa/non-gudang BOQ (${matchedBoq.length} pos): ${planPct}% sesuai Kurva S Rencana`,
+        matchedBoqCount: matchedBoq.length,
+      };
+    }
     return {
       suggestedPct: item.actual_pct || 0,
       basis: 'BELUM_ADA_DATA',
@@ -653,6 +767,33 @@ export function computeSuggestedActualPct(
     (tx) => !EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase())
   );
 
+  // Hitung pool surplus KELUAR untuk material bernama+satuan sama bila pemakaian tercatat melebihi 1 baris BOQ induk
+  const surplusPoolByNameUnit = new Map<string, number>();
+  const directOutByBoqId = new Map<string, number>();
+
+  for (const tx of activeTx) {
+    if (tx.jenis !== 'KELUAR' || tx.is_non_boq) continue;
+    const qty = Math.max(0, Number(tx.jumlah || 0));
+    if (qty <= 0) continue;
+    if (tx.barang_id) {
+      directOutByBoqId.set(tx.barang_id, (directOutByBoqId.get(tx.barang_id) || 0) + qty);
+    } else if (tx.nama_barang) {
+      const poolKey = `${tx.nama_barang.trim().toLowerCase()}|${(tx.satuan || '').trim().toLowerCase()}`;
+      surplusPoolByNameUnit.set(poolKey, (surplusPoolByNameUnit.get(poolKey) || 0) + qty);
+    }
+  }
+
+  for (const mat of materials) {
+    if (mat.is_stock_item === false) continue;
+    const boqQty = Math.max(0, Number(mat.qty_boq || 0));
+    const directOut = directOutByBoqId.get(mat.id) || 0;
+    if (boqQty > 0 && directOut > boqQty) {
+      const surplus = directOut - boqQty;
+      const poolKey = `${(mat.nama_barang || '').trim().toLowerCase()}|${(mat.satuan || '').trim().toLowerCase()}`;
+      surplusPoolByNameUnit.set(poolKey, (surplusPoolByNameUnit.get(poolKey) || 0) + surplus);
+    }
+  }
+
   let sumOutRatio = 0;
   let sumInRatio = 0;
   let hasAnyOut = false;
@@ -660,9 +801,16 @@ export function computeSuggestedActualPct(
 
   for (const m of physicalBoq) {
     const qtyBoq = Number(m.qty_boq || 0);
-    const outQty = activeTx
-      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR' && !tx.is_non_boq)
-      .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
+    let outQty = directOutByBoqId.get(m.id) || 0;
+    if (outQty < qtyBoq) {
+      const poolKey = `${(m.nama_barang || '').trim().toLowerCase()}|${(m.satuan || '').trim().toLowerCase()}`;
+      const availableSurplus = surplusPoolByNameUnit.get(poolKey) || 0;
+      if (availableSurplus > 0) {
+        const take = Math.min(availableSurplus, qtyBoq - outQty);
+        outQty += take;
+        surplusPoolByNameUnit.set(poolKey, Math.max(0, availableSurplus - take));
+      }
+    }
     const inQty = activeTx
       .filter((tx) => tx.barang_id === m.id && tx.jenis === 'MASUK')
       .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
@@ -1780,5 +1928,162 @@ export function computeDailyReportScheduleSyncPreview(
     matchedWbsCount: deltas.length,
     deltas,
     updatedItems,
+  };
+}
+
+export type AutoDailyReportMode = 'HYBRID_GUDANG_DAN_PLAN' | 'IKUTI_KURVA_S_PLAN';
+
+export interface AutoDailyWorkSuggestionResult {
+  workItems: DailyWorkItem[];
+  plannedCumPct: number;
+  suggestedActualCumPct: number;
+  activeWbsCount: number;
+  modeUsed: AutoDailyReportMode;
+  summaryText: string;
+  updatedScheduleItems: ProjectScheduleItem[];
+}
+
+/**
+ * Mengisi otomatis daftar pekerjaan & persentase progres Laporan Harian berdasarkan
+ * Kurva "S" Rencana + realisasi Gudang + Jasa/Upah BOQ agar pengawas tidak perlu input manual tiap hari.
+ */
+export function buildAutoDailyReportFromSchedule(params: {
+  schedule: ProjectSchedule | null | undefined;
+  boqItems: ItemBarang[];
+  stockMutations: MutasiBarang[];
+  reportDate: string;
+  mode?: AutoDailyReportMode;
+}): AutoDailyWorkSuggestionResult {
+  const {
+    schedule,
+    boqItems,
+    stockMutations,
+    reportDate,
+    mode = 'HYBRID_GUDANG_DAN_PLAN',
+  } = params;
+
+  if (!schedule || !Array.isArray(schedule.items) || schedule.items.length === 0) {
+    return {
+      workItems: [],
+      plannedCumPct: 0,
+      suggestedActualCumPct: 0,
+      activeWbsCount: 0,
+      modeUsed: mode,
+      summaryText: '',
+      updatedScheduleItems: [],
+    };
+  }
+
+  const cleanDate = (reportDate || getLocalDateIso()).slice(0, 10);
+  const startDate = schedule.week_dates?.[0]?.date || schedule.start_date;
+  const totalWeeks = Math.max(1, schedule.total_weeks || schedule.week_dates?.length || 12);
+  const rawElapsed = diffDaysIso(startDate, cleanDate);
+  const currentWeek =
+    rawElapsed < 0 ? 0 : Math.min(totalWeeks, Math.floor(Math.max(0, rawElapsed) / 7) + 1);
+
+  const activeTxUpToDate = (stockMutations || []).filter((tx) => {
+    if (EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase())) return false;
+    const d = (tx.tanggal || '').slice(0, 10);
+    return !d || d <= cleanDate;
+  });
+
+  const evalSummary = evaluateScheduleProgress(schedule, [], [], cleanDate);
+  const workItems: DailyWorkItem[] = [];
+  let suggestedCum = 0;
+
+  const updatedScheduleItems: ProjectScheduleItem[] = schedule.items.map((wbs) => {
+    const prevActual = Math.max(0, Math.min(100, Number(wbs.actual_pct || 0)));
+    const matchedBoq = matchBoqItemsToWbs(wbs.wbs_code, boqItems);
+    const hasNonStockOnly =
+      matchedBoq.length > 0 && matchedBoq.every((b) => b.is_stock_item === false);
+    const isServiceOrTimeWbs = Boolean(wbs.is_time_based) || hasNonStockOnly;
+
+    const plannedWbsPct = computeWbsPlannedPctAtDate(wbs, schedule, cleanDate);
+    const sug = computeSuggestedActualPct(wbs, boqItems, activeTxUpToDate, cleanDate, schedule);
+
+    // Cek apakah ada mutasi KELUAR persis di tanggal laporan untuk WBS ini
+    const matchedIds = new Set(matchedBoq.map((b) => b.id));
+    const hasOutOnReportDate = activeTxUpToDate.some(
+      (tx) =>
+        tx.jenis === 'KELUAR' &&
+        !tx.is_non_boq &&
+        (tx.tanggal || '').slice(0, 10) === cleanDate &&
+        tx.barang_id &&
+        matchedIds.has(tx.barang_id)
+    );
+
+    let proposedPct = prevActual;
+    if (mode === 'IKUTI_KURVA_S_PLAN') {
+      proposedPct = Math.max(prevActual, plannedWbsPct);
+    } else if (isServiceOrTimeWbs) {
+      proposedPct = Math.max(prevActual, plannedWbsPct > 0 ? plannedWbsPct : sug.suggestedPct);
+    } else if (sug.basis === 'GUDANG_KELUAR') {
+      proposedPct = Math.max(prevActual, sug.suggestedPct);
+    } else if (currentWeek > 0 && wbs.start_week <= currentWeek && plannedWbsPct > 0 && prevActual === 0) {
+      // Sub-divisi dijadwalkan aktif di Kurva S Plan minggu berjalan namun belum ada keluar gudang:
+      // tetap tarik sebagai pekerjaan aktif dengan progres rencana agar tidak nol saat dibuat otomatis
+      proposedPct = plannedWbsPct;
+    }
+
+    proposedPct = round2(Math.max(0, Math.min(100, proposedPct)));
+    suggestedCum += (proposedPct / 100) * Number(wbs.weight_pct || 0);
+
+    const isStartedInSchedule = currentWeek > 0 && wbs.start_week <= currentWeek;
+    const isActiveThisPeriod =
+      (isStartedInSchedule && (prevActual < 100 || (wbs.end_week >= currentWeek))) ||
+      hasOutOnReportDate ||
+      (proposedPct > 0 && proposedPct < 100);
+
+    if (isActiveThisPeriod && (plannedWbsPct > 0 || proposedPct > 0 || hasOutOnReportDate)) {
+      const boqLinks: DailyWorkBoqLink[] = matchedBoq.map((b) => ({
+        boq_item_id: b.id,
+        kode_boq: b.kode_boq || '',
+        nama_barang: b.nama_barang,
+      }));
+      const status: DailyWorkItem['status'] =
+        proposedPct >= 99.9 ? 'SELESAI' : proposedPct > 0 || isStartedInSchedule ? 'BERJALAN' : 'TERTUNDA';
+
+      const basisDesc = isServiceOrTimeWbs
+        ? 'Progres otomatis Jasa/Operasional sesuai Kurva S Plan'
+        : hasOutOnReportDate || sug.basis === 'GUDANG_KELUAR'
+        ? 'Otomatis gabungan Kurva S Plan & Mutasi Gudang'
+        : 'Otomatis mengacu target Kurva S Plan';
+
+      workItems.push({
+        id: `auto-wbs-${wbs.wbs_code.replace(/[^A-Za-z0-9]/g, '')}`,
+        area_zona: wbs.division_code || 'Area Proyek',
+        uraian_pekerjaan: `${wbs.wbs_code} - ${wbs.name}`,
+        target_rencana: `Target Kurva S s.d. ${cleanDate}: ${plannedWbsPct.toFixed(1)}% (Bobot ${Number(wbs.weight_pct || 0).toFixed(2)}%)`,
+        realisasi_volume: proposedPct,
+        satuan: '%',
+        progress_persen: proposedPct,
+        status,
+        boq_item_id: boqLinks[0]?.boq_item_id || null,
+        kode_boq: boqLinks.map((l) => l.kode_boq).filter(Boolean).join(', ') || wbs.wbs_code,
+        boq_links: boqLinks.length > 0 ? boqLinks : undefined,
+        catatan: basisDesc,
+      });
+    }
+
+    return {
+      ...wbs,
+      actual_pct: proposedPct,
+    };
+  });
+
+  const suggestedActualCumPct = round2(Math.min(100, suggestedCum));
+  const summaryText =
+    workItems.length > 0
+      ? `Laporan harian ${cleanDate} disusun otomatis mengacu Kurva S Rencana (${evalSummary.plannedCumPct.toFixed(2)}%) & pemakaian gudang lapangan; realisasi kumulatif tercatat ${suggestedActualCumPct.toFixed(2)}% pada ${workItems.length} sub-divisi pekerjaan aktif.`
+      : '';
+
+  return {
+    workItems,
+    plannedCumPct: evalSummary.plannedCumPct,
+    suggestedActualCumPct,
+    activeWbsCount: workItems.length,
+    modeUsed: mode,
+    summaryText,
+    updatedScheduleItems,
   };
 }

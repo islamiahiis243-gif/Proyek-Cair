@@ -1618,3 +1618,79 @@ test('Wewenang Dinamis RFIN-B & Preset Klerk Mandiri Lapangan (Solo / All-in-One
   assert.equal(evalRow3.actionLabel, 'Sahkan');
   assert.equal(evalRow3.nextWorkflowTarget, 'MENGETAHUI');
 });
+
+test('findUnreconciledStockReceipts prevents stale lower total_nota_fisik from underpaying multi-item receipts', () => {
+  const receipt: ProjectReceipt = {
+    id: 'rc-multi-4086',
+    project_id: 'proj-1',
+    reference_no: '4086/KSR/UTM/11126',
+    nama_toko: 'CV Menara Megah',
+    tanggal_nota: '2026-11-15',
+    total_nota_fisik: 400_000, // Stale nominal item pertama
+    receipt_scope: 'BELANJA_BARANG',
+  };
+
+  const stockMutations: MutasiBarang[] = [
+    {
+      id: 'st-besi10',
+      barang_id: 'b10',
+      nama_barang: 'Besi 10 TOP',
+      jenis: 'MASUK',
+      jumlah: 32,
+      satuan: 'ea',
+      tujuan_keperluan: 'Pengadaan',
+      pic_penerima_penyerah: 'Staf',
+      tanggal: '2026-11-15T08:00:00Z',
+      stok_sebelum: 0,
+      stok_sesudah: 32,
+      owner_type: 'KONTRAKTOR',
+      harga_satuan_beli: 87_000,
+      total_nota_fisik: 400_000,
+      nomor_nota: '4086/KSR/UTM/11126',
+      nama_toko: 'CV Menara Megah',
+      receipt_id: 'rc-multi-4086',
+    },
+    {
+      id: 'st-besi6',
+      barang_id: 'b6',
+      nama_barang: 'Besi 6 TOP',
+      jenis: 'MASUK',
+      jumlah: 10,
+      satuan: 'ea',
+      tujuan_keperluan: 'Pengadaan',
+      pic_penerima_penyerah: 'Staf',
+      tanggal: '2026-11-15T08:00:00Z',
+      stok_sebelum: 0,
+      stok_sesudah: 10,
+      owner_type: 'KONTRAKTOR',
+      harga_satuan_beli: 40_000,
+      total_nota_fisik: 400_000,
+      nomor_nota: '4086/KSR/UTM/11126',
+      nama_toko: 'CV Menara Megah',
+      receipt_id: 'rc-multi-4086',
+    },
+    {
+      id: 'st-semen',
+      barang_id: 'sem',
+      nama_barang: 'Semen Conch 50kg',
+      jenis: 'MASUK',
+      jumlah: 15,
+      satuan: 'bag',
+      tujuan_keperluan: 'Pengadaan',
+      pic_penerima_penyerah: 'Staf',
+      tanggal: '2026-11-15T08:00:00Z',
+      stok_sebelum: 0,
+      stok_sesudah: 15,
+      owner_type: 'KONTRAKTOR',
+      harga_satuan_beli: 100_000,
+      total_nota_fisik: 400_000,
+      nomor_nota: '4086/KSR/UTM/11126',
+      nama_toko: 'CV Menara Megah',
+      receipt_id: 'rc-multi-4086',
+    },
+  ];
+
+  const queue = findUnreconciledStockReceipts(stockMutations, [receipt], [], 'PT IMK');
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].totalAmountRp, 4_684_000);
+});

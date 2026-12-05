@@ -1,5 +1,6 @@
 import React, { useState, useEffect, startTransition } from 'react';
 import { useApp } from '../context/AppContext';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   LayoutDashboard,
   Boxes,
@@ -229,13 +230,17 @@ export const Sidebar: React.FC = () => {
               badge: cashBadge?.text || null,
               badgeTone: cashBadge?.tone,
             },
-            {
-              id: 'procurement' as const,
-              label: 'Pengadaan & PO',
-              icon: ShoppingBag,
-              badge: poBadge?.text || null,
-              badgeTone: poBadge?.tone,
-            },
+            ...(ENABLE_PROCUREMENT_MODULE
+              ? [
+                  {
+                    id: 'procurement' as const,
+                    label: 'Pengadaan & PO',
+                    icon: ShoppingBag,
+                    badge: poBadge?.text || null,
+                    badgeTone: poBadge?.tone,
+                  },
+                ]
+              : []),
           ]
         : []),
       { id: 'reports', label: 'Studio Laporan PDF', icon: FileText },

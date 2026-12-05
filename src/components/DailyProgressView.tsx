@@ -26,6 +26,7 @@ import {
   ArrowRightCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   DailyClientRequestStatus,
   DailyPhotoAttachment,
@@ -1659,7 +1660,11 @@ export const DailyProgressView: React.FC = () => {
           onPromoteNonBoqToAddendum={
             !isViewer && Boolean(canViewFinancials) ? promoteNonBoqToAddendum : undefined
           }
-          onOpenProcurement={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('procurement') : undefined}
+          onOpenProcurement={
+            ENABLE_PROCUREMENT_MODULE && !isViewer && Boolean(canViewFinancials)
+              ? () => setCurrentView('procurement')
+              : undefined
+          }
           onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
           onOpenCashflow={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('cashflow') : undefined}
           onNotify={showToast}
@@ -1706,7 +1711,11 @@ export const DailyProgressView: React.FC = () => {
             setModalOpen(true);
           }}
           onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
-          onOpenProcurement={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('procurement') : undefined}
+          onOpenProcurement={
+            ENABLE_PROCUREMENT_MODULE && !isViewer && Boolean(canViewFinancials)
+              ? () => setCurrentView('procurement')
+              : undefined
+          }
           onNotify={showToast}
         />
       )}
@@ -1763,6 +1772,7 @@ export const DailyProgressView: React.FC = () => {
           }}
           onAddManualWeatherLog={!isViewer ? addManualWeatherLog : undefined}
           onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
+          onAutoSyncSchedule={canSyncSchedule ? updateScheduleWbsProgress : undefined}
           onSave={saveDailyProgressReport}
         />
       )}

@@ -293,7 +293,9 @@ export const FeedLeftRail: React.FC<FeedLeftRailProps> = ({
 
           {lookAheadAlerts.length === 0 ? (
             <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Kebutuhan material 2 minggu ke depan terpantau aman atau sudah diproses di gudang/PO.
+              {onOpenProcurement
+                ? 'Kebutuhan material 2 minggu ke depan terpantau aman atau sudah diproses di gudang/PO.'
+                : 'Kebutuhan material 2 minggu ke depan terpantau aman atau sudah tersedia di gudang proyek.'}
             </p>
           ) : (
             <div className="mt-2 space-y-1.5">
@@ -307,7 +309,10 @@ export const FeedLeftRail: React.FC<FeedLeftRailProps> = ({
                     <span className="truncate">{al.wbsName}</span>
                   </div>
                   <div className="mt-0.5 text-[10px] text-slate-600 dark:text-slate-400">
-                    {al.wbsCode} · M{al.startWeek} · {al.missingItemCount} item belum PO
+                    {al.wbsCode} · M{al.startWeek} ·{' '}
+                    {onOpenProcurement
+                      ? `${al.missingItemCount} item belum PO`
+                      : `${al.missingItemCount} item belum masuk gudang`}
                   </div>
                 </div>
               ))}

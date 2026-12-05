@@ -25,6 +25,8 @@ import {
 } from '../lib/cashflowEngine';
 import { filterDocumentsForPov } from '../lib/projectReportEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
+import { computeServiceBoqProgressFromSchedule } from '../lib/scheduleEngine';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -135,6 +137,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     purchaseOrders,
     documents,
     projectReceipts,
+    projectSchedule,
     refreshProjectReceipts,
     addStockMutation,
     batalStockMutation,
@@ -882,7 +885,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       else notStartedCount++;
     });
 
-    const arrivedMaterialTypesCount = (physicalMaterials || []).filter((pm) => pm.total_qty_masuk > 0).length;
+    const arrivedMaterialTypesCount = (physicalMaterials || []).filter((pm) => pm.is_stock_item && pm.total_qty_masuk > 0).length;
     const totalMaterialTypesCount = (physicalMaterials || []).filter((pm) => pm.is_stock_item).length;
     const progressPct = totalItems > 0 ? Math.round(((fulfilledCount + overQuotaCount + inProgressCount * 0.5) / totalItems) * 100) : 0;
     const contractGrandTotal = contractMaterialTotal + contractManpowerTotal;
@@ -1539,6 +1542,16 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     const computedHargaBeli = (gantiIsHargaBelumDiketahui || gantiIsNotaMenyusul || gantiHargaSatuan === '')
       ? undefined
       : Number(gantiHargaSatuan);
+    const oldItemTotal = Math.round((Number(gantiTarget.jumlah) || 0) * (Number(gantiTarget.harga_satuan_beli) || 0));
+    const newItemTotal = Math.round((Number(qty) || 0) * (Number(computedHargaBeli) || 0));
+    const updatedNotaTotal =
+      gantiTarget.jenis === 'MASUK' &&
+      gantiTarget.total_nota_fisik &&
+      oldItemTotal > 0 &&
+      Math.abs((gantiTarget.total_nota_fisik || 0) - oldItemTotal) <= 10 &&
+      newItemTotal > 0
+        ? newItemTotal
+        : gantiTarget.total_nota_fisik;
 
     try {
       const res = await gantiStockMutation(
@@ -1576,7 +1589,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           nama_toko: gantiTarget.nama_toko,
           toko_kontak: gantiTarget.toko_kontak,
           tanggal_nota: gantiTarget.tanggal_nota,
-          total_nota_fisik: gantiTarget.total_nota_fisik,
+          total_nota_fisik: updatedNotaTotal,
         },
         gantiReason
       );
@@ -3232,11 +3245,27 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                       {!isSubCollapsed &&
                                         sub.items.map((item) => {
                                           const isImk = isClientProvidedRemark(item.keterangan, tenantBranding.clientName);
-                                          const keluarPosPct = item.qty_boq > 0 ? Math.round((item.qty_keluar_total / item.qty_boq) * 100) : 0;
+                                          const svcProgress = !item.is_stock_item
+                                            ? computeServiceBoqProgressFromSchedule(item, projectSchedule)
+                                            : null;
+                                          const effectiveKeluarQty =
+                                            !item.is_stock_item && item.qty_keluar_total <= 0 && svcProgress && svcProgress.progressPct > 0
+                                              ? Number(((svcProgress.progressPct / 100) * item.qty_boq).toFixed(3))
+                                              : item.qty_keluar_total;
+                                          const effectiveItemForEval =
+                                            !item.is_stock_item && effectiveKeluarQty !== item.qty_keluar_total
+                                              ? {
+                                                  ...item,
+                                                  qty_keluar_total: effectiveKeluarQty,
+                                                  qty_pemenuhan_sisa: Math.max(0, Number((item.qty_boq - effectiveKeluarQty).toFixed(3))),
+                                                  progress_pemenuhan: svcProgress?.progressPct ?? item.progress_pemenuhan,
+                                                }
+                                              : item;
+                                          const keluarPosPct = item.qty_boq > 0 ? Math.round((effectiveKeluarQty / item.qty_boq) * 100) : 0;
                                           const pm = physicalMaterials.find(
                                             (p) => p.id === item.id || p.budget_lines.some((bl) => bl.id === item.id)
                                           );
-                                          const evalPos = evaluateBoqPos(item, pm, stockMutations, evalContext);
+                                          const evalPos = evaluateBoqPos(effectiveItemForEval, pm, stockMutations, evalContext);
 
                                           return (
                                             <tr
@@ -3287,17 +3316,19 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
                                               <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600 dark:text-rose-400">
                                                 <div>
-                                                  {item.qty_keluar_total.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
+                                                  {effectiveKeluarQty.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
                                                 </div>
-                                                {item.qty_keluar_total > 0 && (
+                                                {(effectiveKeluarQty > 0 || !item.is_stock_item) && (
                                                   <div className="text-[9px] font-medium text-slate-600 dark:text-slate-300">
-                                                    {keluarPosPct}% terpakai
+                                                    {!item.is_stock_item && svcProgress
+                                                      ? `${keluarPosPct}% · ${svcProgress.basisLabel}`
+                                                      : `${keluarPosPct}% terpakai`}
                                                   </div>
                                                 )}
                                               </td>
 
                                               <td className="py-2.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300 font-medium">
-                                                {item.qty_pemenuhan_sisa.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
+                                                {effectiveItemForEval.qty_pemenuhan_sisa.toLocaleString('id-ID', { maximumFractionDigits: 3 })}
                                               </td>
 
                                               <td className="py-2.5 px-3 text-center">
@@ -3376,14 +3407,18 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                                     <>
                                                       <button
                                                         type="button"
-                                                        onClick={() => handleOpenItemMutation(item, 'KELUAR')}
-                                                        title={evalPos.actionTooltip}
+                                                        onClick={() =>
+                                                          setCurrentView(
+                                                            !isFinancialHidden ? 'cashflow' : 'daily-progress'
+                                                          )
+                                                        }
+                                                        title="Pos Jasa/Upah tidak melalui Gudang. Bayar di Mutasi Kas & progresnya terhitung otomatis di Kurva S / Laporan Harian."
                                                         className={`inline-flex items-center justify-center gap-1 min-w-[82px] h-7 sm:h-7 min-h-[28px] max-sm:min-h-[34px] px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${getActionVariantClass(
                                                           'indigo'
                                                         )}`}
                                                       >
                                                         <ClipboardCheck className="w-3 h-3" />
-                                                        <span>Catat</span>
+                                                        <span>{!isFinancialHidden ? 'Kas Upah' : 'Kurva S'}</span>
                                                       </button>
                                                       <button
                                                         type="button"
@@ -4127,7 +4162,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                           ✓ Terbayar Kas
                                         </span>
                                       )}
-                                      {mut.po_id && activeRole !== 'Viewer/Pengamat' && (() => {
+                                      {ENABLE_PROCUREMENT_MODULE && mut.po_id && activeRole !== 'Viewer/Pengamat' && (() => {
                                         const linkedPo = purchaseOrders.find((p) => p.id === mut.po_id);
                                         return (
                                           <button
@@ -5305,6 +5340,35 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
             <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
               Dokumen lama akan ditandai <b>DIGANTI</b> dan dokumen baru akan diterbitkan dengan nomor rujukan ke dokumen ini.
             </p>
+
+            {gantiTarget.jenis === 'MASUK' && (() => {
+              const linkedCash = findLinkedCashMutationsForStockMutation(
+                gantiTarget,
+                cashMutations,
+                tenantBranding.clientName
+              );
+              const totalPaidKas = linkedCash.reduce((s, c) => s + (Number(c.jumlah_rp) || 0), 0);
+              const currentUnitPrice =
+                gantiIsHargaBelumDiketahui || gantiIsNotaMenyusul
+                  ? 0
+                  : Number(gantiHargaSatuan || gantiTarget.harga_satuan_beli || 0);
+              const projectedItemTotal = Math.round((Number(qty) || 0) * currentUnitPrice);
+              const diffKas = projectedItemTotal - totalPaidKas;
+              if (linkedCash.length === 0 || Math.abs(diffKas) < 10) return null;
+              return (
+                <div className="p-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-900 dark:text-rose-200 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                    <span>Nota Ini Sudah Terbayar di Kas ({formatRupiah(totalPaidKas)})</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed">
+                    Nilai baru ({formatRupiah(projectedItemTotal)}) memiliki selisih{' '}
+                    <b>{diffKas > 0 ? `+${formatRupiah(diffKas)} (kurang bayar)` : `${formatRupiah(diffKas)} (lebih bayar)`}</b>{' '}
+                    dari Buku Kas. Pastikan Anda menyesuaikan pencatatan di <b>Mutasi Dana (Kas)</b> setelah menyimpan perubahan ini.
+                  </p>
+                </div>
+              );
+            })()}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">

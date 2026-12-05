@@ -88,6 +88,7 @@ import {
   generateNextPoNumber,
   ProcurementSummaryMetrics,
 } from '../lib/procurementEngine';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 
 export type CashflowTabKey = 'SUMMARY' | 'RECONCILIATION' | 'JOURNAL' | 'DOCUMENTS';
 export type ProcurementTabKey = 'NEEDS_STORES' | 'PO_LIST' | 'DELIVERIES' | 'DOCUMENTS';
@@ -3148,7 +3149,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pendingPoApprovalCount = useMemo(
     () =>
-      activeRole === 'Viewer/Pengamat'
+      !ENABLE_PROCUREMENT_MODULE || activeRole === 'Viewer/Pengamat'
         ? 0
         : countPendingPoApprovals(purchaseOrders, activeRole, rolePermissions) +
           countPendingDocumentApprovals(documents, activeRole, 'PO_PENGADAAN', rolePermissions),

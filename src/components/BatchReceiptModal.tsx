@@ -356,10 +356,28 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 
       const nowIso = new Date().toISOString();
 
-      // Dapatkan atau buat entitas Master Nota di tabel project_receipts
+      // Dapatkan atau perbarui entitas Master Nota di tabel project_receipts
+      const effectiveNotaTotal =
+        parsedPhysicalTotal > 0 && itemRows.length > 1 && calculatedAccumulatedTotal > parsedPhysicalTotal
+          ? Math.round(calculatedAccumulatedTotal)
+          : parsedPhysicalTotal > 0
+          ? Math.round(parsedPhysicalTotal)
+          : Math.round(calculatedAccumulatedTotal);
+
       let activeReceiptId: string | null = null;
       if (flowStep === 'FORM_LINKED' && selectedAlbumReceipt?.receiptId) {
         activeReceiptId = selectedAlbumReceipt.receiptId;
+        if (client && effectiveNotaTotal > 0 && effectiveNotaTotal !== (selectedAlbumReceipt.totalPhysicalAmount || 0)) {
+          await client
+            .from('project_receipts')
+            .update({
+              reference_no: cleanReceiptNo,
+              nama_toko: cleanStoreName,
+              toko_kontak: storeContact.trim() || null,
+              total_nota_fisik: effectiveNotaTotal,
+            })
+            .eq('id', activeReceiptId);
+        }
       } else if (isValidUuid(targetProjectId)) {
         const createdReceipt = await createProjectReceipt({
           project_id: targetProjectId,
@@ -367,7 +385,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
           nama_toko: cleanStoreName,
           toko_kontak: storeContact.trim() || undefined,
           tanggal_nota: receiptDate ? receiptDate : getLocalDateIso(),
-          total_nota_fisik: parsedPhysicalTotal > 0 ? parsedPhysicalTotal : calculatedAccumulatedTotal,
+          total_nota_fisik: effectiveNotaTotal,
           lampiran_nota_urls: finalAttachmentUrls,
           status_verifikasi: 'TERCATAT',
           created_by: currentUser.id,
@@ -410,7 +428,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
             nama_toko: cleanStoreName,
             toko_kontak: storeContact.trim() || null,
             tanggal_nota: receiptDate ? new Date(receiptDate).toISOString() : nowIso,
-            total_nota_fisik: parsedPhysicalTotal > 0 ? parsedPhysicalTotal : calculatedAccumulatedTotal,
+            total_nota_fisik: effectiveNotaTotal,
             lampiran_nota_urls: finalAttachmentUrls,
             harga_satuan_beli: row.unitPrice,
             status_harga: row.unitPrice > 0 ? 'TERCATAT' : 'NOTA_MENYUSUL',

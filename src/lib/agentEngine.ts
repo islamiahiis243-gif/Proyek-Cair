@@ -5,6 +5,7 @@
  */
 
 import { ItemBarang, MutasiBarang, MutasiKas } from '../types';
+import { ENABLE_PROCUREMENT_MODULE } from './featureFlags';
 
 export type AgentIntentType =
   | 'STOCK_IN_AND_CASH'
@@ -350,6 +351,15 @@ export function parseAgentQuery(rawQuery: string, context: AgentContextSnapshot)
       };
     }
     if (text.includes('pengadaan') || text.includes('po') || text.includes('pesanan toko') || text.includes('purchasing')) {
+      if (!ENABLE_PROCUREMENT_MODULE) {
+        return {
+          type: 'NAVIGATE',
+          confidence: 0.95,
+          spokenResponse: 'Modul PO dinonaktifkan agar fokus ke alur lapangan. Membuka Mutasi Barang & Stok Gudang.',
+          actionRequired: false,
+          data: { targetView: 'stock-mutations' }
+        };
+      }
       if (context.userRole === 'Viewer/Pengamat' || context.canViewFinancials === false) {
         return {
           type: 'GENERAL_QUERY',
