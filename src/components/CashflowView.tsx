@@ -50,7 +50,14 @@ import {
   Briefcase,
   PlusCircle,
 } from 'lucide-react';
-import { CurrencyInput } from './CurrencyInput';
+import {
+  CashBatalQaModal,
+  CashGantiQaModal,
+  CashLpjQaModal,
+  CashProofQaModal,
+  OfficialDocBatalQaModal,
+  OfficialDocGantiQaModal,
+} from './MutationQaModals';
 import { formatRupiah, formatDateTime, generateCashflowPDF } from '../lib/pdfGenerator';
 import type {
   ExportSettingsConfig,
@@ -123,6 +130,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     items,
     stockMutations,
     cashMutations,
+    supplierStores,
     documents,
     projectReceipts,
     refreshData,
@@ -692,261 +700,70 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     }
   };
 
+  const cashPicSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    if (user.name?.trim()) set.add(user.name.trim());
+    for (const c of cashMutations || []) {
+      if (c.pic && c.pic !== '-' && c.pic.trim().length > 1) set.add(c.pic.trim());
+    }
+    return Array.from(set).slice(0, 8);
+  }, [user.name, cashMutations]);
+
+  const cashStoreSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of supplierStores || []) {
+      if (s.nama_toko?.trim()) set.add(s.nama_toko.trim());
+    }
+    for (const c of cashMutations || []) {
+      if (c.nama_toko?.trim()) set.add(c.nama_toko.trim());
+    }
+    for (const m of stockMutations || []) {
+      if (m.nama_toko?.trim()) set.add(m.nama_toko.trim());
+    }
+    return Array.from(set).slice(0, 8);
+  }, [supplierStores, cashMutations, stockMutations]);
+
   // Buka Modal Ganti Kas (wajib mempertahankan tanggal asli!)
   const handleOpenGanti = (tx: MutasiKas) => {
     setDetailTarget(null);
     setGantiTarget(tx);
-    setGantiReason('');
-    setGantiJenis(tx.jenis);
-    setGantiAmount(tx.jumlah_rp);
-    setGantiDate(toLocalDateInput(tx.tanggal));
-    setGantiPurpose(tx.untuk_apa || '');
-    setGantiCategory(tx.kategori_keperluan);
-    setGantiPic(tx.pic || user.name);
-    setGantiStore(tx.nama_toko || '');
-    setGantiMethod(tx.payment_method || 'TUNAI');
-    setGantiReceiptNo(tx.nomor_kuitansi || '');
-    setGantiNotes(tx.catatan || '');
-    setGantiUrls(tx.lampiran_nota_urls ? [...tx.lampiran_nota_urls] : []);
-    setGantiUnlinkWarehouseReceipt(false);
   };
 
-  const handleUploadGantiFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files ? Array.from(e.target.files) : [];
-    if (files.length === 0) return;
+  const handleUploadCashModalFiles = async (files: File[], prefix = 'bukti_kas'): Promise<string[]> => {
+    if (files.length === 0) return [];
     setGantiUploading(true);
+    setProofUploading(true);
+    setLpjUploading(true);
     try {
       const uploaded: string[] = [];
-      for (const file of files.slice(0, Math.max(0, 5 - gantiUrls.length))) {
+      for (const file of files) {
         const url = await uploadReceiptFile(
           file,
           activeProjectId || tenantBranding.projectId || '',
-          gantiReceiptNo || 'revisi_kas'
+          prefix
         );
         uploaded.push(url);
       }
-      setGantiUrls((prev) => [...prev, ...uploaded].slice(0, 5));
+      return uploaded;
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Gagal mengunggah lampiran bukti revisi.');
+      setErrorMessage(err?.message || 'Gagal mengunggah berkas bukti.');
+      return [];
     } finally {
       setGantiUploading(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleConfirmGanti = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!gantiTarget || submitting) return;
-    setSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const originalDateInput = toLocalDateInput(gantiTarget.tanggal);
-      const preservedIso =
-        gantiDate === originalDateInput ? gantiTarget.tanggal : buildOccurredAtIso(gantiDate);
-
-      const res = await gantiCashMutation(
-        gantiTarget.id,
-        {
-          jenis: gantiJenis,
-          jumlah_rp: gantiAmount,
-          untuk_apa: gantiPurpose,
-          kategori_keperluan: gantiCategory,
-          pic: gantiPic,
-          nama_toko: gantiStore.trim() || undefined,
-          payment_method: gantiMethod,
-          nomor_kuitansi: gantiReceiptNo.trim() || undefined,
-          tanggal: preservedIso,
-          catatan: gantiNotes.trim() || undefined,
-          lampiran_nota_urls: gantiUrls,
-        },
-        gantiReason,
-        { unlinkWarehouseReceipt: gantiUnlinkWarehouseReceipt }
-      );
-      if (res.success) {
-        setNoticeMessage(res.message);
-        setGantiTarget(null);
-        setGantiReason('');
-      } else {
-        setErrorMessage(res.message);
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleConfirmBatal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!batalTarget || submitting) return;
-    setSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const res = await batalCashMutation(batalTarget.id, batalReason);
-      if (res.success) {
-        setNoticeMessage(res.message);
-        setBatalTarget(null);
-        setBatalReason('');
-      } else {
-        setErrorMessage(res.message);
-      }
-    } finally {
-      setSubmitting(false);
+      setProofUploading(false);
+      setLpjUploading(false);
     }
   };
 
   // Buka Modal Lengkapi Bukti (1 baris atau seleksi kolektif)
   const openProofModal = (targets: MutasiKas[]) => {
     if (targets.length === 0) return;
-    const first = targets[0];
     setProofTargets(targets);
-    setProofReceiptNo(first.nomor_kuitansi || '');
-    setProofStoreName(first.nama_toko || '');
-    setProofDate(toLocalDateInput(first.tanggal));
-    setProofUrls(first.lampiran_nota_urls ? [...first.lampiran_nota_urls] : []);
-    setProofNotes(first.catatan || '');
-  };
-
-  const handleUploadBatchProof = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files ? Array.from(e.target.files) : [];
-    if (files.length === 0) return;
-    setProofUploading(true);
-    try {
-      const uploaded: string[] = [];
-      for (const file of files.slice(0, Math.max(0, 5 - proofUrls.length))) {
-        const url = await uploadReceiptFile(
-          file,
-          activeProjectId || tenantBranding.projectId || '',
-          proofReceiptNo || 'bukti_kas'
-        );
-        uploaded.push(url);
-      }
-      setProofUrls((prev) => [...prev, ...uploaded].slice(0, 5));
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Gagal mengunggah berkas bukti.');
-    } finally {
-      setProofUploading(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleSubmitProofCompletion = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (proofTargets.length === 0 || submitting) return;
-    if (proofUrls.length === 0 && !proofReceiptNo.trim()) {
-      setErrorMessage('Unggah minimal 1 foto/PDF kuitansi atau isi nomor kuitansi sah.');
-      return;
-    }
-    setSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const prId = activeProjectId || tenantBranding.projectId;
-      let sharedReceiptId: string | undefined;
-      if (proofUrls.length > 0 && prId) {
-        const totalPhysical = proofTargets.reduce((s, t) => s + (Number(t.jumlah_rp) || 0), 0);
-        const created = await createProjectReceipt(
-          {
-            project_id: prId,
-            reference_no: proofReceiptNo.trim(),
-            nama_toko: proofStoreName.trim(),
-            tanggal_nota: proofDate,
-            total_nota_fisik: totalPhysical,
-            lampiran_nota_urls: proofUrls,
-            notes: proofNotes.trim() || `Bukti kuitansi ${proofTargets.length} transaksi kas`,
-            receipt_scope: 'KAS_OPERASIONAL',
-            created_by: user.id || undefined,
-            created_by_name: `${user.name} (${activeRole})`,
-          },
-          proofTargets[0]?.pic || user.name
-        );
-        sharedReceiptId = created?.id;
-      }
-
-      for (const target of proofTargets) {
-        const res = await lengkapiBuktiCashMutation(target, {
-          nomor_kuitansi: proofReceiptNo.trim() || target.nomor_kuitansi,
-          nama_toko: proofStoreName.trim() || target.nama_toko,
-          tanggal_nota: proofDate,
-          lampiran_nota_urls: proofUrls,
-          receipt_id: sharedReceiptId,
-          catatan: proofNotes.trim() || target.catatan,
-          reason: 'Melengkapi foto bukti kuitansi transaksi kas',
-        });
-        if (!res.success) {
-          setErrorMessage(res.message);
-          return;
-        }
-      }
-
-      setNoticeMessage(`Bukti kuitansi untuk ${proofTargets.length} transaksi kas berhasil dilengkapi!`);
-      setProofTargets([]);
-      setSelectedRowIds([]);
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   // Buka Modal LPJ Panjar
   const openLpjModal = (item: OpenKasbonItem) => {
     setLpjTarget(item);
-    setLpjSpentRp(item.sisaTerbukaRp);
-    setLpjCategory('Upah & Konsumsi');
-    setLpjIsPartial(false);
-    setLpjPartialReturnRp(0);
-    setLpjDate(getTodayLocalDate());
-    setLpjMethod('TUNAI');
-    setLpjReceiptNo('');
-    setLpjNotes('');
-    setLpjUrls([]);
-  };
-
-  const handleUploadLpjFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files ? Array.from(e.target.files) : [];
-    if (files.length === 0) return;
-    setLpjUploading(true);
-    try {
-      const uploaded: string[] = [];
-      for (const file of files.slice(0, Math.max(0, 5 - lpjUrls.length))) {
-        const url = await uploadReceiptFile(
-          file,
-          activeProjectId || tenantBranding.projectId || '',
-          lpjReceiptNo || 'lpj_panjar'
-        );
-        uploaded.push(url);
-      }
-      setLpjUrls((prev) => [...prev, ...uploaded].slice(0, 5));
-    } finally {
-      setLpjUploading(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleConfirmLpj = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!lpjTarget || submitting) return;
-    setSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const res = await selesaikanKasbonMutation({
-        kasbonTx: lpjTarget.kasbonTx,
-        realSpentRp: lpjSpentRp,
-        lpjCategory,
-        isPartial: lpjIsPartial,
-        returnedCashRp: lpjPartialReturnRp,
-        previousReturnedRp: lpjTarget.nominalKembaliRp,
-        settlementDate: buildOccurredAtIso(lpjDate),
-        paymentMethod: lpjMethod,
-        notes: lpjNotes,
-        receiptNo: lpjReceiptNo,
-        attachmentUrls: lpjUrls,
-      });
-      if (res.success) {
-        setNoticeMessage(res.message);
-        setLpjTarget(null);
-      } else {
-        setErrorMessage(res.message);
-      }
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   // Ekspor PDF Kas
@@ -3162,38 +2979,38 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       )}
 
       {/* =====================================================================
-          MODAL RINCIAN, RIWAYAT AUDIT & KOREKSI (TERMASUK INSTRUKSI PENGAWAS)
+          MODAL RINCIAN, RIWAYAT AUDIT & KOREKSI (UKURAN BESAR & NYAMAN DIBACA)
       ===================================================================== */}
       {detailTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden text-xs">
-            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
-              <div className="font-bold text-sm flex items-center gap-2">
-                <History className="w-4 h-4 text-blue-400" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/75 overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden text-sm my-auto">
+            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="font-extrabold text-base sm:text-lg flex items-center gap-2.5">
+                <History className="w-5 h-5 text-blue-400" />
                 <span>Rincian &amp; Jejak Audit Transaksi Kas</span>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailTarget(null)}
-                className="text-slate-300 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div>
-                  <div className="font-bold text-sm text-slate-900 dark:text-white">
+                  <div className="font-extrabold text-base sm:text-lg text-slate-900 dark:text-white">
                     {detailTarget.untuk_apa}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
                     {formatDateTime(detailTarget.tanggal)} · {detailTarget.kategori_keperluan} ·{' '}
                     {PAYMENT_METHOD_LABELS[detailTarget.payment_method || 'TUNAI']}
                   </div>
                 </div>
                 <div
-                  className={`font-mono font-extrabold text-sm shrink-0 ${
+                  className={`font-mono font-extrabold text-lg sm:text-xl shrink-0 ${
                     detailTarget.jenis === 'MASUK'
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-rose-600 dark:text-rose-400'
@@ -3203,23 +3020,23 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-[11px]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
-                  <span className="text-slate-500 block">Penanggung Jawab (PIC)</span>
+                  <span className="text-xs text-slate-500 block">Penanggung Jawab (PIC)</span>
                   <span className="font-bold text-slate-900 dark:text-white">{detailTarget.pic}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Toko / Pihak Lawan</span>
+                  <span className="text-xs text-slate-500 block">Toko / Pihak Lawan</span>
                   <span className="font-bold text-slate-900 dark:text-white">{detailTarget.nama_toko || '-'}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">No. Kuitansi / Referensi</span>
+                  <span className="text-xs text-slate-500 block">No. Kuitansi / Referensi</span>
                   <span className="font-mono font-bold text-slate-900 dark:text-white">
                     {detailTarget.nomor_kuitansi || '-'}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Beban &amp; Sumber</span>
+                  <span className="text-xs text-slate-500 block">Beban &amp; Sumber</span>
                   <span className="font-bold text-slate-900 dark:text-white">
                     {BEBAN_BIAYA_LABELS[detailTarget.beban_biaya || 'KONTRAKTOR']} ·{' '}
                     {SOURCE_MODULE_LABELS[detailTarget.source_module || 'KAS_LANGSUNG']}
@@ -3228,31 +3045,31 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
               </div>
 
               {detailTarget.catatan && (
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-[11px] text-slate-700 dark:text-slate-300">
+                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 text-sm text-slate-700 dark:text-slate-300">
                   <b>Catatan:</b> {detailTarget.catatan}
                 </div>
               )}
 
               {/* Jejak Persetujuan Berjenjang */}
-              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1 text-[11px]">
-                <div className="font-bold text-slate-800 dark:text-slate-200 mb-1">
+              <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-1.5 text-sm">
+                <div className="font-extrabold text-slate-800 dark:text-slate-200 mb-1">
                   Jejak Persetujuan Berjenjang:
                 </div>
-                <div>1. Diterbitkan: {detailTarget.created_by_name || detailTarget.pic}</div>
-                <div>2. Diperiksa: {detailTarget.diperiksa_oleh || 'Belum diperiksa'}</div>
-                <div>3. Disetujui: {detailTarget.disetujui_oleh || 'Belum disetujui'}</div>
-                <div>4. Disahkan (TTE): {detailTarget.mengetahui_oleh || 'Belum disahkan'}</div>
+                <div>1. Diterbitkan: <b>{detailTarget.created_by_name || detailTarget.pic}</b></div>
+                <div>2. Diperiksa: <b>{detailTarget.diperiksa_oleh || 'Belum diperiksa'}</b></div>
+                <div>3. Disetujui: <b>{detailTarget.disetujui_oleh || 'Belum disetujui'}</b></div>
+                <div>4. Disahkan (TTE): <b>{detailTarget.mengetahui_oleh || 'Belum disahkan'}</b></div>
               </div>
 
               {detailTarget.alasan_batal_ganti && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-[11px]">
+                <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-sm">
                   <b>Catatan Koreksi Audit:</b> {detailTarget.alasan_batal_ganti}
                 </div>
               )}
 
               {/* Aksi Kontekstual di Dalam Modal Riwayat */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-2">
                   {(detailTarget.lampiran_nota_urls?.length || 0) > 0 && (
                     <button
                       type="button"
@@ -3261,53 +3078,43 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                         setDetailTarget(null);
                         openReceiptViewerForCash(t);
                       }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
                     >
-                      <Paperclip className="w-3.5 h-3.5" />
+                      <Paperclip className="w-4 h-4" />
                       <span>Lihat Bukti HD</span>
                     </button>
                   )}
 
-                  {!isCashRowExcluded(detailTarget) &&
-                    (rolePermissions.canInitiateBatalGanti || rolePermissions.canInstructBatalGanti) && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenGanti(detailTarget)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
-                        >
-                          <FileEdit className="w-3.5 h-3.5" />
-                          <span>
-                            {rolePermissions.canInstructBatalGanti
-                              ? 'Instruksikan Ganti'
-                              : 'Ganti Transaksi'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const t = detailTarget;
-                            setDetailTarget(null);
-                            setBatalTarget(t);
-                            setBatalReason('');
-                          }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
-                        >
-                          <Ban className="w-3.5 h-3.5" />
-                          <span>
-                            {rolePermissions.canInstructBatalGanti
-                              ? 'Instruksikan Batal'
-                              : 'Batalkan'}
-                          </span>
-                        </button>
-                      </>
-                    )}
+                  {!isCashRowExcluded(detailTarget) && canCorrectCashRow && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenGanti(detailTarget)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+                      >
+                        <FileEdit className="w-4 h-4" />
+                        <span>Ganti</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const t = detailTarget;
+                          setDetailTarget(null);
+                          setBatalTarget(t);
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+                      >
+                        <Ban className="w-4 h-4" />
+                        <span>Batalkan</span>
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setDetailTarget(null)}
-                  className="px-4 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-5 py-2.5 rounded-2xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Tutup
                 </button>
@@ -3318,811 +3125,242 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       )}
 
       {/* =====================================================================
-          MODAL PENGAMAN PENGESAHAN TTE ATAS TRANSAKSI BUKTI MENYUSUL
+          KARTU KONFIRMASI TTE ATAS TRANSAKSI BUKTI MENYUSUL
       ===================================================================== */}
       {tteConfirmTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
-          <div className="w-full max-w-md rounded-2xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/75">
+          <div className="w-full max-w-xl rounded-3xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 p-6 sm:p-7 shadow-2xl space-y-5 text-sm sm:text-base">
+            <div className="flex items-start gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  Peringatan Pengesahan TTE Tanpa Bukti Lengkap
+                <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  Sahkan TTE meski bukti kuitansi masih menyusul?
                 </h2>
-                <p className="text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                  Transaksi <b>"{tteConfirmTarget.untuk_apa}"</b> senilai{' '}
-                  <b>{formatRupiah(tteConfirmTarget.jumlah_rp)}</b> masih berstatus{' '}
-                  <b>Bukti Menyusul</b>. Apakah Anda yakin tetap ingin mengesahkan dengan TTE/QR sekarang?
+                <p className="text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                  Transaksi <b>"{tteConfirmTarget.untuk_apa}"</b> ({formatRupiah(tteConfirmTarget.jumlah_rp)}) belum memiliki foto bukti terlampir.
                 </p>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setTteConfirmTarget(null)}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold cursor-pointer"
+                className="px-5 py-3 rounded-2xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold cursor-pointer"
               >
-                Tunda Dulu
+                Tidak, Tunda Dulu
               </button>
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleConfirmTteWithoutProof()}
-                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer disabled:opacity-45"
+                className="px-6 py-3 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold cursor-pointer disabled:opacity-45"
               >
-                {submitting ? 'Mengesahkan...' : 'Ya, Tetap Sahkan TTE'}
+                {submitting ? 'Mengesahkan...' : 'Ya, Tetap Sahkan'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* =====================================================================
-          MODAL PERTANGGUNGJAWABAN (LPJ) PANJAR — 3 SKENARIO BEBAS DOUBLE-COUNTING
-      ===================================================================== */}
-      {lpjTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto">
-          <form
-            onSubmit={handleConfirmLpj}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden text-xs my-auto"
-          >
-            <div className="px-5 py-3.5 bg-indigo-950 text-white flex items-center justify-between">
-              <div className="font-bold text-sm flex items-center gap-2">
-                <ClipboardCheck className="w-4 h-4 text-indigo-300" />
-                <span>Pertanggungjawaban (LPJ) &amp; Pelunasan Panjar</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setLpjTarget(null)}
-                className="text-slate-300 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* KARTU Q/A PELUNASAN (LPJ) PANJAR */}
+      <CashLpjQaModal
+        target={lpjTarget}
+        activeRole={activeRole}
+        submitting={submitting}
+        uploading={lpjUploading}
+        onUploadFiles={(files) => handleUploadCashModalFiles(files, 'lpj_panjar')}
+        onClose={() => setLpjTarget(null)}
+        onConfirm={async (input) => {
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const res = await selesaikanKasbonMutation(input);
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setLpjTarget(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
-            <div className="p-5 space-y-4 max-h-[76vh] overflow-y-auto">
-              <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 grid grid-cols-3 gap-2 text-center">
-                <div>
-                  <div className="text-[10px] text-slate-500">Panjar Awal</div>
-                  <div className="font-mono font-extrabold text-slate-900 dark:text-white">
-                    {formatRupiah(lpjTarget.nominalAwalRp)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-500">Sudah LPJ/Kembali</div>
-                  <div className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
-                    {formatRupiah(lpjTarget.nominalLpjDanKembaliRp)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-500">Sisa Terbuka</div>
-                  <div className="font-mono font-extrabold text-indigo-700 dark:text-indigo-300">
-                    {formatRupiah(lpjTarget.sisaTerbukaRp)}
-                  </div>
-                </div>
-              </div>
+      {/* KARTU Q/A LENGKAPI BUKTI KUITANSI */}
+      <CashProofQaModal
+        targets={proofTargets}
+        activeRole={activeRole}
+        storeSuggestions={cashStoreSuggestions}
+        submitting={submitting}
+        uploading={proofUploading}
+        onUploadFiles={(files) => handleUploadCashModalFiles(files, 'bukti_kas')}
+        onClose={() => setProofTargets([])}
+        onConfirm={async ({ receiptNo, storeName, proofDate, urls }) => {
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const prId = activeProjectId || tenantBranding.projectId;
+            let sharedReceiptId: string | undefined;
+            if (urls.length > 0 && prId) {
+              const totalPhysical = proofTargets.reduce((s, t) => s + (Number(t.jumlah_rp) || 0), 0);
+              const created = await createProjectReceipt(
+                {
+                  project_id: prId,
+                  reference_no: receiptNo.trim(),
+                  nama_toko: storeName.trim(),
+                  tanggal_nota: proofDate,
+                  total_nota_fisik: totalPhysical,
+                  lampiran_nota_urls: urls,
+                  notes: `Bukti kuitansi ${proofTargets.length} transaksi kas`,
+                  receipt_scope: 'KAS_OPERASIONAL',
+                  created_by: user.id || undefined,
+                  created_by_name: `${user.name} (${activeRole})`,
+                },
+                proofTargets[0]?.pic || user.name
+              );
+              sharedReceiptId = created?.id;
+            }
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Total Belanja Riil Sesuai Kuitansi (Rp) <span className="text-rose-500">*</span>
-                  </label>
-                  <CurrencyInput
-                    value={lpjSpentRp}
-                    onChange={(v) => setLpjSpentRp(v || 0)}
-                    placeholder="Contoh: 4.350.000"
-                    required
-                    inputClassName="px-3 py-2 text-sm font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Kategori Biaya Riil (Reklasifikasi) <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={lpjCategory}
-                    onChange={(e) => setLpjCategory(e.target.value as CashOutCategory)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
-                  >
-                    {CASH_OUT_CATEGORIES.filter((c) => c !== 'Panjar / Kasbon').map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+            for (const target of proofTargets) {
+              const res = await lengkapiBuktiCashMutation(target, {
+                nomor_kuitansi: receiptNo.trim() || target.nomor_kuitansi,
+                nama_toko: storeName.trim() || target.nama_toko,
+                tanggal_nota: proofDate,
+                lampiran_nota_urls: urls,
+                receipt_id: sharedReceiptId,
+                reason: 'Melengkapi foto bukti kuitansi transaksi kas',
+              });
+              if (!res.success) {
+                setErrorMessage(res.message);
+                return;
+              }
+            }
+            setNoticeMessage(`Bukti kuitansi untuk ${proofTargets.length} transaksi kas berhasil dilengkapi!`);
+            setProofTargets([]);
+            setSelectedRowIds([]);
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Tanggal LPJ
-                  </label>
-                  <input
-                    type="date"
-                    value={lpjDate}
-                    onChange={(e) => setLpjDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Metode Pengembalian / Kekurangan
-                  </label>
-                  <select
-                    value={lpjMethod}
-                    onChange={(e) => setLpjMethod(e.target.value as MetodePembayaran)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                  >
-                    {(['TUNAI', 'TRANSFER', 'GIRO_CEK', 'DOMPET_DIGITAL'] as MetodePembayaran[]).map((pm) => (
-                      <option key={pm} value={pm}>
-                        {PAYMENT_METHOD_LABELS[pm]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+      {/* KARTU Q/A KONFIRMASI BATAL KAS (BESAR, TOGGLEABLE, BUKAN FORM) */}
+      <CashBatalQaModal
+        target={batalTarget}
+        activeRole={activeRole}
+        submitting={submitting}
+        onClose={() => setBatalTarget(null)}
+        onConfirm={async (reason) => {
+          if (!batalTarget) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const res = await batalCashMutation(batalTarget.id, reason);
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setBatalTarget(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={lpjIsPartial}
-                  onChange={(e) => setLpjIsPartial(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600"
-                />
-                <span className="font-semibold">
-                  Pelunasan bertahap (mandor masih memegang sisa uang muka untuk pekerjaan berjalan)
-                </span>
-              </label>
+      {/* KARTU Q/A GANTI / REVISI KAS (1 PERTANYAAN = 1 KARTU DINAMIS) */}
+      <CashGantiQaModal
+        target={gantiTarget}
+        activeRole={activeRole}
+        defaultPic={user.name || ''}
+        picSuggestions={cashPicSuggestions}
+        storeSuggestions={cashStoreSuggestions}
+        submitting={submitting}
+        uploading={gantiUploading}
+        onUploadFiles={(files) => handleUploadCashModalFiles(files, 'revisi_kas')}
+        onClose={() => setGantiTarget(null)}
+        onConfirm={async (newData, reason, options) => {
+          if (!gantiTarget) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const res = await gantiCashMutation(gantiTarget.id, newData, reason, options);
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setGantiTarget(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
-              {lpjIsPartial && (
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Uang Sisa yang Disetor Sekarang (Opsional, Rp)
-                  </label>
-                  <CurrencyInput
-                    value={lpjPartialReturnRp}
-                    onChange={(v) => setLpjPartialReturnRp(v || 0)}
-                    placeholder="0"
-                    inputClassName="px-3 py-2 text-xs"
-                  />
-                </div>
-              )}
+      {/* KARTU Q/A BATAL & GANTI DOKUMEN RESMI KAS */}
+      <OfficialDocBatalQaModal
+        isOpen={Boolean(batalDocTargetId)}
+        docLabel="dokumen resmi arus kas"
+        activeRole={activeRole}
+        submitting={submitting}
+        onClose={() => setBatalDocTargetId(null)}
+        onConfirm={async (reason) => {
+          if (!batalDocTargetId) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const res = await batalOfficialDocument(batalDocTargetId, reason);
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setBatalDocTargetId(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
-              {/* Unggah Foto Bukti LPJ */}
-              <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
-                <div>
-                  <div className="font-bold text-slate-800 dark:text-slate-200">
-                    Foto Kuitansi LPJ ({lpjUrls.length} berkas)
-                  </div>
-                  <div className="text-[10px] text-slate-500">Opsional · dikompresi otomatis</div>
-                </div>
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer">
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>{lpjUploading ? 'Mengunggah...' : 'Unggah Kuitansi'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    multiple
-                    disabled={lpjUploading}
-                    onChange={handleUploadLpjFiles}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              {/* Pratinjau Dampak Otomatis Engine (Anti Double-Counting) */}
-              {lpjPreviewPlan && (
-                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-900 dark:text-emerald-200 space-y-1">
-                  <div className="font-extrabold">Ringkasan Perhitungan Otomatis (Bebas Hitung Ganda):</div>
-                  <p>{lpjPreviewPlan.summaryText}</p>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setLpjTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting || lpjUploading}
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-45"
-                >
-                  {submitting ? 'Memproses...' : 'Simpan Pelunasan LPJ'}
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* =====================================================================
-          MODAL LENGKAPI BUKTI KUITANSI (TUNGGAL & KOLEKTIF)
-      ===================================================================== */}
-      {proofTargets.length > 0 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
-          <form
-            onSubmit={handleSubmitProofCompletion}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                <Paperclip className="w-4 h-4 text-blue-600" />
-                <span>Lengkapi Bukti Kuitansi ({proofTargets.length} Transaksi)</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setProofTargets([])}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Nomor Kuitansi / Referensi
-                </label>
-                <input
-                  type="text"
-                  value={proofReceiptNo}
-                  onChange={(e) => setProofReceiptNo(e.target.value)}
-                  placeholder="Contoh: KWT-2026-088"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Nama Toko / Pihak Lawan
-                </label>
-                <input
-                  type="text"
-                  value={proofStoreName}
-                  onChange={(e) => setProofStoreName(e.target.value)}
-                  placeholder="Nama toko / penyedia"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800">
-              <div>
-                <div className="font-bold text-blue-900 dark:text-blue-200">
-                  Berkas Terunggah: {proofUrls.length} / 5 Lembar
-                </div>
-                <div className="text-[10px] text-blue-700 dark:text-blue-300">
-                  Foto otomatis dikompresi &amp; masuk ke Album Kuitansi Proyek
-                </div>
-              </div>
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer">
-                <Camera className="w-3.5 h-3.5" />
-                <span>{proofUploading ? 'Mengunggah...' : 'Pilih Foto / PDF'}</span>
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  multiple
-                  disabled={proofUploading}
-                  onChange={handleUploadBatchProof}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setProofTargets([])}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || proofUploading}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer disabled:opacity-45"
-              >
-                {submitting ? 'Menyimpan...' : 'Simpan Kelengkapan Bukti'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* =====================================================================
-          MODAL KONFIRMASI BATAL KAS
-      ===================================================================== */}
-      {batalTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto">
-          <form
-            onSubmit={handleConfirmBatal}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs my-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Ban className="h-5 w-5 text-rose-500" /> Batalkan Transaksi Kas
-              </h2>
-              <button
-                type="button"
-                onClick={() => setBatalTarget(null)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    batalTarget.jenis === 'MASUK'
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                  }`}
-                >
-                  Kas {batalTarget.jenis === 'MASUK' ? 'Masuk' : 'Keluar'} · {batalTarget.kategori_keperluan}
-                </span>
-                <span className="font-mono font-extrabold text-slate-900 dark:text-white">
-                  {formatRupiah(batalTarget.jumlah_rp)}
-                </span>
-              </div>
-              <div className="font-bold text-slate-900 dark:text-white">{batalTarget.untuk_apa}</div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-                {formatDateTime(batalTarget.tanggal)} · PIC: {batalTarget.pic}
-              </div>
-            </div>
-
-            <p className="text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
-              Baris kas ini akan ditandai <b>BATAL (Dinolkan)</b> secara permanen tanpa menghapus jejak audit, dan nominal{' '}
-              <b>{formatRupiah(batalTarget.jumlah_rp)}</b> otomatis dikeluarkan dari perhitungan saldo kas maupun realisasi biaya.
-            </p>
-
-            {(batalTarget.source_module === 'MUTASI_BARANG' ||
-              batalTarget.is_kasbon ||
-              Boolean(batalTarget.kasbon_induk_id)) && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
-                <div className="font-extrabold">Dampak Sinkronisasi Otomatis:</div>
-                {batalTarget.source_module === 'MUTASI_BARANG' && (
-                  <p>
-                    • Nota belanja gudang terkait akan otomatis dikembalikan ke <b>Antrean Nota Gudang Belum Dibayar</b>.
-                  </p>
-                )}
-                {batalTarget.is_kasbon && (
-                  <p>
-                    • Seluruh baris pengembalian/pelunasan LPJ yang terhubung ke panjar ini juga ikut dibatalkan agar saldo kas tetap akurat.
-                  </p>
-                )}
-                {batalTarget.kasbon_induk_id && (
-                  <p>
-                    • Status penyelesaian pada panjar induk terkait akan otomatis disesuaikan kembali.
-                  </p>
-                )}
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <label className="block font-bold text-slate-700 dark:text-slate-300">
-                Alasan Pembatalan (minimal 5 karakter) <span className="text-rose-500">*</span>
-              </label>
-              <div className="flex flex-wrap gap-1">
-                {[
-                  'Kesalahan input ganda',
-                  'Transaksi batal dilaksanakan',
-                  'Salah nominal / buat ulang',
-                  'Koreksi verifikasi pengawas',
-                ].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setBatalReason(preset)}
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[10px] font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
-                  >
-                    + {preset}
-                  </button>
-                ))}
-              </div>
-              <textarea
-                required
-                rows={2}
-                value={batalReason}
-                onChange={(e) => setBatalReason(e.target.value)}
-                placeholder="Contoh: Kesalahan input ganda, dibatalkan atas verifikasi pengawas..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-3 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setBatalTarget(null)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-bold cursor-pointer"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || batalReason.trim().length < 5}
-                className="rounded-xl bg-rose-600 px-4 py-2 font-bold text-white hover:bg-rose-700 disabled:opacity-45 cursor-pointer"
-              >
-                {submitting ? 'Memproses...' : 'Ya, Batalkan Transaksi'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* =====================================================================
-          MODAL GANTI / REVISI KAS (MEMPERTAHANKAN TANGGAL ASLI & SINKRON LINTAS MODUL)
-      ===================================================================== */}
-      {gantiTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto">
-          <form
-            onSubmit={handleConfirmGanti}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-3.5 text-xs my-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <FileEdit className="h-5 w-5 text-amber-500" /> Ganti / Revisi Transaksi Kas
-              </h2>
-              <button
-                type="button"
-                onClick={() => setGantiTarget(null)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              Baris lama ditandai <b>DIGANTI (Dinolkan)</b> dan baris revisi baru terbit otomatis dengan tetap mempertahankan kronologi tanggal asli kecuali Anda ubah.
-            </p>
-
-            <div className="space-y-1.5">
-              <label className="block font-bold text-slate-700 dark:text-slate-300">
-                Alasan Penggantian (minimal 5 karakter) <span className="text-rose-500">*</span>
-              </label>
-              <div className="flex flex-wrap gap-1">
-                {[
-                  'Koreksi nominal kuitansi fisik',
-                  'Salah pilih kategori pos biaya',
-                  'Koreksi nama toko / nomor bukti',
-                  'Penyesuaian tanggal transaksi',
-                ].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setGantiReason(preset)}
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-[10px] font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
-                  >
-                    + {preset}
-                  </button>
-                ))}
-              </div>
-              <input
-                required
-                type="text"
-                value={gantiReason}
-                onChange={(e) => setGantiReason(e.target.value)}
-                placeholder="Contoh: Koreksi nominal sesuai kuitansi fisik terbaru..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            {/* Pilihan Arus Dana (Kas Masuk / Kas Keluar) */}
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Arus Dana
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {(['MASUK', 'KELUAR'] as JenisMutasiKas[]).map((j) => {
-                  const active = gantiJenis === j;
-                  return (
-                    <button
-                      key={j}
-                      type="button"
-                      onClick={() => {
-                        setGantiJenis(j);
-                        const allowed: readonly string[] =
-                          j === 'MASUK' ? CASH_IN_CATEGORIES : CASH_OUT_CATEGORIES;
-                        if (!allowed.includes(gantiCategory)) {
-                          setGantiCategory(j === 'MASUK' ? 'Dana Termin Proyek' : 'Material');
-                        }
-                      }}
-                      className={`py-2 px-3 rounded-xl font-bold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        active
-                          ? j === 'MASUK'
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-rose-600 text-white border-rose-600'
-                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                      }`}
-                    >
-                      {j === 'MASUK' ? (
-                        <ArrowDownLeft className="w-3.5 h-3.5" />
-                      ) : (
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      )}
-                      <span>{j === 'MASUK' ? 'Kas Masuk' : 'Kas Keluar'}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Tanggal Transaksi (Asli Dipertahankan)
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={gantiDate}
-                  onChange={(e) => setGantiDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Nominal Baru (Rp) <span className="text-rose-500">*</span>
-                </label>
-                <CurrencyInput
-                  value={gantiAmount}
-                  onChange={(val) => setGantiAmount(val || 0)}
-                  required
-                  inputClassName="px-3 py-2 text-xs font-bold"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Kategori Pos</label>
-                <select
-                  value={gantiCategory}
-                  onChange={(e) => setGantiCategory(e.target.value as KategoriMutasiKas)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                >
-                  {(gantiJenis === 'MASUK' ? CASH_IN_CATEGORIES : CASH_OUT_CATEGORIES).map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Metode Bayar</label>
-                <select
-                  value={gantiMethod}
-                  onChange={(e) => setGantiMethod(e.target.value as MetodePembayaran)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                >
-                  {(['TUNAI', 'TRANSFER', 'GIRO_CEK', 'DOMPET_DIGITAL'] as MetodePembayaran[]).map((pm) => (
-                    <option key={pm} value={pm}>
-                      {PAYMENT_METHOD_LABELS[pm]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Penanggung Jawab (PIC) <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={gantiPic}
-                  onChange={(e) => setGantiPic(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Nama Toko / Pihak</label>
-                <input
-                  type="text"
-                  value={gantiStore}
-                  onChange={(e) => setGantiStore(e.target.value)}
-                  placeholder="Nama toko / penyedia"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">No. Kuitansi / Bukti</label>
-                <input
-                  type="text"
-                  value={gantiReceiptNo}
-                  onChange={(e) => setGantiReceiptNo(e.target.value)}
-                  placeholder="No. Kuitansi"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Uraian Keperluan <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={gantiPurpose}
-                onChange={(e) => setGantiPurpose(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Catatan Tambahan</label>
-              <input
-                type="text"
-                value={gantiNotes}
-                onChange={(e) => setGantiNotes(e.target.value)}
-                placeholder="Catatan opsional..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            {/* Lampiran Bukti Kuitansi pada Modal Ganti */}
-            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
-              <div>
-                <div className="font-bold text-slate-800 dark:text-slate-200">
-                  Lampiran Bukti Kuitansi: {gantiUrls.length} / 5 Berkas
-                </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Berkas lama dipertahankan otomatis · unggah jika ingin menambah/mengganti
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {gantiUrls.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setGantiUrls([])}
-                    className="px-2 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                  >
-                    Kosongkan
-                  </button>
-                )}
-                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer">
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>{gantiUploading ? 'Mengunggah...' : '+ Foto / PDF'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    multiple
-                    disabled={gantiUploading || gantiUrls.length >= 5}
-                    onChange={handleUploadGantiFiles}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-            </div>
-
-            {/* Opsi Lepas Tautan Nota Belanja Gudang bila salah taut nota */}
-            {gantiTarget.receipt_id && gantiTarget.source_module === 'MUTASI_BARANG' && gantiJenis === 'KELUAR' && (
-              <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={gantiUnlinkWarehouseReceipt}
-                  onChange={(e) => setGantiUnlinkWarehouseReceipt(e.target.checked)}
-                  className="mt-0.5 rounded border-amber-400 text-amber-600"
-                />
-                <span>
-                  <b>Lepas tautan dari Nota Belanja Gudang</b> (nota{' '}
-                  <span className="font-mono">{gantiTarget.source_entity_no || gantiTarget.nomor_kuitansi || 'Gudang'}</span>{' '}
-                  akan dikembalikan ke antrean belum dibayar).
-                </span>
-              </label>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setGantiTarget(null)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-bold cursor-pointer"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || gantiUploading || gantiReason.trim().length < 5 || gantiAmount <= 0}
-                className="rounded-xl bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-700 disabled:opacity-45 cursor-pointer"
-              >
-                {submitting ? 'Memproses...' : 'Simpan Transaksi Pengganti'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Modal Batal & Ganti Dokumen Resmi Kas */}
-      {batalDocTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
-          <form
-            onSubmit={handleConfirmBatalDoc}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
-          >
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Ban className="h-5 w-5 text-rose-500" /> Batalkan Dokumen Resmi Kas
-            </h2>
-            <textarea
-              required
-              rows={3}
-              value={batalDocReason}
-              onChange={(e) => setBatalDocReason(e.target.value)}
-              placeholder="Tuliskan alasan pembatalan dokumen (minimal 5 karakter)..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-3 text-slate-900 dark:text-white"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBatalDocTargetId(null)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-bold cursor-pointer"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || batalDocReason.trim().length < 5}
-                className="rounded-xl bg-rose-600 px-4 py-2 font-bold text-white hover:bg-rose-700 disabled:opacity-45 cursor-pointer"
-              >
-                Ya, Batalkan Dokumen
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {gantiDocTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
-          <form
-            onSubmit={handleConfirmGantiDoc}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
-          >
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <FileEdit className="h-5 w-5 text-amber-500" /> Ganti / Terbitkan Revisi Dokumen Kas
-            </h2>
-            <input
-              type="text"
-              required
-              value={gantiDocReason}
-              onChange={(e) => setGantiDocReason(e.target.value)}
-              placeholder="Alasan penggantian dokumen (minimal 5 karakter)..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-slate-900 dark:text-white"
-            />
-            <input
-              type="text"
-              required
-              value={gantiDocTitle}
-              onChange={(e) => setGantiDocTitle(e.target.value)}
-              placeholder="Judul dokumen revisi baru..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-slate-900 dark:text-white"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setGantiDocTargetId(null)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-bold cursor-pointer"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || gantiDocReason.trim().length < 5}
-                className="rounded-xl bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-700 disabled:opacity-45 cursor-pointer"
-              >
-                Terbitkan Dokumen Pengganti
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <OfficialDocGantiQaModal
+        isOpen={Boolean(gantiDocTargetId)}
+        docLabel="dokumen resmi arus kas"
+        activeRole={activeRole}
+        title={gantiDocTitle}
+        setTitle={setGantiDocTitle}
+        submitting={submitting}
+        onClose={() => setGantiDocTargetId(null)}
+        onConfirm={async (reason) => {
+          if (!gantiDocTargetId) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const res = await gantiOfficialDocument(
+              gantiDocTargetId,
+              {
+                jenis: 'MUTASI_KAS',
+                judul: gantiDocTitle.trim() || 'Berita Acara Rekapitulasi Arus Kas (Revisi)',
+                periode: docPeriode.trim() || 'Periode Berjalan',
+                ringkasan: `Revisi Masuk: ${formatRupiah(cashSummaryMetrics.totalMasukAktif)} | Keluar: ${formatRupiah(cashSummaryMetrics.totalKeluarAktif)} | Saldo: ${formatRupiah(cashSummaryMetrics.saldoSaatIni)}`,
+                total_nilai_atau_item: formatRupiah(cashSummaryMetrics.saldoSaatIni),
+                audience_pov: 'KONTRAKTOR',
+              },
+              reason
+            );
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setGantiDocTargetId(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
       {/* Album Kuitansi & Nota Proyek Terpadu (Conditional Mount untuk INP Optimal) */}
       {isAlbumOpen && (

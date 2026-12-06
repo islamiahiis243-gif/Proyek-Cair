@@ -1,5 +1,11 @@
 import { CurrencyInput } from './CurrencyInput';
 import { QuantityInput } from './QuantityInput';
+import {
+  OfficialDocBatalQaModal,
+  OfficialDocGantiQaModal,
+  StockBatalQaModal,
+  StockGantiQaModal,
+} from './MutationQaModals';
 import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -1520,9 +1526,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     setGantiNamaItemAktual(item.nama_item_aktual || '');
   };
 
-  // Konfirmasi GANTI Mutasi
-  const handleConfirmGanti = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Konfirmasi GANTI Mutasi (mendukung pemanggilan langsung dari Kartu Q/A maupun form)
+  const submitGantiWithReason = async (explicitReason: string) => {
     if (!gantiTarget || submitting) return;
     setSubmitting(true);
     setErrorMessage(null);
@@ -1570,7 +1575,6 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           source_name: sourceName || undefined,
           destination_name: destinationName || undefined,
           recipient_name: pic || undefined,
-          // AUD-41: Wariskan seluruh metadata relasional & kepemilikan dari gantiTarget
           owner_type: gantiTarget.owner_type || ownerType,
           asal_barang: gantiTarget.asal_barang,
           purpose: purpose,
@@ -1591,7 +1595,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           tanggal_nota: gantiTarget.tanggal_nota,
           total_nota_fisik: updatedNotaTotal,
         },
-        gantiReason
+        explicitReason
       );
 
       if (res.success) {
@@ -4910,103 +4914,67 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         </>
       )}
 
-      {/* Modal Konfirmasi BATAL Dokumen Resmi */}
-      {batalDocTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70">
-          <form onSubmit={handleConfirmBatalDoc} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Ban className="h-5 w-5 text-rose-500" /> Batalkan Dokumen Resmi
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-              Dokumen ini akan ditandai <b>BATAL</b> dan tetap tersimpan di dalam riwayat audit tanpa dihapus.
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Alasan Pembatalan Dokumen <span className="text-rose-500">*</span>
-              </label>
-              <textarea
-                required
-                rows={3}
-                value={batalDocReason}
-                onChange={(e) => setBatalDocReason(e.target.value)}
-                placeholder="Contoh: Terdapat koreksi baris transaksi yang baru diselesaikan..."
-                className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setBatalDocTargetId(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || batalDocReason.trim().length < 5}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-40"
-              >
-                {submitting ? 'Memproses...' : 'Ya, Batalkan Dokumen'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Kartu Q/A BATAL & GANTI Dokumen Resmi Gudang */}
+      <OfficialDocBatalQaModal
+        isOpen={Boolean(batalDocTargetId)}
+        docLabel="dokumen resmi gudang"
+        activeRole={activeRole}
+        submitting={submitting}
+        onClose={() => setBatalDocTargetId(null)}
+        onConfirm={async (reason) => {
+          if (!batalDocTargetId) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const res = await batalOfficialDocument(batalDocTargetId, reason);
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setBatalDocTargetId(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
-      {/* Modal Form GANTI Dokumen Resmi */}
-      {gantiDocTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70">
-          <form onSubmit={handleConfirmGantiDoc} className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <FileEdit className="h-5 w-5 text-amber-500" /> Ganti / Terbitkan Revisi Dokumen Resmi
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-              Dokumen lama akan ditandai <b>DIGANTI</b> dan dokumen revisi baru akan diterbitkan mulai dari tahap awal persetujuan.
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Alasan Penggantian Dokumen <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={gantiDocReason}
-                onChange={(e) => setGantiDocReason(e.target.value)}
-                placeholder="Contoh: Pembaruan rekapitulasi setelah penyesuaian kuantitas..."
-                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-700 dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Judul Dokumen Revisi Baru <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={gantiDocTitle}
-                onChange={(e) => setGantiDocTitle(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-700 dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setGantiDocTargetId(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || gantiDocReason.trim().length < 5}
-                className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-40"
-              >
-                {submitting ? 'Memproses...' : 'Terbitkan Dokumen Pengganti'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <OfficialDocGantiQaModal
+        isOpen={Boolean(gantiDocTargetId)}
+        docLabel="dokumen resmi gudang"
+        activeRole={activeRole}
+        title={gantiDocTitle}
+        setTitle={setGantiDocTitle}
+        submitting={submitting}
+        onClose={() => setGantiDocTargetId(null)}
+        onConfirm={async (reason) => {
+          if (!gantiDocTargetId) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const validTrx = stockMutations.filter((m) => !m.is_batal && !m.is_ganti);
+            const res = await gantiOfficialDocument(
+              gantiDocTargetId,
+              {
+                jenis: 'MUTASI_STOK',
+                judul: gantiDocTitle.trim() || 'Berita Acara Rekapitulasi Mutasi Barang (Revisi)',
+                periode: gantiDocPeriode.trim() || 'Periode Berjalan',
+                ringkasan: gantiDocRingkasan.trim() || `Revisi Rekapitulasi ${validTrx.length} transaksi mutasi barang`,
+                total_nilai_atau_item: `${validTrx.length} Transaksi`,
+              },
+              reason
+            );
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setGantiDocTargetId(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
       {/* Modal Wizard Tanya-Jawab Cerdas (Conditional Mount + Lazy Split untuk INP Optimal) */}
       <Suspense fallback={null}>
@@ -5150,42 +5118,42 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       )}
       </Suspense>
 
-      {/* Modal Pop-up Rincian Jejak Audit (Pembatalan / Penggantian) */}
+      {/* Modal Pop-up Rincian Jejak Audit (Ukuran Besar & Jelas) */}
       {auditDetailMutation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/75 animate-in fade-in duration-200">
+          <div className="w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-6 sm:p-7 shadow-2xl dark:border-slate-700 dark:bg-slate-900 space-y-5 text-sm">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 {auditDetailMutation.is_batal ? (
-                  <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
-                    <Ban className="w-4 h-4" /> Informasi Pembatalan Mutasi
+                  <span className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
+                    <Ban className="w-5 h-5" /> Rincian Pembatalan Mutasi Barang
                   </span>
                 ) : (
-                  <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                    <FileEdit className="w-4 h-4" /> Informasi Penggantian Mutasi
+                  <span className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                    <FileEdit className="w-5 h-5" /> Rincian Penggantian Mutasi Barang
                   </span>
                 )}
               </h2>
               <button
                 type="button"
                 onClick={() => setAuditDetailMutation(null)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs px-2 py-1 rounded-lg cursor-pointer"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-sm px-2.5 py-1 rounded-xl cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 space-y-1.5">
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 space-y-2">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">ID Mutasi:</span>
+                  <span className="text-slate-500">Kode Mutasi:</span>
                   <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
                     #{auditDetailMutation.jenis === 'MASUK' ? 'MSK' : 'KLR'}-{auditDetailMutation.id.slice(0, 8).toUpperCase()}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-3">
                   <span className="text-slate-500">Nama Material:</span>
-                  <span className="font-semibold text-slate-900 dark:text-white text-right max-w-[220px] truncate">
+                  <span className="font-bold text-slate-900 dark:text-white text-right">
                     {auditDetailMutation.nama_barang}
                   </span>
                 </div>
@@ -5202,73 +5170,43 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Pencatat / PIC:</span>
-                  <span className="text-slate-700 dark:text-slate-300 font-medium">
+                  <span className="text-slate-500">Petugas / PIC:</span>
+                  <span className="text-slate-700 dark:text-slate-300 font-semibold">
                     {auditDetailMutation.pic_penerima_penyerah || auditDetailMutation.created_by_name || '-'}
                   </span>
                 </div>
-                {canViewFinancials && (() => {
-                  const effPrice = getMutationEffectivePrice(auditDetailMutation);
-                  if (effPrice != null && effPrice > 0) {
-                    return (
-                      <>
-                        <div className="flex justify-between pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
-                          <span className="text-slate-500">
-                            Harga Satuan {auditDetailMutation.jenis === 'MASUK' ? 'Beli / Nota' : 'Riil Material'}:
-                          </span>
-                          <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                            Rp {effPrice.toLocaleString('id-ID')} / {auditDetailMutation.satuan}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-500">Total Nilai Finansial:</span>
-                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                            Rp {(effPrice * auditDetailMutation.jumlah).toLocaleString('id-ID')}
-                          </span>
-                        </div>
-                      </>
-                    );
-                  }
-                  return null;
-                })()}
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 mb-1 block">
-                  Catatan / Alasan {auditDetailMutation.is_batal ? 'Pembatalan' : 'Penggantian'}:
-                </label>
-                <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 font-medium leading-relaxed">
-                  {auditDetailMutation.alasan_batal_ganti || 'Tidak ada catatan alasan khusus yang dicantumkan.'}
+                <div className="font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Alasan {auditDetailMutation.is_batal ? 'Pembatalan' : 'Penggantian'}:
                 </div>
-              </div>
-
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200/50 dark:border-slate-800">
-                💡 <b>Integritas Jejak Audit:</b> Nilai kuantitas baris ini telah dinolkan aman dari total stok gudang & neraca pagu material. Data lama tidak dihapus demi kepatuhan hukum proyek.
+                <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 font-medium leading-relaxed">
+                  {auditDetailMutation.alasan_batal_ganti || 'Tidak ada catatan alasan khusus.'}
+                </div>
               </div>
 
               {auditDetailMutation.referensi_ganti_id && (
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetId = auditDetailMutation.referensi_ganti_id!;
-                      setAuditDetailMutation(null);
-                      handleNavigateToMutation(targetId);
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-colors cursor-pointer shadow-xs"
-                  >
-                    <span>Buka Baris Transaksi Terkait #{auditDetailMutation.referensi_ganti_id.slice(0, 6).toUpperCase()}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = auditDetailMutation.referensi_ganti_id!;
+                    setAuditDetailMutation(null);
+                    handleNavigateToMutation(targetId);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-colors cursor-pointer"
+                >
+                  <span>Lompat ke Baris Terkait #{auditDetailMutation.referensi_ganti_id.slice(0, 6).toUpperCase()}</span>
+                  <ArrowUpRight className="w-4 h-4" />
+                </button>
               )}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setAuditDetailMutation(null)}
-                className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
+                className="px-5 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold transition-colors cursor-pointer"
               >
                 Tutup
               </button>
@@ -5277,238 +5215,78 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         </div>
       )}
 
-      {/* Modal Konfirmasi BATAL */}
-      {batalTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70">
-          <form onSubmit={handleConfirmBatal} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Ban className="h-5 w-5 text-rose-500" /> Batalkan Dokumen Mutasi
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-              Dokumen ini akan ditandai <b>BATAL</b>. Riwayat audit tetap tersimpan, namun nominal kuantitas (<b>{batalTarget.jumlah} {batalTarget.satuan}</b>) tidak akan diperhitungkan dalam stok fisik.
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Alasan Pembatalan <span className="text-rose-500">*</span>
-              </label>
-              <textarea
-                required
-                rows={3}
-                value={batalReason}
-                onChange={(e) => setBatalReason(e.target.value)}
-                placeholder="Contoh: Kesalahan input kuantitas, dibatalkan atas instruksi Spv..."
-                className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setBatalTarget(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || batalReason.trim().length < 5}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-40"
-              >
-                {submitting ? 'Memproses...' : 'Ya, Batalkan Dokumen'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* KARTU Q/A KONFIRMASI BATAL MUTASI BARANG (BESAR & TOGGLEABLE) */}
+      <StockBatalQaModal
+        target={batalTarget}
+        activeRole={activeRole}
+        submitting={submitting}
+        onClose={() => setBatalTarget(null)}
+        onConfirm={async (reason) => {
+          if (!batalTarget) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          try {
+            const res = await batalStockMutation(batalTarget.id, reason);
+            if (res.success) {
+              setNoticeMessage(res.message);
+              setBatalTarget(null);
+            } else {
+              setErrorMessage(res.message);
+            }
+          } catch (err: any) {
+            setErrorMessage(err?.message || 'Gagal membatalkan mutasi.');
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
-      {/* Modal Form GANTI Mutasi */}
-      {gantiTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70">
-          <form onSubmit={handleConfirmGanti} className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <FileEdit className="h-5 w-5 text-amber-500" /> Ganti / Revisi Dokumen Mutasi
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-              Dokumen lama akan ditandai <b>DIGANTI</b> dan dokumen baru akan diterbitkan dengan nomor rujukan ke dokumen ini.
-            </p>
-
-            {gantiTarget.jenis === 'MASUK' && (() => {
-              const linkedCash = findLinkedCashMutationsForStockMutation(
-                gantiTarget,
-                cashMutations,
-                tenantBranding.clientName
-              );
-              const totalPaidKas = linkedCash.reduce((s, c) => s + (Number(c.jumlah_rp) || 0), 0);
-              const currentUnitPrice =
-                gantiIsHargaBelumDiketahui || gantiIsNotaMenyusul
-                  ? 0
-                  : Number(gantiHargaSatuan || gantiTarget.harga_satuan_beli || 0);
-              const projectedItemTotal = Math.round((Number(qty) || 0) * currentUnitPrice);
-              const diffKas = projectedItemTotal - totalPaidKas;
-              if (linkedCash.length === 0 || Math.abs(diffKas) < 10) return null;
-              return (
-                <div className="p-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-900 dark:text-rose-200 space-y-1">
-                  <div className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                    <span>Nota Ini Sudah Terbayar di Kas ({formatRupiah(totalPaidKas)})</span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed">
-                    Nilai baru ({formatRupiah(projectedItemTotal)}) memiliki selisih{' '}
-                    <b>{diffKas > 0 ? `+${formatRupiah(diffKas)} (kurang bayar)` : `${formatRupiah(diffKas)} (lebih bayar)`}</b>{' '}
-                    dari Buku Kas. Pastikan Anda menyesuaikan pencatatan di <b>Mutasi Dana (Kas)</b> setelah menyimpan perubahan ini.
-                  </p>
-                </div>
-              );
-            })()}
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Alasan Penggantian / Koreksi <span className="text-rose-500">*</span>
-              </label>
-              <input
-                required
-                type="text"
-                value={gantiReason}
-                onChange={(e) => setGantiReason(e.target.value)}
-                placeholder="Contoh: Koreksi nomor surat jalan dan penyesuaian kuantitas nyata..."
-                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-700 dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Jumlah Baru</label>
-                <QuantityInput
-                  value={qty}
-                  onChange={(val) => setQty(val)}
-                  placeholder="0"
-                  inputClassName="px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Tanggal Transaksi</label>
-                <input
-                  type="date"
-                  required
-                  value={mutationDate}
-                  onChange={(e) => setMutationDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-mono text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">No. Surat Jalan Baru</label>
-                <input
-                  type="text"
-                  value={suratJalan}
-                  onChange={(e) => setSuratJalan(e.target.value)}
-                  placeholder="Opsional..."
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">PIC Petugas</label>
-                <input
-                  type="text"
-                  value={pic}
-                  onChange={(e) => setPic(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-xs"
-                />
-              </div>
-            </div>
-
-            {/* Input Finansial & Pengganti Khusus MASUK */}
-            {gantiTarget.jenis === 'MASUK' && (
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                    Harga Nota / Satuan Riil
-                  </label>
-                  <span className="text-[10px] text-slate-500">Harga beli riil di toko</span>
-                </div>
-
-                <CurrencyInput
-                  value={gantiIsHargaBelumDiketahui || gantiIsNotaMenyusul ? null : Number(gantiHargaSatuan) || null}
-                  onChange={(val) => setGantiHargaSatuan(val || '')}
-                  disabled={gantiIsHargaBelumDiketahui || gantiIsNotaMenyusul}
-                  placeholder={gantiIsHargaBelumDiketahui ? 'Harga belum diketahui' : gantiIsNotaMenyusul ? 'Nota menyusul' : 'Contoh: 280.000'}
-                  inputClassName="py-2 text-xs"
-                />
-
-                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gantiIsHargaBelumDiketahui}
-                      onChange={(e) => {
-                        setGantiIsHargaBelumDiketahui(e.target.checked);
-                        if (e.target.checked) setGantiIsNotaMenyusul(false);
-                      }}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span>Harga belum diketahui</span>
-                  </label>
-
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gantiIsNotaMenyusul}
-                      onChange={(e) => {
-                        setGantiIsNotaMenyusul(e.target.checked);
-                        if (e.target.checked) setGantiIsHargaBelumDiketahui(false);
-                      }}
-                      className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                    />
-                    <span>Nota menyusul</span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Nama / Merek Aktual yang Tiba (Barang Pengganti)
-                  </label>
-                  <input
-                    type="text"
-                    value={gantiNamaItemAktual}
-                    onChange={(e) => setGantiNamaItemAktual(e.target.value)}
-                    placeholder="Contoh: Semen Gresik 50kg (Pengganti Tiga Roda karena toko kosong)..."
-                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-xs"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Uraian Keperluan Baru</label>
-              <input
-                type="text"
-                required
-                value={purpose}
-                onChange={(e) => setPurpose(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-xs"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setGantiTarget(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || gantiReason.trim().length < 5}
-                className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-40"
-              >
-                {submitting ? 'Memproses...' : 'Simpan Dokumen Pengganti'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* KARTU Q/A GANTI MUTASI BARANG (1 PERTANYAAN = 1 KARTU DINAMIS) */}
+      <StockGantiQaModal
+        target={gantiTarget}
+        activeRole={activeRole}
+        paidCashDiffWarning={
+          gantiTarget && gantiTarget.jenis === 'MASUK'
+            ? (() => {
+                const linkedCash = findLinkedCashMutationsForStockMutation(
+                  gantiTarget,
+                  cashMutations,
+                  tenantBranding.clientName
+                );
+                const totalPaidKas = linkedCash.reduce((s, c) => s + (Number(c.jumlah_rp) || 0), 0);
+                const currentUnitPrice =
+                  gantiIsHargaBelumDiketahui || gantiIsNotaMenyusul
+                    ? 0
+                    : Number(gantiHargaSatuan || gantiTarget.harga_satuan_beli || 0);
+                const projectedTotal = Math.round((Number(qty) || 0) * currentUnitPrice);
+                const diffKas = projectedTotal - totalPaidKas;
+                if (linkedCash.length === 0 || Math.abs(diffKas) < 10) return null;
+                return { totalPaidKas, projectedTotal, diffKas };
+              })()
+            : null
+        }
+        qty={qty}
+        setQty={(v) => setQty(Number(v) || 0)}
+        mutationDate={mutationDate}
+        setMutationDate={setMutationDate}
+        suratJalan={suratJalan}
+        setSuratJalan={setSuratJalan}
+        pic={pic}
+        setPic={setPic}
+        purpose={purpose}
+        setPurpose={setPurpose}
+        gantiHargaSatuan={gantiHargaSatuan}
+        setGantiHargaSatuan={setGantiHargaSatuan}
+        gantiIsHargaBelumDiketahui={gantiIsHargaBelumDiketahui}
+        setGantiIsHargaBelumDiketahui={setGantiIsHargaBelumDiketahui}
+        gantiIsNotaMenyusul={gantiIsNotaMenyusul}
+        setGantiIsNotaMenyusul={setGantiIsNotaMenyusul}
+        gantiNamaItemAktual={gantiNamaItemAktual}
+        setGantiNamaItemAktual={setGantiNamaItemAktual}
+        submitting={submitting}
+        onClose={() => setGantiTarget(null)}
+        onConfirmWithReason={submitGantiWithReason}
+      />
     </div>
   );
 };
