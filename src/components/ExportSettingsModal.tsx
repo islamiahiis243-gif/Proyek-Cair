@@ -25,6 +25,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 
 export type ExportTargetType = 'BOQ' | 'WAREHOUSE' | 'STOCK_JOURNAL' | 'CASH' | 'PROJECT_INTEGRATED';
 
@@ -356,7 +357,11 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
       setOnlyRemaining(true);
       setStatusScope('ALL');
       setIncludeFinancials(false);
-      setCustomTitle('SURAT PESANAN MATERIAL (PURCHASE ORDER)');
+      setCustomTitle(
+        ENABLE_PROCUREMENT_MODULE
+          ? 'SURAT PESANAN MATERIAL (PURCHASE ORDER)'
+          : 'DAFTAR KEBUTUHAN BELANJA MATERIAL LAPANGAN'
+      );
       setCustomNotes('Mohon siapkan hanya volume kekurangan yang tertera ke alamat proyek.');
 
       if (targetType === 'BOQ') {
@@ -626,7 +631,9 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
                 >
                   <div className="flex items-center gap-1.5">
                     <ShoppingCart className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">Order Toko</span>
+                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {ENABLE_PROCUREMENT_MODULE ? 'Order Toko' : 'Belanja Lapangan'}
+                    </span>
                   </div>
                   <p className="text-[10px] text-slate-600 dark:text-slate-300 mt-1 leading-tight line-clamp-2">
                     Kontraktor Saja · Sisa Kurang · 0 Rp
@@ -1129,7 +1136,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
                   type="text"
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
-                  placeholder="Contoh: SURAT PESANAN MATERIAL"
+                  placeholder="Contoh: DAFTAR KEBUTUHAN MATERIAL LAPANGAN"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <p className="text-[10px] text-slate-600 dark:text-slate-300">

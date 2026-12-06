@@ -81,7 +81,8 @@ import {
   suggestNextDayNumber,
   summarizeMultiBoqWarehouseSync,
 } from '../lib/dailyProgressEngine';
-import { getReceiptSignedUrl, uploadReceiptFile } from '../lib/receiptStorage';
+import { getReceiptSignedUrl } from '../lib/receiptStorage';
+import { uploadProjectMediaFile } from '../lib/projectMediaEngine';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
 import {
   buildAutoDailyReportFromSchedule,
@@ -125,6 +126,7 @@ export interface DailyProgressModalProps {
   }) => Promise<{ success: boolean; message: string }>;
   onPublishPhotoToReel?: (params: {
     media_date: string;
+    storage_path?: string | null;
     media_url: string;
     file_name: string;
     mime_type: string;
@@ -241,46 +243,149 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     return computeManpowerTotals(latestPrevious).totalWorkers;
   }, [latestPrevious]);
 
-  const [step, setStep] = useState<number>(readOnly ? 6 : 1);
-  const [reportDate, setReportDate] = useState<string>(initialTargetDate);
-  const [reportNo, setReportNo] = useState<string>(
-    activeEditingReport?.report_no ||
-      generateDailyReportNo(existingReports, initialTargetDate, branding.projectCode)
-  );
-  const [dayNumber, setDayNumber] = useState<number>(
-    activeEditingReport?.day_number ?? suggestNextDayNumber(existingReports)
-  );
-  const [location] = useState<string>(activeEditingReport?.location || branding.projectName || 'Area Proyek');
-  const [executiveSummary, setExecutiveSummary] = useState<string>(
-    activeEditingReport?.executive_summary || ''
-  );
-  const [correctionNote, setCorrectionNote] = useState<string>(
-    activeEditingReport?.review_meta?.correction_note || ''
+  // Tarik otomatis permohonan klien terbuka agar terlihat 2-arah di Kartu 5 tanpa menduplikasi ke laporan baru
+  const openProjectClientRequests = useMemo(
+    () => collectOpenClientRequests(existingReports),
+    [existingReports]
   );
 
-  const initialAutoSuggestion = useMemo(
-    () =>
-      !activeEditingReport && projectSchedule && projectSchedule.items.length > 0
+  // Helper terpusat untuk hidrasi penuh Kartu 1–6 (baik saat buka modal pertama kali maupun saat ganti tanggal)
+  const buildHydratedStateForDate = (
+    targetDate: string,
+    targetReport: DailyProgressReport | null,
+    includePrefillPhotos: boolean
+  ) => {
+    const prevLatest =
+      existingReports
+        .filter((r) => !r.is_batal && (!targetReport || r.id !== targetReport.id))
+        .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))[0] || null;
+    const prevWorkers = prevLatest ? computeManpowerTotals(prevLatest).totalWorkers : 0;
+
+    const rejectedIds = targetReport?.review_meta?.rejected_reel_ids || [];
+    const rejectedSet = new Set(rejectedIds);
+
+    const reelPhotos = projectMediaAssets
+      .filter(
+        (a) =>
+          a.media_type === 'PHOTO' &&
+          (a.reel_channel || 'RESMI') === 'RESMI' &&
+          (a.media_date || '').slice(0, 10) === targetDate &&
+          !rejectedSet.has(a.id)
+      )
+      .map((a) => ({
+        id: a.id,
+        url: a.media_url,
+        caption: a.caption || a.file_name || `Dokumentasi ${targetDate}`,
+        area: a.area_zona || branding.projectName || 'Area Proyek',
+        taken_at: a.created_at,
+      }));
+
+    const fromPost = includePrefillPhotos ? prefillPhotos || [] : [];
+
+    if (targetReport) {
+      const existingPhotos = targetReport.photo_attachments || [];
+      const mergedPhotos = [...existingPhotos];
+      for (const p of fromPost) {
+        if (!mergedPhotos.some((m) => m.id === p.id || m.url === p.url)) mergedPhotos.push(p);
+      }
+      if (existingPhotos.length === 0 && rejectedIds.length === 0) {
+        for (const r of reelPhotos) {
+          if (!mergedPhotos.some((m) => m.id === r.id || m.url === r.url)) mergedPhotos.push(r);
+        }
+      }
+
+      const h = { ...createDefaultHseChecklist(), ...(targetReport.hse_data || {}) };
+      const k3Flag =
+        (h.status_k3 && h.status_k3 !== 'NIHIL_KECELAKAAN') ||
+        Boolean(h.catatan_k3_mutu?.trim()) ||
+        h.apd_wajib_lengkap === false ||
+        h.toolbox_meeting_done === false ||
+        h.housekeeping_baik === false;
+
+      const mpLogs =
+        Array.isArray(targetReport.manpower_logs) && targetReport.manpower_logs.length > 0
+          ? targetReport.manpower_logs
+          : [
+              {
+                id: makeId('mp'),
+                jabatan_keahlian: 'Tim Pelaksana Lapangan',
+                jumlah_orang: 0,
+                jam_normal: 8,
+                jam_lembur: 0,
+              },
+            ];
+
+      const eqLogs = targetReport.equipment_logs || [];
+      const issLogs = targetReport.issues_logs || [];
+      const ndPlan = targetReport.next_day_plan || [];
+      const cReqs = targetReport.client_requests || [];
+      const specialFlag = issLogs.length > 0 || ndPlan.length > 0 || cReqs.length > 0;
+
+      const wbsDraft: Record<string, { pct: number; note: string }> = {};
+      if (projectSchedule?.items) {
+        for (const it of projectSchedule.items) {
+          const savedEst = targetReport.review_meta?.client_wbs_estimates?.[it.wbs_code];
+          const pct =
+            savedEst && typeof savedEst.pct === 'number'
+              ? savedEst.pct
+              : typeof it.client_estimate_pct === 'number'
+              ? it.client_estimate_pct
+              : Number(it.actual_pct || 0);
+          wbsDraft[it.wbs_code] = {
+            pct,
+            note: savedEst?.note || it.client_estimate_note || '',
+          };
+        }
+      }
+
+      return {
+        reportNo: targetReport.report_no,
+        dayNumber: targetReport.day_number ?? suggestNextDayNumber(existingReports),
+        location: targetReport.location || branding.projectName || 'Area Proyek',
+        executiveSummary: targetReport.executive_summary || '',
+        correctionNote: targetReport.review_meta?.correction_note || '',
+        workItems: targetReport.work_items || [],
+        manpowerLogs: mpLogs,
+        equipmentLogs: eqLogs,
+        showResourceDetail: mpLogs.length > 1 || eqLogs.length > 0,
+        hseData: h,
+        hasK3Attention: k3Flag,
+        rejectedReelAssetIds: rejectedIds,
+        photoAttachments: mergedPhotos,
+        issuesLogs: issLogs,
+        nextDayPlan: ndPlan,
+        clientRequests: cReqs,
+        hasSpecialConditionToday: specialFlag,
+        clientReviewNote: targetReport.review_meta?.client_review_note || '',
+        clientWbsDraft: wbsDraft,
+      };
+    }
+
+    // Laporan Baru pada tanggal targetDate: gabungkan saran Kurva S + Barang Keluar Gudang hari tsb
+    const autoSched =
+      projectSchedule && projectSchedule.items.length > 0
         ? buildAutoDailyReportFromSchedule({
             schedule: projectSchedule,
             boqItems: items,
             stockMutations,
-            reportDate: initialTargetDate,
+            reportDate: targetDate,
             mode: 'HYBRID_GUDANG_DAN_PLAN',
           })
-        : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
+        : null;
 
-  const [workItems, setWorkItems] = useState<DailyWorkItem[]>(() => {
-    if (activeEditingReport?.work_items?.length) return activeEditingReport.work_items;
-    if (initialAutoSuggestion && initialAutoSuggestion.workItems.length > 0) {
-      return initialAutoSuggestion.workItems;
+    const baseWorks: DailyWorkItem[] = autoSched ? [...autoSched.workItems] : [];
+    const coveredBoqIds = new Set<string>();
+    for (const w of baseWorks) {
+      if (w.boq_item_id) coveredBoqIds.add(w.boq_item_id);
+      for (const l of w.boq_links || []) {
+        if (l.boq_item_id) coveredBoqIds.add(l.boq_item_id);
+      }
     }
-    const outToday = extractDailyOutgoingWorkSuggestions(stockMutations, items, initialTargetDate);
-    if (outToday.length > 0) {
-      return outToday.map((s) => ({
+
+    const outSuggestions = extractDailyOutgoingWorkSuggestions(stockMutations, items, targetDate);
+    for (const s of outSuggestions) {
+      if (coveredBoqIds.has(s.boqItemId)) continue;
+      baseWorks.push({
         id: makeId('work-out'),
         area_zona: s.areaZona || 'Area Proyek',
         uraian_pekerjaan: s.uraianPekerjaan,
@@ -288,128 +393,112 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         realisasi_volume: s.totalQtyKeluar,
         satuan: s.satuan,
         progress_persen: 50,
-        status: 'BERJALAN' as DailyWorkStatus,
+        status: 'BERJALAN',
         boq_item_id: s.boqItemId,
         kode_boq: s.kodeBoq,
         boq_links: [{ boq_item_id: s.boqItemId, kode_boq: s.kodeBoq, nama_barang: s.namaBarang }],
-      }));
+      });
     }
-    return [];
-  });
+
+    const mergedNewPhotos = [...fromPost];
+    for (const r of reelPhotos) {
+      if (!mergedNewPhotos.some((m) => m.id === r.id || m.url === r.url)) mergedNewPhotos.push(r);
+    }
+
+    const wbsDraftNew: Record<string, { pct: number; note: string }> = {};
+    if (projectSchedule?.items) {
+      for (const it of projectSchedule.items) {
+        wbsDraftNew[it.wbs_code] = {
+          pct:
+            typeof it.client_estimate_pct === 'number'
+              ? it.client_estimate_pct
+              : Number(it.actual_pct || 0),
+          note: it.client_estimate_note || '',
+        };
+      }
+    }
+
+    return {
+      reportNo: generateDailyReportNo(existingReports, targetDate, branding.projectCode),
+      dayNumber: suggestNextDayNumber(existingReports),
+      location: branding.projectName || 'Area Proyek',
+      executiveSummary: '',
+      correctionNote: '',
+      workItems: baseWorks,
+      manpowerLogs: [
+        {
+          id: makeId('mp'),
+          jabatan_keahlian: 'Tim Pelaksana Lapangan',
+          jumlah_orang: prevWorkers > 0 ? prevWorkers : 0,
+          jam_normal: 8,
+          jam_lembur: 0,
+        },
+      ],
+      equipmentLogs: [] as DailyEquipmentEntry[],
+      showResourceDetail: false,
+      hseData: createDefaultHseChecklist(),
+      hasK3Attention: false,
+      rejectedReelAssetIds: [] as string[],
+      photoAttachments: mergedNewPhotos,
+      issuesLogs: [] as DailyIssueEntry[],
+      nextDayPlan: [] as DailyNextPlanItem[],
+      clientRequests: [] as DailyClientRequest[],
+      hasSpecialConditionToday: false,
+      clientReviewNote: '',
+      clientWbsDraft: wbsDraftNew,
+    };
+  };
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const initialHydrated = useMemo(() => buildHydratedStateForDate(initialTargetDate, autoMatchedExistingForInitialDate, true), []);
+
+  const [step, setStep] = useState<number>(readOnly ? 6 : 1);
+  const [reportDate, setReportDate] = useState<string>(initialTargetDate);
+  const [reportNo, setReportNo] = useState<string>(initialHydrated.reportNo);
+  const [dayNumber, setDayNumber] = useState<number>(initialHydrated.dayNumber);
+  const [location, setLocation] = useState<string>(initialHydrated.location);
+  const [executiveSummary, setExecutiveSummary] = useState<string>(initialHydrated.executiveSummary);
+  const [correctionNote, setCorrectionNote] = useState<string>(initialHydrated.correctionNote);
+  const [workItems, setWorkItems] = useState<DailyWorkItem[]>(initialHydrated.workItems);
 
   // Kartu 1: Pencarian cerdas QA&S Sub-Divisi BOQ / WBS
   const [workSearchQuery, setWorkSearchQuery] = useState<string>('');
 
   // Kartu 2: Tenaga kerja & peralatan
-  const [manpowerLogs, setManpowerLogs] = useState<DailyManpowerEntry[]>(() => {
-    if (activeEditingReport?.manpower_logs?.length) return activeEditingReport.manpower_logs;
-    return [
-      {
-        id: makeId('mp'),
-        jabatan_keahlian: 'Tim Pelaksana Lapangan',
-        jumlah_orang: previousWorkersSuggestion > 0 ? previousWorkersSuggestion : 0,
-        jam_normal: 8,
-        jam_lembur: 0,
-      },
-    ];
-  });
-  const [showResourceDetail, setShowResourceDetail] = useState<boolean>(
-    Boolean(
-      (activeEditingReport?.manpower_logs?.length || 0) > 1 ||
-        activeEditingReport?.equipment_logs?.length
-    )
-  );
-  const [equipmentLogs, setEquipmentLogs] = useState<DailyEquipmentEntry[]>(
-    activeEditingReport?.equipment_logs || []
-  );
+  const [manpowerLogs, setManpowerLogs] = useState<DailyManpowerEntry[]>(initialHydrated.manpowerLogs);
+  const [showResourceDetail, setShowResourceDetail] = useState<boolean>(initialHydrated.showResourceDetail);
+  const [equipmentLogs, setEquipmentLogs] = useState<DailyEquipmentEntry[]>(initialHydrated.equipmentLogs);
 
   // Kartu 3: K3 & Insiden
-  const [hseData, setHseData] = useState<DailyHseChecklist>(() =>
-    activeEditingReport?.hse_data && Object.keys(activeEditingReport.hse_data).length > 0
-      ? { ...createDefaultHseChecklist(), ...activeEditingReport.hse_data }
-      : createDefaultHseChecklist()
-  );
-  const [hasK3Attention, setHasK3Attention] = useState<boolean>(() => {
-    if (!activeEditingReport?.hse_data) return false;
-    const h = activeEditingReport.hse_data;
-    return (
-      (h.status_k3 && h.status_k3 !== 'NIHIL_KECELAKAAN') ||
-      Boolean(h.catatan_k3_mutu?.trim()) ||
-      h.apd_wajib_lengkap === false ||
-      h.toolbox_meeting_done === false ||
-      h.housekeeping_baik === false
-    );
-  });
+  const [hseData, setHseData] = useState<DailyHseChecklist>(initialHydrated.hseData);
+  const [hasK3Attention, setHasK3Attention] = useState<boolean>(initialHydrated.hasK3Attention);
 
   // Kartu 4: Foto & Reels 2-Arah Otomatis
-  const [rejectedReelAssetIds, setRejectedReelAssetIds] = useState<string[]>([]);
+  const [rejectedReelAssetIds, setRejectedReelAssetIds] = useState<string[]>(
+    initialHydrated.rejectedReelAssetIds
+  );
   const [autoSendLocalPhotoToReel, setAutoSendLocalPhotoToReel] = useState<boolean>(true);
-  const [photoAttachments, setPhotoAttachments] = useState<DailyPhotoAttachment[]>(() => {
-    if (activeEditingReport?.photo_attachments?.length) return activeEditingReport.photo_attachments;
-    const fromPost = prefillPhotos || [];
-    const reelForDate = projectMediaAssets
-      .filter(
-        (a) =>
-          a.media_type === 'PHOTO' &&
-          (a.reel_channel || 'RESMI') === 'RESMI' &&
-          (a.media_date || '').slice(0, 10) === initialTargetDate
-      )
-      .map((a) => ({
-        id: a.id,
-        url: a.media_url,
-        caption: a.caption || a.file_name || `Dokumentasi ${initialTargetDate}`,
-        area: a.area_zona || branding.projectName || 'Area Proyek',
-        taken_at: a.created_at,
-      }));
-    const merged = [...fromPost];
-    for (const r of reelForDate) {
-      if (!merged.some((m) => m.id === r.id || m.url === r.url)) {
-        merged.push(r);
-      }
-    }
-    return merged;
-  });
+  const [photoAttachments, setPhotoAttachments] = useState<DailyPhotoAttachment[]>(
+    initialHydrated.photoAttachments
+  );
   const [uploadingPhoto, setUploadingPhoto] = useState<boolean>(false);
   const [signedPhotoUrls, setSignedPhotoUrls] = useState<Record<string, string>>({});
 
   // Kartu 5: Gerbang Kondisi Lapangan (Lancar vs Ada Kendala / Hujan / Permohonan Klien)
-  const [issuesLogs, setIssuesLogs] = useState<DailyIssueEntry[]>(
-    activeEditingReport?.issues_logs || []
+  const [issuesLogs, setIssuesLogs] = useState<DailyIssueEntry[]>(initialHydrated.issuesLogs);
+  const [nextDayPlan, setNextDayPlan] = useState<DailyNextPlanItem[]>(initialHydrated.nextDayPlan);
+  const [clientRequests, setClientRequests] = useState<DailyClientRequest[]>(
+    initialHydrated.clientRequests
   );
-  const [nextDayPlan, setNextDayPlan] = useState<DailyNextPlanItem[]>(
-    activeEditingReport?.next_day_plan || []
-  );
-
-  // Tarik otomatis permohonan klien terbuka agar 2-arah dengan Tab Permohonan Klien
-  const openProjectClientRequests = useMemo(
-    () => collectOpenClientRequests(existingReports),
-    [existingReports]
-  );
-
-  const [clientRequests, setClientRequests] = useState<DailyClientRequest[]>(() => {
-    if (activeEditingReport?.client_requests?.length) return activeEditingReport.client_requests;
-    // Tarik permohonan terbuka dari proyek bila belum masuk laporan ini
-    return openProjectClientRequests.map((x) => ({
-      ...x.request,
-      dari_carry_over: x.reportDate !== initialTargetDate ? true : x.request.dari_carry_over,
-    }));
-  });
 
   const autoWeatherForDate = useMemo(
     () => extractDailyWeatherLogsForDate(projectWeatherLogs, reportDate),
     [projectWeatherLogs, reportDate]
   );
 
-  const [hasSpecialConditionToday, setHasSpecialConditionToday] = useState<boolean>(() => {
-    if (
-      (activeEditingReport?.issues_logs?.length || 0) > 0 ||
-      (activeEditingReport?.client_requests?.length || 0) > 0 ||
-      (activeEditingReport?.next_day_plan?.length || 0) > 0
-    ) {
-      return true;
-    }
-    return false;
-  });
+  const [hasSpecialConditionToday, setHasSpecialConditionToday] = useState<boolean>(
+    initialHydrated.hasSpecialConditionToday
+  );
 
   // Form Hujan Susulan (selalu tersedia di Kartu 5 untuk antisipasi lupa catat hujan sebelumnya!)
   const [rainAdderOpen, setRainAdderOpen] = useState<boolean>(false);
@@ -428,28 +517,10 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // State Mode Mitigasi / Penilaian Versi Klien
-  const [clientReviewNote, setClientReviewNote] = useState<string>(
-    activeEditingReport?.review_meta?.client_review_note || ''
+  const [clientReviewNote, setClientReviewNote] = useState<string>(initialHydrated.clientReviewNote);
+  const [clientWbsDraft, setClientWbsDraft] = useState<Record<string, { pct: number; note: string }>>(
+    initialHydrated.clientWbsDraft
   );
-  const [clientWbsDraft, setClientWbsDraft] = useState<Record<string, { pct: number; note: string }>>(() => {
-    const map: Record<string, { pct: number; note: string }> = {};
-    if (projectSchedule?.items) {
-      for (const it of projectSchedule.items) {
-        const savedFromReport = activeEditingReport?.review_meta?.client_wbs_estimates?.[it.wbs_code];
-        const pct =
-          savedFromReport && typeof savedFromReport.pct === 'number'
-            ? savedFromReport.pct
-            : typeof it.client_estimate_pct === 'number'
-            ? it.client_estimate_pct
-            : Number(it.actual_pct || 0);
-        map[it.wbs_code] = {
-          pct,
-          note: savedFromReport?.note || it.client_estimate_note || '',
-        };
-      }
-    }
-    return map;
-  });
   const [confirmClientSubmit, setConfirmClientSubmit] = useState<'SEPAKAT' | 'BEDA_PANDANG' | null>(null);
 
   // Signed URL untuk thumbnail foto
@@ -504,7 +575,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     }
   }, [autoCarryOver, activeEditingReport, latestPrevious]);
 
-  // Pemetaan WBS Schedule berdasarkan kode/judul baris pekerjaan
+  // Pemetaan WBS Schedule yang presisi (kode WBS / tautan BOQ lebih dulu sebelum nama lengkap)
   const findMatchedWbsForWorkItem = (w: DailyWorkItem): ProjectScheduleItem | undefined => {
     if (!projectSchedule?.items?.length) return undefined;
     const txt = (w.uraian_pekerjaan || '').trim().toLowerCase();
@@ -513,8 +584,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
       if (
         txt.startsWith(`${codeLow} `) ||
         txt.startsWith(`${codeLow}-`) ||
-        txt === codeLow ||
-        txt.includes(wbs.name.toLowerCase())
+        txt === codeLow
       ) {
         return wbs;
       }
@@ -523,9 +593,34 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
       const linkIds = new Set(w.boq_links.map((l) => l.boq_item_id));
       const matchedItem = items.find((it) => linkIds.has(it.id));
       if (matchedItem) {
-        return projectSchedule.items.find(
+        const byBoq = projectSchedule.items.find(
           (wbs) => matchBoqItemsToWbs(wbs.wbs_code, [matchedItem]).length > 0
         );
+        if (byBoq) return byBoq;
+      }
+    }
+    if (w.boq_item_id) {
+      const matchedSingle = items.find((it) => it.id === w.boq_item_id);
+      if (matchedSingle) {
+        const bySingle = projectSchedule.items.find(
+          (wbs) => matchBoqItemsToWbs(wbs.wbs_code, [matchedSingle]).length > 0
+        );
+        if (bySingle) return bySingle;
+      }
+    }
+    if (w.kode_boq) {
+      const rawCode = w.kode_boq.split(',')[0].trim();
+      if (rawCode) {
+        const exactWbs = projectSchedule.items.find(
+          (wbs) => wbs.wbs_code.toLowerCase() === rawCode.toLowerCase()
+        );
+        if (exactWbs) return exactWbs;
+      }
+    }
+    for (const wbs of projectSchedule.items) {
+      const fullNameLow = wbs.name.trim().toLowerCase();
+      if (fullNameLow.length >= 6 && txt.includes(`- ${fullNameLow}`)) {
+        return wbs;
       }
     }
     return undefined;
@@ -654,20 +749,34 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     [manpowerLogs]
   );
 
-  const effectiveWeatherLogs = useMemo(() => {
-    if (autoWeatherForDate.entries.length > 0) return autoWeatherForDate.entries;
-    return activeEditingReport?.weather_logs || [];
-  }, [autoWeatherForDate.entries, activeEditingReport?.weather_logs]);
+  // Sumber kebenaran catatan hujan adalah project_weather_logs agar log hujan yang sudah dihapus tidak bangkit lagi
+  const effectiveWeatherLogs = useMemo(
+    () => autoWeatherForDate.entries,
+    [autoWeatherForDate.entries]
+  );
+
+  const effectiveIssuesForSave = useMemo(
+    () => issuesLogs.filter((is) => is.kendala.trim() !== ''),
+    [issuesLogs]
+  );
+  const effectiveNextPlanForSave = useMemo(
+    () => nextDayPlan.filter((np) => np.rencana_pekerjaan.trim() !== ''),
+    [nextDayPlan]
+  );
+  const effectiveClientReqsForSave = useMemo(
+    () => clientRequests.filter((cr) => cr.uraian_permohonan.trim() !== ''),
+    [clientRequests]
+  );
 
   const overallStatus: DailyOverallStatus = useMemo(
     () =>
       deriveOverallStatusFromFacts({
         workItems,
-        issuesLogs: hasSpecialConditionToday ? issuesLogs : [],
-        hseStatus: hseData.status_k3,
+        issuesLogs: effectiveIssuesForSave,
+        hseStatus: hasK3Attention ? hseData.status_k3 : 'NIHIL_KECELAKAAN',
         weatherLogs: effectiveWeatherLogs,
       }),
-    [workItems, hasSpecialConditionToday, issuesLogs, hseData.status_k3, effectiveWeatherLogs]
+    [workItems, effectiveIssuesForSave, hasK3Attention, hseData.status_k3, effectiveWeatherLogs]
   );
 
   const autoSummaryPreview = useMemo(
@@ -678,14 +787,10 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         overallStatus,
         workItems: workItems.filter((w) => w.uraian_pekerjaan.trim() !== ''),
         totalWorkers: manpowerTotals.totalWorkers,
-        issues: hasSpecialConditionToday ? issuesLogs.filter((i) => i.kendala.trim() !== '') : [],
-        issuesCount: hasSpecialConditionToday
-          ? issuesLogs.filter((i) => i.kendala.trim() !== '').length
-          : 0,
-        hseStatus: hseData.status_k3,
-        clientRequestsCount: hasSpecialConditionToday
-          ? clientRequests.filter((x) => x.uraian_permohonan.trim() !== '').length
-          : 0,
+        issues: effectiveIssuesForSave,
+        issuesCount: effectiveIssuesForSave.length,
+        hseStatus: hasK3Attention ? hseData.status_k3 : 'NIHIL_KECELAKAAN',
+        clientRequestsCount: effectiveClientReqsForSave.length,
       }),
     [
       reportDate,
@@ -693,10 +798,10 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
       overallStatus,
       workItems,
       manpowerTotals.totalWorkers,
-      hasSpecialConditionToday,
-      issuesLogs,
+      effectiveIssuesForSave,
+      hasK3Attention,
       hseData.status_k3,
-      clientRequests,
+      effectiveClientReqsForSave.length,
     ]
   );
 
@@ -725,84 +830,57 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     [projectSchedule]
   );
 
-  // Ganti tanggal dengan mulus: jika tanggal tujuan punya laporan aktif, langsung buka laporan tsb;
-  // jika belum ada, isi otomatis berdasarkan Kurva S Plan + Reels tanggal tsb!
+  // Ganti tanggal dengan mulus: hidrasi penuh Kartu 1–6 tanpa kebocoran state antar tanggal!
   const handleDateChange = (nextDateRaw: string) => {
     const nextDate = nextDateRaw.slice(0, 10);
+    if (!nextDate) return;
     setReportDate(nextDate);
     setRainDateInput(nextDate);
     setFeedback(null);
     setConfirmFinalOpen(false);
+    setConfirmClientSubmit(null);
 
-    const existingOnDate = existingReports.find(
-      (r) => !r.is_batal && (r.report_date || '').slice(0, 10) === nextDate
-    );
+    const existingOnDate =
+      existingReports.find(
+        (r) => !r.is_batal && (r.report_date || '').slice(0, 10) === nextDate
+      ) || null;
+
+    const hydrated = buildHydratedStateForDate(nextDate, existingOnDate, false);
+    const nextAcc = evaluateReportCorrectionAccess(activeRole, existingOnDate);
+    const nextIsReadOnly =
+      readOnlyProp ||
+      isClientRole ||
+      Boolean(existingOnDate?.is_batal) ||
+      Boolean(existingOnDate && !nextAcc.canEdit);
+
+    setActiveEditingReport(existingOnDate);
+    setReportNo(hydrated.reportNo);
+    setDayNumber(hydrated.dayNumber);
+    setLocation(hydrated.location);
+    setExecutiveSummary(hydrated.executiveSummary);
+    setCorrectionNote(hydrated.correctionNote);
+    setWorkItems(hydrated.workItems);
+    setManpowerLogs(hydrated.manpowerLogs);
+    setEquipmentLogs(hydrated.equipmentLogs);
+    setShowResourceDetail(hydrated.showResourceDetail);
+    setHseData(hydrated.hseData);
+    setHasK3Attention(hydrated.hasK3Attention);
+    setRejectedReelAssetIds(hydrated.rejectedReelAssetIds);
+    setPhotoAttachments(hydrated.photoAttachments);
+    setIssuesLogs(hydrated.issuesLogs);
+    setNextDayPlan(hydrated.nextDayPlan);
+    setClientRequests(hydrated.clientRequests);
+    setHasSpecialConditionToday(hydrated.hasSpecialConditionToday);
+    setClientReviewNote(hydrated.clientReviewNote);
+    setClientWbsDraft(hydrated.clientWbsDraft);
+    setStep(nextIsReadOnly ? 6 : 1);
 
     if (existingOnDate) {
-      setActiveEditingReport(existingOnDate);
-      setReportNo(existingOnDate.report_no);
-      setDayNumber(existingOnDate.day_number ?? suggestNextDayNumber(existingReports));
-      setWorkItems(existingOnDate.work_items || []);
-      setManpowerLogs(
-        existingOnDate.manpower_logs?.length
-          ? existingOnDate.manpower_logs
-          : [
-              {
-                id: makeId('mp'),
-                jabatan_keahlian: 'Tim Pelaksana Lapangan',
-                jumlah_orang: previousWorkersSuggestion,
-                jam_normal: 8,
-                jam_lembur: 0,
-              },
-            ]
-      );
-      setEquipmentLogs(existingOnDate.equipment_logs || []);
-      setHseData({ ...createDefaultHseChecklist(), ...(existingOnDate.hse_data || {}) });
-      setPhotoAttachments(existingOnDate.photo_attachments || []);
-      setIssuesLogs(existingOnDate.issues_logs || []);
-      setNextDayPlan(existingOnDate.next_day_plan || []);
-      setClientRequests(existingOnDate.client_requests || []);
-      setExecutiveSummary(existingOnDate.executive_summary || '');
-      setCorrectionNote(existingOnDate.review_meta?.correction_note || '');
       setFeedback({
         type: 'ok',
         text: `Membuka laporan aktif tanggal ${nextDate} (${existingOnDate.report_no}).`,
       });
-      return;
     }
-
-    setActiveEditingReport(null);
-    setReportNo(generateDailyReportNo(existingReports, nextDate, branding.projectCode));
-    setDayNumber(suggestNextDayNumber(existingReports));
-    setRejectedReelAssetIds([]);
-
-    if (projectSchedule && projectSchedule.items.length > 0) {
-      const auto = buildAutoDailyReportFromSchedule({
-        schedule: projectSchedule,
-        boqItems: items,
-        stockMutations,
-        reportDate: nextDate,
-        mode: 'HYBRID_GUDANG_DAN_PLAN',
-      });
-      setWorkItems(auto.workItems);
-    }
-
-    const reelForNext = projectMediaAssets
-      .filter(
-        (a) =>
-          a.media_type === 'PHOTO' &&
-          (a.reel_channel || 'RESMI') === 'RESMI' &&
-          (a.media_date || '').slice(0, 10) === nextDate
-      )
-      .map((a) => ({
-        id: a.id,
-        url: a.media_url,
-        caption: a.caption || a.file_name || `Dokumentasi ${nextDate}`,
-        area: a.area_zona || branding.projectName || 'Area Proyek',
-        taken_at: a.created_at,
-      }));
-    setPhotoAttachments(reelForNext);
-    setExecutiveSummary('');
   };
 
   const handleAddAutocompleteSuggestion = (
@@ -838,9 +916,9 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         area_zona: 'Area Proyek',
         uraian_pekerjaan: clean,
         target_rencana: 'Pekerjaan lapangan tambahan',
-        realisasi_volume: 100,
+        realisasi_volume: 50,
         satuan: '%',
-        progress_persen: 100,
+        progress_persen: 50,
         status: 'BERJALAN',
       },
     ]);
@@ -877,7 +955,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     );
   };
 
-  // Unggah foto lokal + otomatis kirim juga ke Feed / Reels Proyek (2-Arah!)
+  // Unggah foto lokal terkompresi WebP + Watermark Proyek Cair + otomatis kirim ke Reels Proyek (2-Arah!)
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -886,7 +964,15 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     try {
       const uploaded: DailyPhotoAttachment[] = [];
       for (const f of files) {
-        const url = await uploadReceiptFile(f, activeProjectId || 'proyek', `lph_${reportDate}`);
+        const upRes = await uploadProjectMediaFile(f, activeProjectId || 'proyek', 'PHOTO', {
+          watermark: {
+            projectName: branding.projectName,
+            contractorName: branding.contractorName,
+            mediaDate: reportDate,
+            areaZona: location || 'Area Proyek',
+            channel: 'RESMI',
+          },
+        });
         const cleanCaption =
           f.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ') ||
           `Dokumentasi Lapangan ${reportDate}`;
@@ -895,13 +981,15 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         if (autoSendLocalPhotoToReel && onPublishPhotoToReel) {
           const pubRes = await onPublishPhotoToReel({
             media_date: reportDate,
-            media_url: url,
+            storage_path: upRes.storagePath,
+            media_url: upRes.mediaUrl,
             file_name: f.name,
-            mime_type: f.type || 'image/jpeg',
-            file_size_bytes: f.size || 0,
+            mime_type: upRes.mimeType,
+            file_size_bytes: upRes.fileSizeBytes,
             caption: cleanCaption,
             area_zona: location || 'Area Proyek',
-            daily_report_id: activeEditingReport?.id || null,
+            // Tautkan ke daily_report_id hanya saat laporan disimpan akhir agar batal/tutup modal tetap bersih
+            daily_report_id: null,
           });
           if (pubRes.success && pubRes.asset?.id) {
             mediaId = pubRes.asset.id;
@@ -910,7 +998,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
         uploaded.push({
           id: mediaId,
-          url,
+          url: upRes.mediaUrl,
           caption: cleanCaption,
           area: location || 'Area Proyek',
           taken_at: new Date().toISOString(),
@@ -920,7 +1008,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
       setFeedback({
         type: 'ok',
         text: autoSendLocalPhotoToReel
-          ? `${uploaded.length} foto berhasil dilampirkan & otomatis dikirim ke Reels Proyek.`
+          ? `${uploaded.length} foto terkompresi berhasil dilampirkan & otomatis tayang di Reels Proyek.`
           : `${uploaded.length} foto berhasil dilampirkan ke laporan.`,
       });
     } catch (err: any) {
@@ -975,16 +1063,30 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     });
     setSavingRain(false);
     if (res.success) {
+      const savedRainDate = (rainDateInput || reportDate).slice(0, 10);
       setRainAdderOpen(false);
       setRainNoteInput('');
       setFeedback({
         type: 'ok',
-        text: 'Catatan hujan susulan berhasil disimpan ke Log Cuaca Proyek & laporan ini.',
+        text:
+          savedRainDate === reportDate
+            ? 'Catatan hujan susulan berhasil disimpan ke Log Cuaca Proyek & laporan ini.'
+            : `Catatan hujan susulan tanggal ${savedRainDate} berhasil disimpan ke Log Cuaca Proyek.`,
       });
     } else {
       setFeedback({ type: 'err', text: res.message });
     }
   };
+
+  const displayedCumPct =
+    readOnly && typeof activeEditingReport?.actual_cum_pct === 'number'
+      ? activeEditingReport.actual_cum_pct
+      : liveProjectedSchedule.projectedCumPct;
+
+  const displayedPlannedPct =
+    readOnly && typeof activeEditingReport?.planned_cum_pct === 'number'
+      ? activeEditingReport.planned_cum_pct
+      : liveProjectedSchedule.plannedCumPct;
 
   const buildCurrentDraft = (): Omit<
     DailyProgressReport,
@@ -1002,22 +1104,18 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
       (m) => m.jabatan_keahlian.trim() !== '' && m.jumlah_orang > 0
     ),
     equipment_logs: equipmentLogs.filter((eq) => eq.nama_alat.trim() !== ''),
-    issues_logs: hasSpecialConditionToday
-      ? issuesLogs.filter((is) => is.kendala.trim() !== '')
-      : [],
+    issues_logs: effectiveIssuesForSave,
     hse_data: hasK3Attention ? hseData : createDefaultHseChecklist(),
     weather_logs: effectiveWeatherLogs,
-    next_day_plan: hasSpecialConditionToday
-      ? nextDayPlan.filter((np) => np.rencana_pekerjaan.trim() !== '')
-      : [],
+    next_day_plan: effectiveNextPlanForSave,
     photo_attachments: photoAttachments,
-    client_requests: hasSpecialConditionToday
-      ? clientRequests.filter((cr) => cr.uraian_permohonan.trim() !== '')
-      : activeEditingReport?.client_requests || [],
-    planned_cum_pct: liveProjectedSchedule.plannedCumPct,
-    actual_cum_pct: liveProjectedSchedule.projectedCumPct,
+    client_requests: effectiveClientReqsForSave,
+    planned_cum_pct: displayedPlannedPct,
+    actual_cum_pct: displayedCumPct,
     wbs_progress:
-      liveProjectedSchedule.updatedItems.length > 0
+      readOnly && activeEditingReport?.wbs_progress?.length
+        ? activeEditingReport.wbs_progress
+        : liveProjectedSchedule.updatedItems.length > 0
         ? liveProjectedSchedule.updatedItems.map((it) => ({
             wbs_code: it.wbs_code,
             name: it.name,
@@ -1032,6 +1130,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         : scheduleEval?.wbsSnapshot ?? [],
     review_meta: {
       ...(activeEditingReport?.review_meta || {}),
+      rejected_reel_ids: rejectedReelAssetIds,
       ...(correctionAccess.isHigherCorrection && correctionNote.trim()
         ? { correction_note: correctionNote.trim() }
         : {}),
@@ -1048,7 +1147,12 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const handleExecuteFinalSave = async () => {
     if (readOnly) return;
     const draft = buildCurrentDraft();
-    if (draft.work_items.length === 0 && !draft.executive_summary.trim()) {
+    if (
+      draft.work_items.length === 0 &&
+      draft.weather_logs.length === 0 &&
+      draft.client_requests.length === 0 &&
+      draft.issues_logs.length === 0
+    ) {
       setConfirmFinalOpen(false);
       setStep(1);
       setFeedback({ type: 'err', text: 'Pilih atau ketik minimal 1 pekerjaan pada Kartu 1.' });
@@ -1060,13 +1164,34 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     const res = await onSave({ ...draft, id: activeEditingReport?.id });
 
     // Langsung berlaku ke Kurva "S" tanpa menunggu persetujuan berantai!
+    // Perlindungan tanggal lampau: bila mengedit laporan tanggal lama (ada laporan lebih baru),
+    // hanya naikkan actual_pct (monotonik) agar tidak menurunkan progres Kurva S terbaru!
     if (
       res.success &&
       onAutoSyncSchedule &&
       liveProjectedSchedule.updatedItems.length > 0
     ) {
+      const latestOtherDate = existingReports
+        .filter((r) => !r.is_batal && r.id !== activeEditingReport?.id)
+        .reduce((mx, r) => {
+          const d = (r.report_date || '').slice(0, 10);
+          return d > mx ? d : mx;
+        }, '');
+      const isEditingPastDate = Boolean(latestOtherDate && reportDate < latestOtherDate);
+      const itemsToSync =
+        isEditingPastDate && projectSchedule
+          ? liveProjectedSchedule.updatedItems.map((upd) => {
+              const liveOrig = projectSchedule.items.find((o) => o.id === upd.id);
+              if (!liveOrig) return upd;
+              return {
+                ...upd,
+                actual_pct: Math.max(Number(liveOrig.actual_pct || 0), Number(upd.actual_pct || 0)),
+              };
+            })
+          : liveProjectedSchedule.updatedItems;
+
       await onAutoSyncSchedule(
-        liveProjectedSchedule.updatedItems,
+        itemsToSync,
         correctionAccess.isHigherCorrection
           ? correctionNote.trim() || `Dikoreksi oleh ${activeRole}`
           : undefined
@@ -1277,7 +1402,30 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         reportDate,
                         mode: 'IKUTI_KURVA_S_PLAN',
                       });
-                      if (autoPlan.workItems.length > 0) setWorkItems(autoPlan.workItems);
+                      if (autoPlan.workItems.length > 0) {
+                        setWorkItems((prev) => {
+                          const customRows = prev.filter(
+                            (w) => w.uraian_pekerjaan.trim() !== '' && !findMatchedWbsForWorkItem(w)
+                          );
+                          const mergedPlan = autoPlan.workItems.map((nw) => {
+                            const wbs = findMatchedWbsForWorkItem(nw);
+                            if (wbs && !canRoleEditScheduleItem(activeRole, wbs).canEdit) {
+                              const existingLocked = prev.find(
+                                (pw) => findMatchedWbsForWorkItem(pw)?.id === wbs.id
+                              );
+                              return (
+                                existingLocked || {
+                                  ...nw,
+                                  progress_persen: Number(wbs.actual_pct || 0),
+                                  realisasi_volume: Number(wbs.actual_pct || 0),
+                                }
+                              );
+                            }
+                            return nw;
+                          });
+                          return [...mergedPlan, ...customRows];
+                        });
+                      }
                     }}
                     className="rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 shadow-2xs border border-emerald-200 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-slate-800 dark:text-emerald-300 cursor-pointer"
                   >
@@ -1515,7 +1663,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                           ✓ {w.uraian_pekerjaan}
                         </span>
                         <div className="flex items-center gap-2">
-                          {canAssess ? (
+                          {canAssess && (!wbs || canRoleEditScheduleItem(activeRole, wbs).canEdit) ? (
                             <>
                               <button
                                 type="button"
@@ -1537,7 +1685,9 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             </>
                           ) : (
                             <span className="rounded-lg bg-indigo-500/10 px-2.5 py-1 font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300">
-                              Otomatis Jadwal · {Number(w.progress_persen || 0).toFixed(1)}%
+                              {wbs?.locked_by_role
+                                ? `Dikoreksi ${wbs.locked_by_role} · ${Number(w.progress_persen || 0).toFixed(1)}%`
+                                : `Otomatis Jadwal · ${Number(w.progress_persen || 0).toFixed(1)}%`}
                             </span>
                           )}
                         </div>
@@ -1912,11 +2062,18 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         className={`rounded-lg px-2.5 py-1 font-semibold ${
                           p.isExpired
                             ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                            : p.request.status === 'DISETUJUI'
+                            ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                            : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                         }`}
                       >
                         {p.request.jenis_izin_ptw || p.request.uraian_permohonan} (
-                        {p.isExpired ? 'Kedaluwarsa' : 'Aktif'})
+                        {p.isExpired
+                          ? 'Kedaluwarsa'
+                          : p.request.status === 'DISETUJUI'
+                          ? 'Aktif'
+                          : 'Menunggu Izin'}
+                        )
                       </span>
                     ))}
                   </div>
@@ -2132,14 +2289,27 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                 </button>
               </div>
 
-              {/* Log hujan yang sudah tercatat hari ini selalu tampil transparan */}
-              {effectiveWeatherLogs.length > 0 && (
-                <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3.5 text-xs dark:border-sky-800/70 dark:bg-sky-950/25">
+              {/* Log hujan & pintasan Catat Jam Hujan Susulan selalu tampil transparan di Kartu 5 */}
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/50 p-3.5 text-xs dark:border-sky-800/70 dark:bg-sky-950/20">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-sky-900 dark:text-sky-200">
-                    Catatan Hujan / Cuaca Tanggal {reportDate} ({effectiveWeatherLogs.length} kejadian · Henti kerja{' '}
-                    {autoWeatherForDate.totalStopMinutes} menit):
+                    {effectiveWeatherLogs.length > 0
+                      ? `Catatan Hujan / Cuaca Tanggal ${reportDate} (${effectiveWeatherLogs.length} kejadian · Henti kerja ${autoWeatherForDate.totalStopMinutes} menit)`
+                      : `Belum ada catatan hujan pada ${reportDate}. Lupa mencatat hujan sebelumnya?`}
                   </div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {onAddManualWeatherLog && (
+                    <button
+                      type="button"
+                      onClick={() => setRainAdderOpen((v) => !v)}
+                      className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer"
+                    >
+                      {rainAdderOpen ? 'Tutup Form Hujan' : '+ Catat Jam Hujan Susulan'}
+                    </button>
+                  )}
+                </div>
+
+                {effectiveWeatherLogs.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
                     {effectiveWeatherLogs.map((w) => (
                       <span
                         key={w.id}
@@ -2149,86 +2319,61 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                       </span>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
 
-              {hasSpecialConditionToday && (
+                {onAddManualWeatherLog && rainAdderOpen && (
+                  <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-6">
+                    <input
+                      type="date"
+                      value={rainDateInput}
+                      onChange={(e) => setRainDateInput(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="time"
+                      value={rainStartInput}
+                      onChange={(e) => setRainStartInput(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="time"
+                      value={rainEndInput}
+                      onChange={(e) => setRainEndInput(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <select
+                      value={rainCondInput}
+                      onChange={(e) => setRainCondInput(e.target.value as DailyWeatherCondition)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      <option value="HUJAN_RINGAN">Hujan Ringan</option>
+                      <option value="HUJAN_DERAS">Hujan Deras</option>
+                      <option value="ANGIN_KENCANG">Angin Kencang</option>
+                    </select>
+                    <select
+                      value={rainImpactInput}
+                      onChange={(e) => setRainImpactInput(e.target.value as DailyWeatherImpact)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      <option value="HENTI_KERJA">Henti Kerja</option>
+                      <option value="NORMAL">Tetap Jalan</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={savingRain}
+                      onClick={handleSaveRetroactiveRain}
+                      className="col-span-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 sm:col-span-1 cursor-pointer"
+                    >
+                      {savingRain ? '...' : 'Simpan Hujan'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {(hasSpecialConditionToday ||
+                effectiveIssuesForSave.length > 0 ||
+                effectiveClientReqsForSave.length > 0) && (
                 <div className="space-y-4">
-                  {/* 5A. HUJAN SUSULAN 2-ARAH (Antisipasi Lupa Catat Hujan Sebelumnya) */}
-                  {onAddManualWeatherLog && (
-                    <div className="rounded-2xl border border-sky-300/80 bg-sky-50/40 p-4 dark:border-sky-800/70 dark:bg-sky-950/20">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-sky-950 dark:text-sky-200">
-                            <CloudRain className="h-4 w-4 text-sky-600" />
-                            <span>Lupa mencatat hujan sebelumnya? Tambah Hujan Susulan</span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                            Otomatis tersimpan 2-arah ke Log Cuaca Proyek &amp; perhitungan Kurva "S".
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setRainAdderOpen((v) => !v)}
-                          className="rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer"
-                        >
-                          {rainAdderOpen ? 'Tutup Form Hujan' : '+ Catat Jam Hujan Susulan'}
-                        </button>
-                      </div>
-
-                      {rainAdderOpen && (
-                        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-6">
-                          <input
-                            type="date"
-                            value={rainDateInput}
-                            onChange={(e) => setRainDateInput(e.target.value)}
-                            className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                          />
-                          <input
-                            type="time"
-                            value={rainStartInput}
-                            onChange={(e) => setRainStartInput(e.target.value)}
-                            className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                          />
-                          <input
-                            type="time"
-                            value={rainEndInput}
-                            onChange={(e) => setRainEndInput(e.target.value)}
-                            className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                          />
-                          <select
-                            value={rainCondInput}
-                            onChange={(e) =>
-                              setRainCondInput(e.target.value as DailyWeatherCondition)
-                            }
-                            className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                          >
-                            <option value="HUJAN_RINGAN">Hujan Ringan</option>
-                            <option value="HUJAN_DERAS">Hujan Deras</option>
-                            <option value="ANGIN_KENCANG">Angin Kencang</option>
-                          </select>
-                          <select
-                            value={rainImpactInput}
-                            onChange={(e) =>
-                              setRainImpactInput(e.target.value as DailyWeatherImpact)
-                            }
-                            className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                          >
-                            <option value="HENTI_KERJA">Henti Kerja</option>
-                            <option value="NORMAL">Tetap Jalan</option>
-                          </select>
-                          <button
-                            type="button"
-                            disabled={savingRain}
-                            onClick={handleSaveRetroactiveRain}
-                            className="col-span-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 sm:col-span-1 cursor-pointer"
-                          >
-                            {savingRain ? '...' : 'Simpan Hujan'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
 
                   {/* 5B. KENDALA LAPANGAN */}
                   <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
@@ -2454,8 +2599,97 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                                 <Trash2 className="h-4 w-4" />
                               </button>
                             </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                              <input
+                                type="text"
+                                value={req.spesifikasi_jumlah || ''}
+                                onChange={(e) =>
+                                  setClientRequests((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, spesifikasi_jumlah: e.target.value }
+                                        : x
+                                    )
+                                  )
+                                }
+                                placeholder="Spesifikasi / jumlah / lokasi (opsional)..."
+                                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs sm:col-span-5 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                              />
+                              <input
+                                type="date"
+                                value={req.kebutuhan_tanggal || reportDate}
+                                onChange={(e) =>
+                                  setClientRequests((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx
+                                        ? { ...x, kebutuhan_tanggal: e.target.value }
+                                        : x
+                                    )
+                                  )
+                                }
+                                title="Tanggal target dibutuhkan"
+                                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-3 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                              />
+                              {req.kategori === 'IZIN_KERJA_PTW' && (
+                                <select
+                                  value={req.jenis_izin_ptw || PTW_PERMIT_TYPES[0]}
+                                  onChange={(e) =>
+                                    setClientRequests((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? { ...x, jenis_izin_ptw: e.target.value }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-4 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                >
+                                  {PTW_PERMIT_TYPES.map((ptw) => (
+                                    <option key={ptw} value={ptw}>
+                                      {ptw}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              {req.kategori === 'PEMINJAMAN_ALAT' && (
+                                <input
+                                  type="date"
+                                  value={req.tanggal_rencana_kembali || ''}
+                                  onChange={(e) =>
+                                    setClientRequests((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? { ...x, tanggal_rencana_kembali: e.target.value }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  title="Rencana tanggal pengembalian alat"
+                                  className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-4 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                />
+                              )}
+                            </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {openProjectClientRequests.length > 0 && (
+                      <div className="mt-3 rounded-xl border border-purple-200/70 bg-white/80 p-2.5 text-[11px] dark:border-purple-800/60 dark:bg-slate-900/70">
+                        <div className="font-bold text-purple-800 dark:text-purple-300">
+                          Permohonan Aktif Saat Ini di Tab Permohonan Klien ({openProjectClientRequests.length}):
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          {openProjectClientRequests.slice(0, 5).map((op) => (
+                            <span
+                              key={op.request.id}
+                              className="rounded-lg bg-purple-500/10 px-2 py-0.5 font-medium text-purple-900 dark:text-purple-200"
+                            >
+                              {op.request.uraian_permohonan} ({getClientRequestStatusLabel(op.request)})
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -2494,7 +2728,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     Capaian Kurva "S"
                   </div>
                   <div className="mt-1 font-mono text-lg font-extrabold text-emerald-700 dark:text-emerald-300">
-                    {liveProjectedSchedule.projectedCumPct.toFixed(2)}%
+                    {displayedCumPct.toFixed(2)}%
                   </div>
                 </div>
               </div>
@@ -2623,7 +2857,12 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   {clientReviewOpen && projectSchedule && (
                     <div className="space-y-3">
                       {projectSchedule.items
-                        .filter((it) => Number(it.actual_pct || 0) > 0 || (clientWbsDraft[it.wbs_code]?.pct || 0) > 0)
+                        .filter(
+                          (it) =>
+                            Number(it.actual_pct || 0) > 0 ||
+                            (clientWbsDraft[it.wbs_code]?.pct || 0) > 0 ||
+                            Boolean(scheduleEval && it.start_week <= Math.max(1, scheduleEval.currentWeek))
+                        )
                         .map((wbs) => {
                           const stepGrid = buildWbsScheduleStepTicks(wbs);
                           const curClient = clientWbsDraft[wbs.wbs_code] || {

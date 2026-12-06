@@ -42,6 +42,7 @@ import type {
   ProjectReelChannel,
   ProjectWeatherLog,
 } from '../types';
+import { getDirectDailyReportBadge } from '../lib/dailyProgressEngine';
 import {
   CLIENT_FEEDBACK_TAG_META,
   FEELING_ACTIVITY_OPTIONS,
@@ -360,8 +361,8 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     }
     for (const r of dailyReports) {
       if (r.created_by_name) names.add(r.created_by_name);
-      if (r.diperiksa_oleh) names.add(r.diperiksa_oleh);
-      if (r.disetujui_oleh) names.add(r.disetujui_oleh);
+      if (r.review_meta?.corrected_by_name) names.add(r.review_meta.corrected_by_name);
+      if (r.review_meta?.client_reviewed_by) names.add(r.review_meta.client_reviewed_by);
     }
     return Array.from(names).filter((n) => !taggedPeople.includes(n)).slice(0, 10);
   }, [assets, dailyReports, taggedPeople]);
@@ -1666,7 +1667,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                       <span className="text-slate-400">·</span>
                                       <span>{rep.report_date}</span>
                                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                        {rep.status_dokumen}
+                                        {getDirectDailyReportBadge(rep).label}
                                       </span>
                                     </div>
                                     {rep.executive_summary && (
@@ -2461,7 +2462,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                         <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-[11px] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
                           {matchingReportForUploadDate ? (
                             <span>
-                              ✓ Otomatis ditautkan ke <strong>Laporan Harian {matchingReportForUploadDate.report_no}</strong> ({matchingReportForUploadDate.status_dokumen}).
+                              ✓ Otomatis ditautkan ke <strong>Laporan Harian {matchingReportForUploadDate.report_no}</strong> ({getDirectDailyReportBadge(matchingReportForUploadDate).label}).
                             </span>
                           ) : (
                             <span>

@@ -14,8 +14,8 @@ import type {
   ProjectMediaType,
   ProjectReelChannel,
   ProjectWeatherLog,
-  StatusDokumenWorkflow,
 } from '../types';
+import { getDirectDailyReportBadge } from './dailyProgressEngine';
 import { getSupabaseClient } from './supabase';
 
 export const MEDIA_LIMITS = {
@@ -141,7 +141,7 @@ export interface DailyReelGroup {
   viewedByClient: boolean;
   viewedByClientName?: string | null;
   reportNo?: string;
-  reportStatus?: StatusDokumenWorkflow;
+  reportStatus?: string;
   overallStatus?: string;
   plannedCumPct?: number | null;
   actualCumPct?: number | null;
@@ -167,7 +167,7 @@ export interface ProjectFeedPost {
   createdAt?: string;
   linkedReportId?: string | null;
   reportNo?: string;
-  reportStatus?: StatusDokumenWorkflow;
+  reportStatus?: string;
   plannedCumPct?: number | null;
   actualCumPct?: number | null;
   rainDelayMinutes: number;
@@ -587,7 +587,7 @@ export function groupMediaIntoDailyReels(
       viewedByClient: Boolean(viewedItem),
       viewedByClientName: viewedItem?.client_viewed_by || null,
       reportNo: report?.report_no,
-      reportStatus: report?.status_dokumen,
+      reportStatus: report ? getDirectDailyReportBadge(report).label : undefined,
       overallStatus: report?.overall_status,
       plannedCumPct: report?.planned_cum_pct ?? null,
       actualCumPct: report?.actual_cum_pct ?? null,
@@ -706,7 +706,7 @@ export function groupMediaIntoFeedPosts(
       createdAt: primary.created_at,
       linkedReportId: report?.id || primary.daily_report_id || null,
       reportNo: report?.report_no,
-      reportStatus: report?.status_dokumen,
+      reportStatus: report ? getDirectDailyReportBadge(report).label : undefined,
       plannedCumPct: report?.planned_cum_pct ?? null,
       actualCumPct: report?.actual_cum_pct ?? null,
       rainDelayMinutes,

@@ -108,10 +108,13 @@ export const DailyProgressView: React.FC = () => {
     activeRole,
     canViewFinancials,
     rolePermissions,
+    dailyProgressTargetTab,
+    setDailyProgressTargetTab,
     user,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'REPORTS' | 'SCHEDULE' | 'MEDIA' | 'CLIENT_REQUESTS' | 'WEATHER'>(() => {
+    if (dailyProgressTargetTab) return dailyProgressTargetTab;
     try {
       const requested = sessionStorage.getItem('proyek_cair_dpr_initial_tab');
       if (requested === 'SCHEDULE' || requested === 'MEDIA' || requested === 'WEATHER' || requested === 'CLIENT_REQUESTS') {
@@ -121,6 +124,13 @@ export const DailyProgressView: React.FC = () => {
     } catch {}
     return 'REPORTS';
   });
+
+  useEffect(() => {
+    if (dailyProgressTargetTab) {
+      setActiveTab(dailyProgressTargetTab);
+      setDailyProgressTargetTab(null);
+    }
+  }, [dailyProgressTargetTab, setDailyProgressTargetTab]);
   const [activeReelKey, setActiveReelKey] = useState<string | null>(null);
   const [reelStripFilter, setReelStripFilter] = useState<'ALL' | 'RESMI' | 'KOORDINASI'>('ALL');
 
@@ -536,8 +546,9 @@ export const DailyProgressView: React.FC = () => {
         showToast('err', res.message || 'Gagal menyinkronkan progres ke Kurva "S".');
         return;
       }
-      // Efek domino: perbarui snapshot actual_cum_pct pada laporan ini bila belum terkunci TTE penuh
-      if (!report.is_batal && report.status_dokumen !== 'MENGETAHUI') {
+      // Efek domino: perbarui snapshot actual_cum_pct pada laporan ini bila peran berhak mengedit
+      const syncCorrAccess = evaluateReportCorrectionAccess(activeRole, report);
+      if (!report.is_batal && syncCorrAccess.canEdit) {
         await saveDailyProgressReport({
           id: report.id,
           report_date: report.report_date,
@@ -564,6 +575,7 @@ export const DailyProgressView: React.FC = () => {
             actual_pct: it.actual_pct,
             weighted_pct: Math.round(((it.actual_pct / 100) * it.weight_pct) * 100) / 100,
           })),
+          review_meta: report.review_meta,
           status_dokumen: report.status_dokumen,
           created_by_name: report.created_by_name,
           diperiksa_oleh: report.diperiksa_oleh,
@@ -2021,9 +2033,12 @@ export const DailyProgressView: React.FC = () => {
           onOpenDailyReportById={(reportId) => {
             const found = dailyProgressReports.find((r) => r.id === reportId);
             if (found) {
+              const acc = evaluateReportCorrectionAccess(activeRole, found);
               setEditingReport(found);
               setPrefillFromPost(null);
-              setModalReadOnly(true);
+              setModalAutoCarryOver(false);
+              setModalClientReviewMode(false);
+              setModalReadOnly(!acc.canEdit || isViewer || Boolean(found.is_batal));
               setModalOpen(true);
             }
           }}
@@ -2031,6 +2046,7 @@ export const DailyProgressView: React.FC = () => {
             setEditingReport(null);
             setPrefillFromPost({ date, photos });
             setModalAutoCarryOver(false);
+            setModalClientReviewMode(false);
             setModalReadOnly(false);
             setModalOpen(true);
           }}
@@ -2106,6 +2122,7 @@ export const DailyProgressView: React.FC = () => {
                     media_type: 'PHOTO',
                     reel_channel: 'RESMI',
                     share_with_client: true,
+                    storage_path: p.storage_path ?? null,
                     media_url: p.media_url,
                     file_name: p.file_name,
                     mime_type: p.mime_type,

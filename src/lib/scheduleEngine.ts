@@ -20,7 +20,8 @@ import type {
   PurchaseOrder,
 } from '../types';
 import { isCashRowExcluded } from './cashflowEngine';
-import { getLocalDateIso } from './dailyProgressEngine';
+import { extractLocalDateFromIso, getLocalDateIso } from './dailyProgressEngine';
+import { ENABLE_PROCUREMENT_MODULE } from './featureFlags';
 import { isClientProvidedRemark } from './stockMutationEngine';
 
 export type ScheduleHealthStatus =
@@ -1202,9 +1203,11 @@ export function buildWbsBoqDrilldown(
       : round2(wbsActual);
 
     let smartStatus: WbsBoqSmartStatus = 'BELUM_PO';
-    let smartStatusLabel = 'Belum di-PO & Belum Masuk';
-    let smartActionLabel = 'Buat PO';
-    let smartActionTarget: 'PROCUREMENT' | 'WAREHOUSE' | 'CASHFLOW' | 'NONE' = 'PROCUREMENT';
+    let smartStatusLabel = ENABLE_PROCUREMENT_MODULE ? 'Belum di-PO & Belum Masuk' : 'Belum Masuk Gudang';
+    let smartActionLabel = ENABLE_PROCUREMENT_MODULE ? 'Buat PO' : 'Catat Masuk';
+    let smartActionTarget: 'PROCUREMENT' | 'WAREHOUSE' | 'CASHFLOW' | 'NONE' = ENABLE_PROCUREMENT_MODULE
+      ? 'PROCUREMENT'
+      : 'WAREHOUSE';
 
     if (!isStockItem) {
       if (wbsActual >= 100) {
@@ -1236,8 +1239,16 @@ export function buildWbsBoqDrilldown(
     } else if (qtyKeluar > 0) {
       smartStatus = 'SEDANG_DIPAKAI';
       smartStatusLabel = `Terpakai Sebagian (${usagePct.toFixed(0)}%)`;
-      smartActionLabel = qtyMasuk > qtyKeluar ? 'Keluarkan / Pakai' : isClientSupplied ? 'Catat Terima' : 'Tambah PO';
-      smartActionTarget = qtyMasuk > qtyKeluar || isClientSupplied ? 'WAREHOUSE' : 'PROCUREMENT';
+      smartActionLabel =
+        qtyMasuk > qtyKeluar
+          ? 'Keluarkan / Pakai'
+          : isClientSupplied
+          ? 'Catat Terima'
+          : ENABLE_PROCUREMENT_MODULE
+          ? 'Tambah PO'
+          : 'Catat Masuk';
+      smartActionTarget =
+        qtyMasuk > qtyKeluar || isClientSupplied || !ENABLE_PROCUREMENT_MODULE ? 'WAREHOUSE' : 'PROCUREMENT';
     } else if (qtyMasuk > 0) {
       smartStatus = 'SIAP_PAKAI';
       smartStatusLabel = 'Di Gudang — Belum Dipakai';
@@ -1250,7 +1261,7 @@ export function buildWbsBoqDrilldown(
       smartActionTarget = 'WAREHOUSE';
     } else if (qtyPo > 0) {
       smartStatus = 'MENUNGGU_KIRIM';
-      smartStatusLabel = 'Sudah PO — Menunggu Kirim';
+      smartStatusLabel = ENABLE_PROCUREMENT_MODULE ? 'Sudah PO — Menunggu Kirim' : 'Menunggu Pengiriman';
       smartActionLabel = 'Catat Masuk';
       smartActionTarget = 'WAREHOUSE';
     }
@@ -1659,7 +1670,7 @@ export function evaluateAutoLiveCurve(
 
   const computeWeightedAtDate = (cutoffIso: string, isCurrentPoint: boolean): number => {
     const txUntil = activeTx.filter((tx) => {
-      const d = (tx.tanggal || '').slice(0, 10);
+      const d = tx.tanggal ? extractLocalDateFromIso(tx.tanggal) : '';
       return !d || d <= cutoffIso;
     });
     let total = 0;
@@ -1816,12 +1827,7 @@ export function computeDailyReportScheduleSyncPreview(
   boqItems: ItemBarang[]
 ): DailyReportScheduleSyncPreview | null {
   if (!schedule || !Array.isArray(schedule.items) || schedule.items.length === 0) return null;
-  if (report.is_batal) return null;
-  if (
-    report.status_dokumen !== 'DIPERIKSA' &&
-    report.status_dokumen !== 'DISETUJUI' &&
-    report.status_dokumen !== 'MENGETAHUI'
-  ) {
+  if (report.is_batal || report.status_dokumen === 'BATAL' || report.status_dokumen === 'DIGANTI') {
     return null;
   }
 
@@ -1984,7 +1990,7 @@ export function buildAutoDailyReportFromSchedule(params: {
 
   const activeTxUpToDate = (stockMutations || []).filter((tx) => {
     if (EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase())) return false;
-    const d = (tx.tanggal || '').slice(0, 10);
+    const d = tx.tanggal ? extractLocalDateFromIso(tx.tanggal) : '';
     return !d || d <= cleanDate;
   });
 
@@ -2008,7 +2014,7 @@ export function buildAutoDailyReportFromSchedule(params: {
       (tx) =>
         tx.jenis === 'KELUAR' &&
         !tx.is_non_boq &&
-        (tx.tanggal || '').slice(0, 10) === cleanDate &&
+        (tx.tanggal ? extractLocalDateFromIso(tx.tanggal) : '') === cleanDate &&
         tx.barang_id &&
         matchedIds.has(tx.barang_id)
     );
@@ -2130,7 +2136,7 @@ export interface ReportCorrectionAccess {
 
 export function evaluateReportCorrectionAccess(
   actorRole: ImpersonateRole,
-  report: Pick<DailyProgressReport, 'is_batal' | 'review_meta'> | null | undefined
+  report: Pick<DailyProgressReport, 'is_batal' | 'review_meta' | 'status_dokumen'> | null | undefined
 ): ReportCorrectionAccess {
   const actorRank = getRoleHierarchyRank(actorRole);
   if (report?.is_batal) {
@@ -2154,7 +2160,8 @@ export function evaluateReportCorrectionAccess(
     };
   }
 
-  const authorRank = report?.review_meta?.author_rank || 1;
+  const fallbackAuthorRank = report?.status_dokumen === 'MENGETAHUI' ? 5 : 1;
+  const authorRank = report?.review_meta?.author_rank || fallbackAuthorRank;
   const correctedRank = report?.review_meta?.corrected_by_rank || 0;
   const effectiveLockRank = Math.max(authorRank, correctedRank);
   const lockedByRole = report?.review_meta?.corrected_by_role || report?.review_meta?.author_role;
@@ -2328,9 +2335,22 @@ export function evaluateContractorClientMitigation(
     const hasClientVal = typeof it.client_estimate_pct === 'number' && Number.isFinite(it.client_estimate_pct);
     if (hasClientVal) hasAnyClientReview = true;
 
-    const clientPct = hasClientVal
+    const rawClientPct = hasClientVal
       ? round2(Math.max(0, Math.min(100, Number(it.client_estimate_pct))))
       : contractorPct;
+    const isExplicitDispute =
+      it.client_review_status === 'BEDA_PANDANG'
+        ? Math.abs(contractorPct - rawClientPct) >= 0.5
+        : it.client_review_status === 'SEPAKAT'
+        ? false
+        : hasClientVal && Math.abs(contractorPct - rawClientPct) >= 0.5;
+
+    // Jika sebelumnya Klien sudah SEPAKAT pada capaian lama lalu Kontraktor menaikkan progres baru,
+    // jangan anggap selisih sengketa palsu (tunggu peninjauan Klien berikutnya, namun Zona Sepakat tetap memakai nilai yang sudah disepakati).
+    const clientPct =
+      it.client_review_status === 'SEPAKAT' && contractorPct >= rawClientPct
+        ? rawClientPct
+        : rawClientPct;
     const agreedPct = Math.min(contractorPct, clientPct);
     const deltaPct = round2(contractorPct - clientPct);
 
@@ -2338,7 +2358,7 @@ export function evaluateContractorClientMitigation(
     clientCum += (clientPct / 100) * weight;
     agreedCum += (agreedPct / 100) * weight;
 
-    if (hasClientVal && Math.abs(deltaPct) >= 0.5) {
+    if (isExplicitDispute) {
       disputedItems.push({
         wbsCode: it.wbs_code,
         wbsName: it.name,

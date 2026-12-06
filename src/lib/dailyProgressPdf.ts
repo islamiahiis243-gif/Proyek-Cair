@@ -178,27 +178,69 @@ export async function generateDailyProgressPDF(
   doc.text(summaryLines, 14, y);
   y += summaryLines.length * 4.2 + 4;
 
-  // Ringkasan Baseline Kurva "S" vs Realisasi (jika tersedia)
+  // Ringkasan Baseline Kurva "S" vs Realisasi + Mitigasi 2-Pihak (aman multi-baris untuk nama klien panjang)
   if (typeof report.planned_cum_pct === 'number' || typeof report.actual_cum_pct === 'number') {
     const planned = Number(report.planned_cum_pct ?? 0);
     const actual = Number(report.actual_cum_pct ?? 0);
     const dev = Math.round((actual - planned) * 100) / 100;
-    doc.setFillColor(240, 253, 244);
-    doc.setDrawColor(167, 243, 208);
-    doc.roundedRect(14, y, pageWidth - 28, 10, 1.5, 1.5, 'FD');
+    const perWbsAgreed =
+      Array.isArray(report.wbs_progress) &&
+      report.wbs_progress.some((wp) => typeof wp.client_estimate_pct === 'number')
+        ? Math.round(
+            report.wbs_progress.reduce((sum, wp) => {
+              const w = Math.max(0, Number(wp.weight_pct || 0));
+              const a = Math.max(0, Math.min(100, Number(wp.actual_pct || 0)));
+              const c =
+                typeof wp.client_estimate_pct === 'number'
+                  ? Math.max(0, Math.min(100, Number(wp.client_estimate_pct)))
+                  : a;
+              return sum + (Math.min(a, c) / 100) * w;
+            }, 0) * 100
+          ) / 100
+        : null;
+    const clientEstCum = report.review_meta?.client_estimated_cum_pct;
+    const agreedZonePct =
+      perWbsAgreed !== null
+        ? perWbsAgreed
+        : typeof clientEstCum === 'number'
+        ? Math.min(actual, clientEstCum)
+        : null;
+
+    const clientEstLine =
+      typeof clientEstCum === 'number'
+        ? `   |   Versi ${clientName}: ${clientEstCum.toFixed(2)}%   |   Zona Sepakat Bersama: ${(agreedZonePct ?? Math.min(actual, clientEstCum)).toFixed(2)}%`
+        : '';
+    const extraNotes = [
+      report.review_meta?.correction_note
+        ? `Catatan Koreksi (${report.review_meta.corrected_by_role || 'Atasan'}): ${report.review_meta.correction_note}`
+        : '',
+      report.review_meta?.client_review_note
+        ? `Catatan ${clientName}: ${report.review_meta.client_review_note}`
+        : '',
+    ].filter(Boolean);
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
-    doc.setTextColor(22, 101, 52);
-    const clientEstLine =
-      typeof report.review_meta?.client_estimated_cum_pct === 'number'
-        ? `   |   Versi ${clientName}: ${report.review_meta.client_estimated_cum_pct.toFixed(2)}%   |   Zona Sepakat: ${Math.min(actual, report.review_meta.client_estimated_cum_pct).toFixed(2)}%`
-        : '';
-    doc.text(
+    const scurveLines = doc.splitTextToSize(
       `Progres Kurva "S":   Rencana: ${planned.toFixed(2)}%   |   Realisasi Kontraktor: ${actual.toFixed(2)}%   |   Deviasi: ${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%${clientEstLine}`,
-      17,
-      y + 6.2
+      pageWidth - 34
     );
-    y += 14;
+    const noteLines =
+      extraNotes.length > 0 ? doc.splitTextToSize(extraNotes.join(' · '), pageWidth - 34) : [];
+    const boxH = Math.max(10, scurveLines.length * 4 + noteLines.length * 3.8 + 4);
+
+    doc.setFillColor(240, 253, 244);
+    doc.setDrawColor(167, 243, 208);
+    doc.roundedRect(14, y, pageWidth - 28, boxH, 1.5, 1.5, 'FD');
+    doc.setTextColor(22, 101, 52);
+    doc.text(scurveLines, 17, y + 5.2);
+    if (noteLines.length > 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(51, 65, 85);
+      doc.text(noteLines, 17, y + 5.2 + scurveLines.length * 4);
+    }
+    y += boxH + 4;
   }
 
   // ============================================================================
@@ -396,14 +438,12 @@ export async function generateDailyProgressPDF(
     y += 3;
   }
 
-  // Prioritaskan catatan hujan live dari tabel project_weather_logs; bersihkan entri sintetis lama (wx-default-* / wx-issue-*)
-  const liveWeather = options.weatherLogs
+  // Gunakan sumber kebenaran project_weather_logs bila tersedia (agar catatan hujan yang sudah dihapus tidak muncul kembali di PDF)
+  const effectivePdfWeather = options.weatherLogs
     ? extractDailyWeatherLogsForDate(options.weatherLogs, report.report_date).entries
-    : [];
-  const savedRealWeather = (report.weather_logs || []).filter(
-    (w) => !w.id?.startsWith('wx-default-') && !w.id?.startsWith('wx-issue-')
-  );
-  const effectivePdfWeather = liveWeather.length > 0 ? liveWeather : savedRealWeather;
+    : (report.weather_logs || []).filter(
+        (w) => !w.id?.startsWith('wx-default-') && !w.id?.startsWith('wx-issue-')
+      );
 
   const weatherBody =
     effectivePdfWeather.length > 0

@@ -417,6 +417,10 @@ interface AppContextType {
   setStockTargetTab: (tab: string | null) => void;
   procurementTargetTab: ProcurementTabKey | null;
   setProcurementTargetTab: (tab: ProcurementTabKey | null) => void;
+  dailyProgressTargetTab: 'REPORTS' | 'SCHEDULE' | 'MEDIA' | 'CLIENT_REQUESTS' | 'WEATHER' | null;
+  setDailyProgressTargetTab: (
+    tab: 'REPORTS' | 'SCHEDULE' | 'MEDIA' | 'CLIENT_REQUESTS' | 'WEATHER' | null
+  ) => void;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   dataReady: boolean;
@@ -492,6 +496,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cashTargetTab, setCashTargetTab] = useState<CashflowTabKey | null>(null);
   const [stockTargetTab, setStockTargetTab] = useState<string | null>(null);
   const [procurementTargetTab, setProcurementTargetTab] = useState<ProcurementTabKey | null>(null);
+  const [dailyProgressTargetTab, setDailyProgressTargetTab] = useState<
+    'REPORTS' | 'SCHEDULE' | 'MEDIA' | 'CLIENT_REQUESTS' | 'WEATHER' | null
+  >(null);
   const [dataReady, setDataReady] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
@@ -3557,29 +3564,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
 
       if (existingToday) {
-        return saveDailyProgressReport({
-          id: existingToday.id,
-          report_date: existingToday.report_date,
-          report_no: existingToday.report_no,
-          day_number: existingToday.day_number ?? null,
-          location: existingToday.location,
-          overall_status: existingToday.overall_status,
-          executive_summary: existingToday.executive_summary,
-          work_items: existingToday.work_items || [],
-          manpower_logs: existingToday.manpower_logs || [],
-          equipment_logs: existingToday.equipment_logs || [],
-          issues_logs: existingToday.issues_logs || [],
-          hse_data: existingToday.hse_data || createDefaultHseChecklist(),
-          weather_logs: existingToday.weather_logs || [],
-          next_day_plan: existingToday.next_day_plan || [],
-          photo_attachments: existingToday.photo_attachments || [],
-          client_requests: [...(existingToday.client_requests || []), request],
-          planned_cum_pct: existingToday.planned_cum_pct ?? null,
-          actual_cum_pct: existingToday.actual_cum_pct ?? null,
-          wbs_progress: existingToday.wbs_progress || [],
-          review_meta: existingToday.review_meta,
-          status_dokumen: existingToday.status_dokumen || 'DITERBITKAN',
-        });
+        const client = getSupabaseClient();
+        if (!client) {
+          return { success: false, message: 'Koneksi Supabase belum aktif.' };
+        }
+        try {
+          const { data, error } = await client.rpc('append_daily_client_request', {
+            p_report_id: existingToday.id,
+            p_request: request,
+          });
+          if (error) throw error;
+          if (data && data.ok === false) {
+            return {
+              success: false,
+              message: data.message || 'Gagal menambahkan permohonan dukungan.',
+            };
+          }
+          await refreshData();
+          return {
+            success: true,
+            message: `Permohonan dukungan ke ${tenantBranding.clientName || 'Klien'} berhasil dikirim dan terhubung ke laporan ${existingToday.report_no}.`,
+          };
+        } catch (err: any) {
+          return {
+            success: false,
+            message: err?.message || 'Gagal menambahkan permohonan dukungan.',
+          };
+        }
       }
 
       const auto = buildAutoDailyReportFromSchedule({
@@ -3590,7 +3601,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mode: 'HYBRID_GUDANG_DAN_PLAN',
       });
       const reportNo = generateDailyReportNo(dailyProgressReports, dateIso, tenantBranding.projectCode);
-      return saveDailyProgressReport({
+      const saveRes = await saveDailyProgressReport({
         report_date: dateIso,
         report_no: reportNo,
         day_number: suggestNextDayNumber(dailyProgressReports),
@@ -3619,6 +3630,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         })),
         status_dokumen: 'DITERBITKAN',
       });
+      if (saveRes.success && projectSchedule && auto.updatedScheduleItems.length > 0) {
+        const client = getSupabaseClient();
+        if (client) {
+          const actorRank = getRoleHierarchyRank(activeRole);
+          const prevById = new Map(projectSchedule.items.map((it) => [it.id, it]));
+          const safeItems = auto.updatedScheduleItems.map((it) => {
+            const prev = prevById.get(it.id);
+            if (prev && Number(prev.locked_by_rank || 0) > actorRank) return prev;
+            return {
+              ...prev,
+              ...it,
+              actual_pct: Math.max(Number(prev?.actual_pct || 0), Number(it.actual_pct || 0)),
+            };
+          });
+          await client
+            .from('project_schedules')
+            .update({ items: safeItems, updated_at: new Date().toISOString() })
+            .eq('id', projectSchedule.id);
+          await refreshData();
+        }
+      }
+      return saveRes;
     },
     [
       activeRole,
@@ -3936,6 +3969,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? correctionNote
               : it.correction_note ?? prev?.correction_note,
           client_estimate_pct: it.client_estimate_pct ?? prev?.client_estimate_pct ?? null,
+          client_reviewed_actual_pct:
+            it.client_reviewed_actual_pct ?? prev?.client_reviewed_actual_pct ?? null,
+          client_review_status: it.client_review_status ?? prev?.client_review_status ?? null,
           client_estimate_note: it.client_estimate_note ?? prev?.client_estimate_note ?? null,
           client_estimated_by: it.client_estimated_by ?? prev?.client_estimated_by ?? null,
           client_estimated_at: it.client_estimated_at ?? prev?.client_estimated_at ?? null,
@@ -4363,8 +4399,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pendingStockApprovalCount +
     pendingCashApprovalCount +
     pendingPoApprovalCount +
-    pendingDocumentApprovalCount +
-    pendingDailyProgressApprovalCount;
+    pendingDocumentApprovalCount;
 
   const cashActionBadgeCount = useMemo(() => {
     if (activeRole === 'Viewer/Pengamat') return 0;
@@ -4479,6 +4514,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setStockTargetTab,
         procurementTargetTab,
         setProcurementTargetTab,
+        dailyProgressTargetTab,
+        setDailyProgressTargetTab,
         theme,
         toggleTheme,
         dataReady,

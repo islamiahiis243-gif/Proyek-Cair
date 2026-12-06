@@ -29,6 +29,7 @@ import {
   Minimize2
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   parseAgentQuery,
   AgentIntentResult,
@@ -847,8 +848,14 @@ export const LiveVoiceAssistantModal: React.FC = () => {
   const dynamicChips = React.useMemo(() => {
     const list: { label: string; query: string }[] = [];
 
-    // 1. Prioritas Smart Suggestion: Barang yang habis atau kritis di lapangan
-    const criticalItem = items.find(it => (it.stok_saat_ini ?? 0) <= 0 || it.status === 'Tidak Tersedia' || it.status === 'Stok Menipis');
+    // 1. Prioritas Smart Suggestion: Barang fisik yang habis atau kritis di lapangan (abaikan Pos Jasa/Upah non-stok!)
+    const criticalItem = items.find(
+      it =>
+        it.is_stock_item !== false &&
+        ((it.stok_saat_ini ?? 0) <= 0 ||
+          it.status === 'Tidak Tersedia' ||
+          it.status === 'Stok Menipis')
+    );
     if (criticalItem) {
       list.push({
         label: `Stok ${criticalItem.nama_barang} Habis: Catat Masuk`,
@@ -856,8 +863,10 @@ export const LiveVoiceAssistantModal: React.FC = () => {
       });
     }
 
-    // 2. Barang yang siap pakai (stok surplus)
-    const availableItem = items.find(it => (it.stok_saat_ini ?? 0) > 10 && it.id !== criticalItem?.id);
+    // 2. Barang fisik yang siap pakai (stok surplus)
+    const availableItem = items.find(
+      it => it.is_stock_item !== false && (it.stok_saat_ini ?? 0) > 10 && it.id !== criticalItem?.id
+    );
     if (availableItem) {
       list.push({
         label: `Pakai ${availableItem.nama_barang} Lapangan`,
@@ -1230,14 +1239,19 @@ export const LiveVoiceAssistantModal: React.FC = () => {
       // Jika navigasi halaman (AUD-09: blokir navigasi ke kas/pengadaan bila Viewer atau non-finansial)
       if (result.type === 'NAVIGATE' && result.data?.targetView) {
         const target = result.data.targetView;
+        const poDisabled = target === 'procurement' && !ENABLE_PROCUREMENT_MODULE;
         const blockedFinNav =
           (activeRole === 'Viewer/Pengamat' || !canViewFinancials) &&
           (target === 'cashflow' || target === 'procurement');
-        if (!blockedFinNav) {
+        if (poDisabled) {
+          setCurrentView('stock-mutations');
+        } else if (!blockedFinNav) {
           setCurrentView(target);
         }
-        const navReply = blockedFinNav
-          ? 'Maaf, halaman Arus Kas dan Pengadaan PO tidak tersedia untuk peran Anda.'
+        const navReply = poDisabled
+          ? 'Modul Pengadaan PO sedang dinonaktifkan. Saya arahkan ke halaman Mutasi Barang untuk pencatatan belanja lapangan.'
+          : blockedFinNav
+          ? 'Maaf, halaman Arus Kas tidak tersedia untuk peran Anda.'
           : result.spokenResponse;
         setMessages(prev => [
           ...prev,

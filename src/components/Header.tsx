@@ -42,9 +42,11 @@ export const Header: React.FC = () => {
     pendingDocumentApprovalCount,
     pendingApprovalCount,
     pendingDailyProgressApprovalCount,
+    dailyProgressKpi,
     setCashTargetTab,
     setStockTargetTab,
     setProcurementTargetTab,
+    setDailyProgressTargetTab,
     appMode,
     setAppMode,
     activeRole,
@@ -341,7 +343,7 @@ export const Header: React.FC = () => {
                 },
               ]
             : []),
-          ...(activeRole === 'Clerk' && cashSummaryMetrics.unreconciledStockReceiptsCount > 0
+          ...(hasFinancialAccess && cashSummaryMetrics.unreconciledStockReceiptsCount > 0
             ? [
                 {
                   id: 'op-unreconciled',
@@ -366,6 +368,27 @@ export const Header: React.FC = () => {
                   tone: 'amber' as const,
                   actionLabel: 'Buka Kurva S',
                   onClick: () => {
+                    setDailyProgressTargetTab('SCHEDULE');
+                    setCurrentView('daily-progress');
+                    setNotifOpen(false);
+                  },
+                },
+              ]
+            : []),
+          ...(dailyProgressKpi.openClientRequestsCount > 0 &&
+          (activeRole === 'Viewer/Pengamat' || dailyProgressKpi.urgentClientRequestsCount > 0)
+            ? [
+                {
+                  id: 'op-client-requests',
+                  title: `${dailyProgressKpi.openClientRequestsCount} Permohonan Dukungan Klien Terbuka`,
+                  message:
+                    dailyProgressKpi.urgentClientRequestsCount > 0
+                      ? `${dailyProgressKpi.urgentClientRequestsCount} permohonan berstatus Mendesak perlu tindak lanjut.`
+                      : 'Tinjau dan berikan tanggapan pada Tab Permohonan Dukungan Klien.',
+                  tone: 'indigo' as const,
+                  actionLabel: 'Buka Permohonan',
+                  onClick: () => {
+                    setDailyProgressTargetTab('CLIENT_REQUESTS');
                     setCurrentView('daily-progress');
                     setNotifOpen(false);
                   },
@@ -395,10 +418,13 @@ export const Header: React.FC = () => {
     notifications.length +
     (appMode === 'IMPERSONATE'
       ? pendingApprovalCount +
-        (activeRole === 'Clerk'
-          ? (cashSummaryMetrics.unreconciledStockReceiptsCount +
-              (ENABLE_PROCUREMENT_MODULE ? procurementSummary.waitingDeliveryCount : 0))
-          : 0)
+        pendingDailyProgressApprovalCount +
+        (dailyProgressKpi.openClientRequestsCount > 0 &&
+        (activeRole === 'Viewer/Pengamat' || dailyProgressKpi.urgentClientRequestsCount > 0)
+          ? dailyProgressKpi.openClientRequestsCount
+          : 0) +
+        (hasFinancialAccess ? cashSummaryMetrics.unreconciledStockReceiptsCount : 0) +
+        (ENABLE_PROCUREMENT_MODULE && activeRole === 'Clerk' ? procurementSummary.waitingDeliveryCount : 0)
       : 0);
 
   return (

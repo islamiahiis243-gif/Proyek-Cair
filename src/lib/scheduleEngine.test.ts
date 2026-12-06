@@ -314,7 +314,7 @@ test('BOQ-SCurve 4 integrations: drilldown, baseline drift & recalc, Earned Valu
   assert.equal(drill[0].smart_status, 'SEDANG_DIPAKAI');
   assert.equal(drill[0].smart_action_label, 'Keluarkan / Pakai');
   assert.equal(drill[1].smart_status, 'BELUM_PO');
-  assert.equal(drill[1].smart_action_label, 'Buat PO');
+  assert.equal(drill[1].smart_action_label, 'Catat Masuk');
 
   // 2. Baseline drift & Recalculate weights to exact 100%
   const schedule: ProjectSchedule = {
@@ -689,7 +689,7 @@ test('WBS BOQ drilldown distinguishes Material and Jasa/Upah statuses accurately
   assert.equal(rowsDone[1].smart_action_target, 'NONE');
 });
 
-test('computeDailyReportScheduleSyncPreview hanya aktif pada laporan DIPERIKSA/DISETUJUI/MENGETAHUI, proporsional, dan monotonik', () => {
+test('computeDailyReportScheduleSyncPreview aktif langsung pada laporan DITERBITKAN (Direct-Effect), menolak BATAL, proporsional, dan monotonik', () => {
   const matA = makeItem({
     id: 'b-a1',
     kode_boq: 'I.A.1',
@@ -785,15 +785,14 @@ test('computeDailyReportScheduleSyncPreview hanya aktif pada laporan DIPERIKSA/D
     status_dokumen: 'DITERBITKAN',
   };
 
-  // 1. Belum diperiksa pengawas -> null (tidak boleh sinkron sepihak oleh Clerk)
-  assert.equal(computeDailyReportScheduleSyncPreview(baseReport, schedule, [matA, matB]), null);
-
-  // 2. Sudah DIPERIKSA -> 1 dari 2 pos bernilai sama (50% dari WBS I.A berbobot 40% = +20% kumulatif)
-  const preview = computeDailyReportScheduleSyncPreview(
-    { ...baseReport, status_dokumen: 'DIPERIKSA' },
-    schedule,
-    [matA, matB]
+  // 1. Laporan batal -> null
+  assert.equal(
+    computeDailyReportScheduleSyncPreview({ ...baseReport, is_batal: true }, schedule, [matA, matB]),
+    null
   );
+
+  // 2. Berlaku Langsung (DITERBITKAN) -> 1 dari 2 pos bernilai sama (50% dari WBS I.A berbobot 40% = +20% kumulatif)
+  const preview = computeDailyReportScheduleSyncPreview(baseReport, schedule, [matA, matB]);
   assert.ok(preview);
   assert.equal(preview.matchedWbsCount, 1);
   assert.equal(preview.deltas[0].proposedActualPct, 50);
@@ -1062,4 +1061,29 @@ test('Schedule half-step ticks, Higher-Role Correction lock, Client Mitigation &
   });
   assert.equal(hits.length, 1);
   assert.equal(hits[0].wbsCode, 'I.D');
+
+  // 5. Kenaikan progres kontraktor pasca-SEPAKAT tidak memicu alarm sengketa palsu
+  const schPostAgree: ProjectSchedule = {
+    ...schMit,
+    items: [
+      {
+        ...schMit.items[1],
+        actual_pct: 80, // Kontraktor naik dari 50% ke 80%
+        client_estimate_pct: 50,
+        client_reviewed_actual_pct: 50,
+        client_review_status: 'SEPAKAT',
+      },
+    ],
+  };
+  const mitPostAgree = evaluateContractorClientMitigation(schPostAgree);
+  assert.equal(mitPostAgree.disputedItems.length, 0);
+
+  // 6. Laporan lama berstatus MENGETAHUI tanpa review_meta terlindungi dari timpaan Foreman
+  const legacySigned: DailyProgressReport = {
+    ...correctedReport,
+    review_meta: {},
+    status_dokumen: 'MENGETAHUI',
+  };
+  assert.equal(evaluateReportCorrectionAccess('Foreman', legacySigned).canEdit, false);
+  assert.equal(evaluateReportCorrectionAccess('KTT/Proj. Manager', legacySigned).canEdit, true);
 });

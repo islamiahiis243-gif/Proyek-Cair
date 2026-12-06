@@ -10,6 +10,7 @@ import {
   ProjectSchedule,
 } from '../types';
 import { evaluateBoqPos, PartyPOV, resolveEvalContext } from './boqExecutionEngine';
+import { ENABLE_PROCUREMENT_MODULE } from './featureFlags';
 import { computeServiceBoqProgressFromSchedule } from './scheduleEngine';
 import {
   BudgetCategoryEvaluation,
@@ -355,7 +356,9 @@ export function buildIntegratedProjectReport(params: {
     const allModules: Array<{ code: ProjectModuleCode; status: 'AKTIF' | 'TAHAP_LANJUT' }> = [
       { code: 'KAS_LANGSUNG', status: 'AKTIF' },
       { code: 'MUTASI_BARANG', status: 'AKTIF' },
-      { code: 'PO_PENGADAAN', status: 'AKTIF' },
+      ...(ENABLE_PROCUREMENT_MODULE
+        ? [{ code: 'PO_PENGADAAN' as ProjectModuleCode, status: 'AKTIF' as const }]
+        : []),
       { code: 'UPAH_MANDOR', status: 'TAHAP_LANJUT' },
       { code: 'TERMIN_BAP', status: 'TAHAP_LANJUT' },
       { code: 'SUBKON_ALAT', status: 'TAHAP_LANJUT' },

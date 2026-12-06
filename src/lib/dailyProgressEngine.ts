@@ -548,15 +548,19 @@ export function summarizeDailyProgressMetrics(
   let openClientRequestsCount = 0;
   let urgentClientRequestsCount = 0;
   let zeroIncidentDays = 0;
+  const seenRequestKeys = new Set<string>();
 
   for (const r of active) {
-    if (r.status_dokumen === 'DITERBITKAN' || r.status_dokumen === 'DIPERIKSA' || r.status_dokumen === 'DISETUJUI') {
+    if (r.review_meta?.client_review_status === 'BEDA_PANDANG') {
       pendingApprovalCount += 1;
     }
     if ((r.hse_data?.status_k3 || 'NIHIL_KECELAKAAN') === 'NIHIL_KECELAKAAN') {
       zeroIncidentDays += 1;
     }
     for (const req of r.client_requests || []) {
+      const reqKey = (req.id || `${req.kategori}::${(req.uraian_permohonan || '').trim().toLowerCase()}`).trim();
+      if (!reqKey || seenRequestKeys.has(reqKey)) continue;
+      seenRequestKeys.add(reqKey);
       if (isClientRequestStillOpen(req)) {
         openClientRequestsCount += 1;
         if (req.prioritas === 'MENDESAK') urgentClientRequestsCount += 1;
@@ -583,12 +587,16 @@ export function collectOpenClientRequests(
   reports: DailyProgressReport[]
 ): OpenClientRequestAggregate[] {
   const result: OpenClientRequestAggregate[] = [];
+  const seenRequestKeys = new Set<string>();
   const active = (reports || [])
     .filter((r) => !r.is_batal)
     .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''));
 
   for (const r of active) {
     for (const req of r.client_requests || []) {
+      const reqKey = (req.id || `${req.kategori}::${(req.uraian_permohonan || '').trim().toLowerCase()}`).trim();
+      if (!reqKey || seenRequestKeys.has(reqKey)) continue;
+      seenRequestKeys.add(reqKey);
       if (isClientRequestStillOpen(req)) {
         result.push({
           reportId: r.id,

@@ -16,6 +16,7 @@ import {
 import QRCode from 'qrcode';
 import { formatDateTime, formatDateOnly } from '../lib/formatters';
 import { filterDocumentsForPov } from '../lib/projectReportEngine';
+import { getDirectDailyReportBadge } from '../lib/dailyProgressEngine';
 import { DokumenLaporan } from '../types';
 
 const DOC_TYPE_LABELS: Record<string, string> = {
@@ -86,14 +87,14 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
     const dailyDocs: DokumenLaporan[] = (dailyProgressReports || []).map((r) => ({
       id: r.report_no,
       db_id: r.id,
-      judul: `Laporan Progres Harian · ${r.report_date}${r.day_number ? ` (Hari ke-${r.day_number})` : ''}`,
+      judul: `${r.is_batal ? '[DIBATALKAN] ' : ''}Laporan Progres Harian · ${r.report_date}${r.day_number ? ` (Hari ke-${r.day_number})` : ''}`,
       jenis: 'LAPORAN_HARIAN' as any,
       status: r.is_batal ? 'REVOKED' : 'ISSUED',
       periode_awal: r.report_date,
       periode_akhir: r.report_date,
       dibuat_pada: r.created_at || `${r.report_date}T00:00:00Z`,
       penandatangan_nama: r.created_by_name || 'Pelaksana Lapangan',
-      penandatangan_jabatan: 'Pelaksana Lapangan',
+      penandatangan_jabatan: r.review_meta?.author_role || 'Pelaksana Lapangan',
       penandatangan_email: '',
       hash_keamanan: r.tte_qr_code || '',
       total_transaksi: (r.work_items?.length || 0) + (r.client_requests?.length || 0),
@@ -185,10 +186,10 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
       penandatangan_nama: publicDocData.signer_name || 'Petugas Berwenang',
       penandatangan_jabatan: publicDocData.signer_role || 'Penanggung Jawab',
       penandatangan_email: '',
-      hash_keamanan: publicDocData.content_sha256 || '',
+      hash_keamanan: publicDocData.content_sha256 || publicDocData.tte_qr_code || '',
       total_transaksi: 0,
       ringkasan_nilai_rp: 0,
-      qr_payload: '',
+      qr_payload: publicDocData.tte_qr_code || publicDocData.document_no || '',
       lifecycle_status: isRevoked ? 'REVOKED' : 'ACTIVE',
       revoked_at: isRevoked ? publicDocData.created_at : null,
       audience_pov: 'UMUM',
@@ -437,7 +438,41 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
   const audienceLabel = currentDoc?.audience_pov
     ? AUDIENCE_LABELS[currentDoc.audience_pov] || currentDoc.audience_pov
     : null;
-  const workflowLabel = currentDoc?.status_dokumen
+  const isDailyReportDoc =
+    (currentDoc?.jenis as string) === 'LAPORAN_HARIAN' ||
+    currentDoc?.document_type === 'LAPORAN_HARIAN';
+  const matchedLocalDailyReport = useMemo(
+    () =>
+      isDailyReportDoc && currentDoc
+        ? (dailyProgressReports || []).find(
+            (r) =>
+              r.id === currentDoc.db_id ||
+              r.report_no === currentDoc.id ||
+              (r.tte_qr_code && r.tte_qr_code === currentDoc.tte_qr_code)
+          ) || null
+        : null,
+    [isDailyReportDoc, currentDoc, dailyProgressReports]
+  );
+  const effectiveDailyReviewMeta =
+    matchedLocalDailyReport?.review_meta || publicDocData?.review_meta || null;
+  const effectiveDailyClientAck =
+    matchedLocalDailyReport?.client_acknowledged_by ||
+    publicDocData?.client_acknowledged_by ||
+    null;
+
+  const workflowLabel = isDailyReportDoc
+    ? matchedLocalDailyReport
+      ? getDirectDailyReportBadge(matchedLocalDailyReport).label
+      : currentDoc?.is_batal
+      ? 'Dibatalkan'
+      : effectiveDailyReviewMeta?.client_review_status === 'BEDA_PANDANG'
+      ? 'Catatan / Estimasi Klien'
+      : effectiveDailyReviewMeta?.client_review_status === 'SEPAKAT' || effectiveDailyClientAck
+      ? 'Disepakati Klien'
+      : effectiveDailyReviewMeta?.corrected_by_role
+      ? `Aktif · Dikoreksi ${effectiveDailyReviewMeta.corrected_by_role}`
+      : 'Aktif · Berlaku Langsung'
+    : currentDoc?.status_dokumen
     ? WORKFLOW_STATUS_LABELS[currentDoc.status_dokumen] || currentDoc.status_dokumen
     : null;
 
@@ -733,8 +768,40 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
                 </div>
               </div>
 
-              {/* Jejak Persetujuan Berjenjang 4 Tingkat */}
-              {(currentDoc.diperiksa_oleh || currentDoc.disetujui_oleh || currentDoc.mengetahui_oleh) && (
+              {/* Jejak Penerbitan Langsung, Koreksi Atasan & Mitigasi Klien untuk Laporan Harian vs Jejak Berjenjang untuk Dokumen Lain */}
+              {isDailyReportDoc ? (
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Penerbitan Langsung
+                    </div>
+                    <div className="mt-1 font-semibold text-slate-900 dark:text-white">
+                      {currentDoc.penandatangan_nama} ({currentDoc.penandatangan_jabatan})
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/70">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                      Koreksi Pihak Lebih Tinggi
+                    </div>
+                    <div className="mt-1 font-semibold text-slate-900 dark:text-white">
+                      {effectiveDailyReviewMeta?.corrected_by_name || 'Sesuai Laporan Pelaksana'}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/70">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>Tinjauan / Kesepakatan Klien</span>
+                    </div>
+                    <div className="mt-1 font-semibold text-slate-900 dark:text-white">
+                      {effectiveDailyReviewMeta?.client_review_status === 'BEDA_PANDANG'
+                        ? `${effectiveDailyReviewMeta.client_reviewed_by || 'Klien'} (Catatan/Estimasi)`
+                        : effectiveDailyReviewMeta?.client_reviewed_by ||
+                          effectiveDailyClientAck ||
+                          'Belum Ditinjau Klien'}
+                    </div>
+                  </div>
+                </div>
+              ) : (currentDoc.diperiksa_oleh || currentDoc.disetujui_oleh || currentDoc.mengetahui_oleh) ? (
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -762,7 +829,7 @@ export const VerificationPortal: React.FC<VerificationPortalProps> = ({
                     </div>
                   </div>
                 </div>
-              )}
+              ) : null}
 
               {currentDoc.alasan_batal_ganti && (
                 <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">

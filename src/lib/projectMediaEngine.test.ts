@@ -176,7 +176,7 @@ test('groupMediaIntoDailyReels separates RESMI vs KOORDINASI, hides internal KOO
   const contractorReels = groupMediaIntoDailyReels(assets, reports, weather, { isClientViewer: false });
   assert.equal(contractorReels.length, 2);
   assert.equal(contractorReels[0].channel, 'RESMI');
-  assert.equal(contractorReels[0].reportStatus, 'DISETUJUI');
+  assert.equal(contractorReels[0].reportStatus, 'Aktif · Berlaku Langsung');
   assert.equal(contractorReels[0].clientSpecialCount, 1);
   assert.equal(contractorReels[0].viewedByClient, true);
   assert.equal(contractorReels[1].channel, 'KOORDINASI');

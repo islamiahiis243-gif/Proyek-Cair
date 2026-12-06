@@ -597,6 +597,8 @@ export interface ProjectScheduleItem {
   locked_by_rank?: number;
   correction_note?: string;
   client_estimate_pct?: number | null;
+  client_reviewed_actual_pct?: number | null;
+  client_review_status?: 'SEPAKAT' | 'BEDA_PANDANG' | null;
   client_estimate_note?: string | null;
   client_estimated_by?: string | null;
   client_estimated_at?: string | null;
@@ -736,6 +738,7 @@ export interface DailyReportReviewMeta {
   client_estimated_cum_pct?: number | null;
   client_reviewed_by?: string;
   client_reviewed_at?: string;
+  rejected_reel_ids?: string[];
 }
 
 export interface DailyProgressReport {

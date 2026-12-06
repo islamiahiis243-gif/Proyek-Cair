@@ -597,7 +597,7 @@ ATURAN KEAMANAN & PRIVASI:
     "paymentScenario": "KAS_PROYEK" | "KANTOR_PUSAT" | "TEMPO_TOKO" | "PANJAR_LAPANGAN",
     "category": "Material" | "Upah" | "Alat" | "Operasional" | "Panjar / Kasbon",
     "notes": "Catatan ringkas",
-    "targetView": "stock-mutations" | "cashflow" | "procurement" | "daily-progress" | "reports" | "dashboard"
+    "targetView": "stock-mutations" | "cashflow" | "daily-progress" | "reports" | "dashboard"
   }
 }
 `;

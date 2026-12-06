@@ -217,7 +217,7 @@ test('4. computeManpowerTotals, summarizeDailyProgressMetrics & collectOpenClien
 
   const kpi = summarizeDailyProgressMetrics([r1]);
   assert.equal(kpi.totalReports, 1);
-  assert.equal(kpi.pendingApprovalCount, 1);
+  assert.equal(kpi.pendingApprovalCount, 0); // Berlaku langsung tanpa antrean persetujuan berantai
   assert.equal(kpi.openClientRequestsCount, 1);
   assert.equal(kpi.urgentClientRequestsCount, 1);
   assert.equal(kpi.zeroIncidentDays, 1);
@@ -225,6 +225,38 @@ test('4. computeManpowerTotals, summarizeDailyProgressMetrics & collectOpenClien
   const openReqs = collectOpenClientRequests([r1]);
   assert.equal(openReqs.length, 1);
   assert.equal(openReqs[0].request.uraian_permohonan, 'Pengiriman kabel NYY');
+
+  // Deduplikasi lintas hari: jika cr1 terbawa ke laporan berikutnya & disetujui, tidak terhitung ganda / menggantung
+  const r2 = makeReport({
+    id: 'r2',
+    report_date: '2026-12-02',
+    client_requests: [
+      {
+        id: 'cr1',
+        kategori: 'MATERIAL_JATAH_KLIEN',
+        uraian_permohonan: 'Pengiriman kabel NYY',
+        prioritas: 'MENDESAK',
+        status: 'DIPROSES',
+      },
+    ],
+  });
+  assert.equal(collectOpenClientRequests([r1, r2]).length, 1);
+  assert.equal(summarizeDailyProgressMetrics([r1, r2]).openClientRequestsCount, 1);
+
+  const r3Closed = makeReport({
+    id: 'r3',
+    report_date: '2026-12-03',
+    client_requests: [
+      {
+        id: 'cr1',
+        kategori: 'MATERIAL_JATAH_KLIEN',
+        uraian_permohonan: 'Pengiriman kabel NYY',
+        prioritas: 'MENDESAK',
+        status: 'DISETUJUI',
+      },
+    ],
+  });
+  assert.equal(collectOpenClientRequests([r1, r2, r3Closed]).length, 0);
 });
 
 test('5. evaluateDailyReportRow menghasilkan Smart-Button tepat sesuai peran & tahap pengesahan', () => {

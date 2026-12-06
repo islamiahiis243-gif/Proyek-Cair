@@ -35,7 +35,7 @@ import { isClientProvidedRemark } from '../lib/stockMutationEngine';
 import { resolveEvalContext, evaluateBoqPos } from '../lib/boqExecutionEngine';
 import { isCashRowExcluded } from '../lib/cashflowEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
-import { evaluateScheduleProgress } from '../lib/scheduleEngine';
+import { evaluateScheduleProgress, computeServiceBoqProgressFromSchedule } from '../lib/scheduleEngine';
 
 interface DashboardViewProps {
   onOpenStockModal: (type?: 'MASUK' | 'KELUAR') => void;
@@ -65,6 +65,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setCurrentView,
     setCashTargetTab,
     setProcurementTargetTab,
+    setDailyProgressTargetTab,
     goBack,
     tenantBranding,
     activeRole,
@@ -172,6 +173,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     let habis = 0;
 
     items.forEach((it) => {
+      if (it.is_stock_item === false) {
+        if (projectSchedule) {
+          const svc = computeServiceBoqProgressFromSchedule(it, projectSchedule, getLocalDateIso());
+          if (svc.progressPct >= 99.9) tuntas++;
+          else if (svc.progressPct > 0) proses++;
+          else belumMasukAtauSerah++;
+        } else {
+          proses++;
+        }
+        return;
+      }
       const pm = (physicalMaterials || []).find(
         (p) => p.id === it.id || (p.budget_lines && p.budget_lines.some((bl) => bl.id === it.id)) || p.nama_barang === it.nama_barang
       );
@@ -190,7 +202,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
 
     return { tuntas, proses, siapPakai, belumMasukAtauSerah, habis };
-  }, [items, physicalMaterials, stockMutations, evalContext]);
+  }, [items, physicalMaterials, stockMutations, evalContext, projectSchedule]);
 
   const totalBoqValue = useMemo(() => {
     return items.reduce((sum, it) => sum + (Number(it.qty_boq || 0) * Number(it.harga_satuan || 0)), 0);
@@ -870,9 +882,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              try {
-                sessionStorage.setItem('proyek_cair_dpr_initial_tab', 'SCHEDULE');
-              } catch {}
+              setDailyProgressTargetTab('SCHEDULE');
               setCurrentView('daily-progress');
             }}
             className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
@@ -946,11 +956,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span>Pantau kedatangan material melalui menu Mutasi Barang.</span>
               ) : (
                 <>
-                  Segera jadwalkan pemesanan toko via menu{' '}
+                  Catat kedatangan barang dari toko langsung melalui tombol{' '}
                   <strong className="underline cursor-pointer" onClick={() => onOpenStockModal('MASUK')}>
                     + Catat Stok Masuk
                   </strong>{' '}
-                  saat barang tiba di lokasi proyek.
+                  saat material tiba di lokasi proyek.
                 </>
               )}
             </span>
@@ -1071,7 +1081,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {items.length} Pos
             </div>
             <div className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-              Material: <span className="font-semibold text-slate-800 dark:text-slate-200">{items.filter(it => !isClientProvidedRemark(it.keterangan, tenantBranding.clientName) && it.satuan !== 'ls').length} Pos</span> · Upah: <span className="font-semibold text-slate-800 dark:text-slate-200">{items.filter(it => (it.kategori || '').toLowerCase().includes('manpower') || (it.kategori || '').toLowerCase().includes('upah') || it.satuan === 'ls').length} Pos</span>
+              Material: <span className="font-semibold text-slate-800 dark:text-slate-200">{items.filter(it => !isClientProvidedRemark(it.keterangan, tenantBranding.clientName) && it.is_stock_item !== false).length} Pos</span> · Upah &amp; Jasa: <span className="font-semibold text-slate-800 dark:text-slate-200">{items.filter(it => it.is_stock_item === false).length} Pos</span>
             </div>
             <div className="mt-2 flex items-center justify-between text-[10px] text-purple-600 dark:text-purple-400 border-t border-slate-100 dark:border-slate-800 pt-2 font-medium">
               <span>+ Aset Klien ({tenantBranding.clientName}): {imkItemCount} Pos Material</span>
@@ -1144,13 +1154,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-            {!hasFinancialAccess ? stockMutations.length : stockMutations.length + cashMutations.length}
-          </div>
-          <div className="mt-2 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 font-medium border-t border-slate-100 dark:border-slate-800 pt-2">
-            <span>Stok: {stockMutations.length} trx</span>
-            {hasFinancialAccess && <span>Kas: {cashMutations.length} trx</span>}
-          </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+              {(() => {
+                const activeStockCount = stockMutations.filter((m) => !m.is_batal && !m.is_ganti).length;
+                const activeCashCount = cashMutations.filter((c) => !isCashRowExcluded(c)).length;
+                return !hasFinancialAccess ? activeStockCount : activeStockCount + activeCashCount;
+              })()}
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 font-medium border-t border-slate-100 dark:border-slate-800 pt-2">
+              <span>Stok: {stockMutations.filter((m) => !m.is_batal && !m.is_ganti).length} trx</span>
+              {hasFinancialAccess && <span>Kas: {cashMutations.filter((c) => !isCashRowExcluded(c)).length} trx</span>}
+            </div>
         </div>
       </div>
 
@@ -1444,7 +1458,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ✓ {profitAndVarianceStats.hematCount} Hemat
                 </span>
                 <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                  {profitAndVarianceStats.overCount > 0 ? `⚠ ${profitAndVarianceStats.overCount} Over Pagu` : '0 Over Pagu'}
+                  {profitAndVarianceStats.overCount > 0 ? `⚠ ${profitAndVarianceStats.overCount} Melebihi Pagu` : '0 Melebihi Pagu'}
                 </span>
               </div>
             </div>
@@ -1493,7 +1507,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50'
                 }`}
               >
-                <span>🔴 Over Pagu</span>
+                <span>🔴 Melebihi Pagu</span>
                 <span className="font-mono">({profitAndVarianceStats.overCount})</span>
               </button>
               <button
@@ -1624,7 +1638,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </span>
                           ) : isOver ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800">
-                              ⚠ Over Pagu
+                              ⚠ Melebihi Pagu
                             </span>
                           ) : isNoPrice ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">

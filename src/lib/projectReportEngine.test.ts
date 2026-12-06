@@ -262,7 +262,7 @@ test('buildIntegratedProjectReport computes full 3-pillar control triangle for K
   // Utang nota gudang belum dibayar = 5.250.000
   assert.equal(report.reconciliation!.selisihNotaBelumDibayarRp, 5_250_000);
   assert.equal(report.reconciliation!.unreconciledReceipts.length, 1);
-  assert.equal(report.reconciliation!.moduleContributions.length, 6);
+  assert.equal(report.reconciliation!.moduleContributions.length, 5);
   assert.equal(report.receiptIndex.length, 1);
   assert.equal(report.officialDocumentsSummary.totalDocs, 4);
 });
@@ -412,7 +412,7 @@ test('buildIntegratedProjectReport counts contractor purchases from stores shari
   assert.equal(report.reconciliation!.materialNotaGudangRp, 6_050_000);
 });
 
-test('PO_PENGADAAN is marked AKTIF in IntegratedProjectReport and blocked from KLIEN in filterDocumentsForPov', () => {
+test('PO_PENGADAAN follows ENABLE_PROCUREMENT_MODULE flag in IntegratedProjectReport and is blocked from KLIEN in filterDocumentsForPov', () => {
   const poDoc: DokumenLaporan = {
     ...sampleDocs[0],
     id: 'PO-20261124-001',
@@ -444,6 +444,5 @@ test('PO_PENGADAAN is marked AKTIF in IntegratedProjectReport and blocked from K
     },
   });
   const poModule = report.reconciliation!.moduleContributions.find((m) => m.moduleCode === 'PO_PENGADAAN');
-  assert.ok(poModule);
-  assert.equal(poModule!.status, 'AKTIF');
+  assert.equal(poModule, undefined); // Dinonaktifkan saat ENABLE_PROCUREMENT_MODULE = false
 });

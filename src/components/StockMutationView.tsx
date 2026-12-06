@@ -2769,13 +2769,13 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                             <div className="flex items-center justify-between text-slate-300">
                               <span className="text-[11px] text-slate-400">Material Kontrak:</span>
                               <span className="font-mono font-bold text-blue-400">
-                                {items.filter(it => !isClientProvidedRemark(it.keterangan, tenantBranding.clientName) && it.satuan !== 'ls').length} Pos
+                                {items.filter(it => !isClientProvidedRemark(it.keterangan, tenantBranding.clientName) && it.is_stock_item !== false).length} Pos
                               </span>
                             </div>
                             <div className="flex items-center justify-between text-slate-300">
                               <span className="text-[11px] text-slate-400">Upah & Jasa:</span>
                               <span className="font-mono font-bold text-emerald-400">
-                                {items.filter(it => (it.kategori || '').toLowerCase().includes('manpower') || (it.kategori || '').toLowerCase().includes('upah') || it.satuan === 'ls').length} Pos
+                                {items.filter(it => it.is_stock_item === false).length} Pos
                               </span>
                             </div>
                           </div>
@@ -3033,16 +3033,6 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                       className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openExportModal('BOQ')}
-                    disabled={isExportingBoq || groupedBoqData.length === 0}
-                    title="Ekspor PDF sesuai filter & urutan sortir di layar"
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-40"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>{isExportingBoq ? 'Menyiapkan...' : 'Ekspor PDF'}</span>
-                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
