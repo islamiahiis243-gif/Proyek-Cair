@@ -891,22 +891,33 @@ export const CompanyConsole: React.FC = () => {
                                   <p className="text-[10px] text-slate-500">{member.activated_at ? `Bergabung: ${new Date(member.activated_at).toLocaleDateString('id-ID')}` : ''}</p>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-2">
-                                <select
-                                  aria-label={'Pilih proyek untuk ' + member.full_name}
-                                  value={assignmentTargets[member.company_membership_id] || ''}
-                                  onChange={e => setAssignmentTargets(cur => ({ ...cur, [member.company_membership_id]: e.target.value }))}
-                                  className="rounded-lg border border-slate-300 bg-white p-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                                >
-                                  <option value="">Pilih Proyek…</option>
-                                  {projects.map(p => (
-                                    <option key={p.id} value={p.id}>{p.project_code} - {p.name}</option>
-                                  ))}
-                                </select>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {projects.map((p) => {
+                                  const selected = assignmentTargets[member.company_membership_id] === p.id;
+                                  return (
+                                    <button
+                                      key={p.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setAssignmentTargets((cur) => ({
+                                          ...cur,
+                                          [member.company_membership_id]: selected ? '' : p.id,
+                                        }))
+                                      }
+                                      className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                                        selected
+                                          ? 'border-blue-600 bg-blue-600 text-white'
+                                          : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                      }`}
+                                    >
+                                      {p.project_code || p.name}
+                                    </button>
+                                  );
+                                })}
                                 <button
                                   type="button"
                                   onClick={() => handleAssignToProjectClick(member.company_membership_id, member.email)}
-                                  className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold text-xs hover:bg-blue-700 transition-colors shadow-xs"
+                                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer"
                                 >
                                   Tugaskan ke Proyek
                                 </button>
@@ -954,24 +965,28 @@ export const CompanyConsole: React.FC = () => {
                   </div>
 
                   <form onSubmit={createProject} className="space-y-4 text-xs">
-                    {/* Indikator Langkah QA Cards */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-bold">
+                    {/* Indikator Langkah QA Cards Interaktif */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold">
                         <span className="text-blue-700 dark:text-blue-300">
-                          Langkah {projectQaStep} dari 3 —{' '}
+                          Kartu {projectQaStep} dari 3 —{' '}
                           {projectQaStep === 1
                             ? 'Identitas Proyek'
                             : projectQaStep === 2
                             ? 'Klien & Kontrak'
-                            : 'Ringkasan & Simpan'}
+                            : 'Konfirmasi Akhir Ya / Tidak'}
                         </span>
                         <span className="text-slate-400">{Math.round((projectQaStep / 3) * 100)}%</span>
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-3 gap-2">
                         {([1, 2, 3] as const).map((s) => (
-                          <div
+                          <button
                             key={s}
-                            className={`h-1.5 rounded-full transition-colors ${
+                            type="button"
+                            onClick={() => {
+                              if (s <= projectQaStep) setProjectQaStep(s);
+                            }}
+                            className={`h-2.5 rounded-full transition-colors cursor-pointer ${
                               s <= projectQaStep
                                 ? 'bg-blue-600 dark:bg-blue-400'
                                 : 'bg-slate-200 dark:bg-slate-800'
@@ -1142,9 +1157,9 @@ export const CompanyConsole: React.FC = () => {
                         <button
                           type="submit"
                           disabled={busy || !canAdmin}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-sm cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors shadow-sm cursor-pointer"
                         >
-                          {busy ? 'Menyimpan…' : 'Simpan Proyek & Hubungan Klien'}
+                          {busy ? 'Menyimpan…' : 'Ya, Simpan Proyek & Hubungan Klien'}
                         </button>
                       )}
                     </div>
@@ -1227,7 +1242,7 @@ export const CompanyConsole: React.FC = () => {
                       )}
                     </div>
                     <div>
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-white">Logo Resmi Tenant / Perusahaan</h3>
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-white">Logo Resmi Perusahaan</h3>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                         Ditampilkan dinamis pada kop surat ekspor PDF, bilah navigasi header, dan modul operasional.
                       </p>
@@ -1347,37 +1362,37 @@ export const CompanyConsole: React.FC = () => {
         onClose={() => setIsLogoModalOpen(false)}
         onSave={handleSaveCompanyLogo}
         currentAvatarUrl={activeCompany.logoUrl}
-        title="Logo Resmi Perusahaan (Tenant)"
+        title="Logo Resmi Perusahaan"
         subtitle="Pilih berkas logo resmi dari perangkat atau jepret langsung dari kamera. Pangkas dengan rasio 1:1."
         cropShape="rect"
       />
 
-      {/* Modal Konfirmasi Cabut Jabatan Anggota Tim Proyek */}
+      {/* Modal Konfirmasi Cabut Jabatan Anggota Tim Proyek (Ukuran Besar) */}
       {revokeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 animate-in fade-in">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-xl rounded-3xl bg-white p-6 sm:p-7 shadow-2xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 shrink-0">
-                <Trash2 className="h-5 w-5" />
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 shrink-0">
+                <Trash2 className="h-6 w-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Cabut Jabatan Anggota Tim
+                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                  Apakah Anda yakin mencabut jabatan ini?
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Konfirmasi penonaktifan peran pada proyek.
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  Konfirmasi penonaktifan peran anggota pada proyek.
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-sm space-y-2">
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 dark:text-slate-400 font-medium">Anggota:</span>
                 <span className="font-bold text-slate-900 dark:text-white">{revokeTarget.memberName}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 dark:text-slate-400 font-medium">Jabatan yang Dicabut:</span>
-                <span className="font-bold text-rose-600 dark:text-rose-400 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900">
+                <span className="font-bold text-rose-600 dark:text-rose-400 px-2.5 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900">
                   {revokeTarget.roleDisplayName}
                 </span>
               </div>
@@ -1387,26 +1402,22 @@ export const CompanyConsole: React.FC = () => {
               </div>
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
-              Apakah Anda yakin ingin mencabut jabatan ini? Anggota tidak akan lagi memiliki hak akses dan wewenang untuk peran ini pada proyek terkait.
-            </p>
-
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setRevokeTarget(null)}
                 disabled={revokeLoading}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                className="px-5 py-3 rounded-2xl text-sm font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               >
-                Batal
+                Tidak, Batal
               </button>
               <button
                 type="button"
                 onClick={handleConfirmRevokeRole}
                 disabled={revokeLoading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 cursor-pointer shadow-sm"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-extrabold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 cursor-pointer shadow-md"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-4 w-4" />
                 <span>{revokeLoading ? 'Mencabut...' : 'Ya, Cabut Jabatan'}</span>
               </button>
             </div>

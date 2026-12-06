@@ -22,7 +22,8 @@ import {
   buildBatchReceiptCashPayloads,
   evaluateBatchReceiptPayment,
 } from '../lib/massActionEngine';
-import { formatDateTime, formatRupiah } from '../lib/formatters';
+import { formatDateTime, formatRoleLabel, formatRupiah } from '../lib/formatters';
+import { useApp } from '../context/AppContext';
 
 export interface MassReceiptPaymentModalProps {
   isOpen: boolean;
@@ -49,6 +50,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
   onSuccessNotice,
   onComplete,
 }) => {
+  const { activeRole, cashMutations, stockMutations } = useApp();
   const [qaStep, setQaStep] = useState<1 | 2 | 3>(1);
   const [tanggal, setTanggal] = useState<string>(() => getLocalDateIso());
   const [pic, setPic] = useState<string>(defaultPicName || '');
@@ -74,6 +76,16 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
     () => evaluateBatchReceiptPayment(selectedReceipts, currentCashBalanceRp),
     [selectedReceipts, currentCashBalanceRp]
   );
+
+  const suggestedCashiers = useMemo(() => {
+    const s = new Set<string>();
+    if (defaultPicName?.trim()) s.add(defaultPicName.trim());
+    for (const c of cashMutations || []) if (c.pic?.trim() && c.pic !== '-') s.add(c.pic.trim());
+    for (const m of stockMutations || []) {
+      if (m.pic_penerima_penyerah?.trim() && m.pic_penerima_penyerah !== '-') s.add(m.pic_penerima_penyerah.trim());
+    }
+    return Array.from(s).slice(0, 6);
+  }, [defaultPicName, cashMutations, stockMutations]);
 
   if (!isOpen) return null;
 
@@ -179,26 +191,29 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
       role="dialog"
       aria-modal="true"
       aria-labelledby="mass-receipt-pay-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/75 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-xs overflow-y-auto"
     >
-      <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-150">
+      <div className="w-full max-w-3xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 bg-slate-900 text-white flex items-center justify-between gap-3">
+        <div className="px-6 py-4 border-b border-slate-800 bg-slate-900 text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-300 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-rose-500/20 text-rose-300 flex items-center justify-center shrink-0">
               <Wallet className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 id="mass-receipt-pay-title" className="text-sm sm:text-base font-extrabold truncate">
+                <h2 id="mass-receipt-pay-title" className="text-base sm:text-lg font-extrabold truncate">
                   Bayar Banyak Nota Sekaligus
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/15 border border-white/20">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/15 border border-white/20">
+                  {formatRoleLabel(activeRole)}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/15 border border-white/20">
                   {evalPay.selectedCount} Nota · {evalPay.uniqueStores.length} Toko
                 </span>
               </div>
-              <p className="text-[11px] text-slate-300 mt-0.5">
-                Setiap nota otomatis tercatat tertaut ke bukti gudang dan mengubah status menjadi Terbayar Kas.
+              <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
+                Setiap nota otomatis tertaut ke bukti gudang dan berubah menjadi Terbayar Kas.
               </p>
             </div>
           </div>
@@ -206,7 +221,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
             type="button"
             disabled={isSubmitting}
             onClick={onClose}
-            className="p-2 rounded-xl text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40"
+            className="p-2 rounded-2xl text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40"
             title="Tutup"
           >
             <X className="w-5 h-5" />
@@ -214,25 +229,29 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-            {/* Indikator Langkah QA Cards */}
+          <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+            {/* Indikator Langkah QA Cards Interaktif */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-bold">
+              <div className="flex items-center justify-between text-xs font-bold">
                 <span className="text-rose-700 dark:text-rose-300">
-                  Langkah {qaStep} dari 3 —{' '}
+                  Kartu {qaStep} dari 3 —{' '}
                   {qaStep === 1
                     ? 'Cek Daftar Nota & Saldo Kas'
                     : qaStep === 2
                     ? 'Tanggal, Metode & Kasir'
-                    : 'Konfirmasi Pelunasan'}
+                    : 'Konfirmasi Akhir Ya / Tidak'}
                 </span>
                 <span className="text-slate-400">{Math.round((qaStep / 3) * 100)}%</span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-2">
                 {([1, 2, 3] as const).map((stepNum) => (
-                  <div
+                  <button
                     key={stepNum}
-                    className={`h-1.5 rounded-full transition-colors ${
+                    type="button"
+                    onClick={() => {
+                      if (stepNum <= qaStep) setQaStep(stepNum);
+                    }}
+                    className={`h-2.5 rounded-full transition-colors cursor-pointer ${
                       stepNum <= qaStep
                         ? 'bg-rose-600 dark:bg-rose-400'
                         : 'bg-slate-200 dark:bg-slate-800'
@@ -246,10 +265,10 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
             {qaStep === 1 && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
                   Apakah daftar nota dan kecukupan saldo kas sudah sesuai?
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
                   Periksa total tagihan terhadap saldo kas aktif sebelum menentukan detail pembayaran.
                 </p>
               </div>
@@ -383,15 +402,15 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
             {qaStep === 2 && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
                   Kapan dan melalui metode apa nota-nota ini dibayarkan?
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Detail ini akan dicatat pada seluruh transaksi kas keluar untuk {evalPay.selectedCount} nota terpilih.
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                  Klik pilihan metode dan nama kasir untuk seluruh {evalPay.selectedCount} nota terpilih.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {([
                   { value: 'TRANSFER' as MetodePembayaran, label: 'Transfer Bank / Rekening', desc: 'Pembayaran non-tunai lewat rekening proyek' },
                   { value: 'TUNAI' as MetodePembayaran, label: 'Tunai Kas Lapangan', desc: 'Pembayaran langsung dari uang kas fisik' },
@@ -400,25 +419,25 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                     key={opt.value}
                     type="button"
                     onClick={() => setPaymentMethod(opt.value)}
-                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer ${
                       paymentMethod === opt.value
                         ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/40'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300'
                     }`}
                   >
-                    <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <CreditCard className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                    <div className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-rose-600 dark:text-rose-400" />
                       <span>{opt.label}</span>
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{opt.desc}</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{opt.desc}</div>
                   </button>
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80">
                 <div>
-                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  <label className="flex items-center gap-1.5 text-sm font-bold text-slate-700 dark:text-slate-200 mb-1.5">
+                    <Calendar className="w-4 h-4 text-slate-400" />
                     Tanggal Bayar *
                   </label>
                   <input
@@ -426,13 +445,13 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                     value={tanggal}
                     onChange={(e) => setTanggal(e.target.value)}
                     required
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
 
                 <div>
-                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    <User className="w-3.5 h-3.5 text-slate-400" />
+                  <label className="flex items-center gap-1.5 text-sm font-bold text-slate-700 dark:text-slate-200 mb-1.5">
+                    <User className="w-4 h-4 text-slate-400" />
                     Kasir / Pembayar *
                   </label>
                   <input
@@ -441,20 +460,58 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                     onChange={(e) => setPic(e.target.value)}
                     placeholder="Nama kasir..."
                     required
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
+                  {suggestedCashiers.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {suggestedCashiers.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setPic(pic === c ? '' : c)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                            pic === c
+                              ? 'border-rose-600 bg-rose-600 text-white'
+                              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    Catatan Pembayaran (Opsional)
+                  <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-1.5">
+                    Catatan Pembayaran (Opsional — Klik Saran Cepat):
                   </label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {[
+                      'Pelunasan gabungan nota mingguan toko',
+                      'Lunas sesuai fisik bon gudang',
+                      'Pembayaran bahan bangunan proyek',
+                    ].map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setCatatan(catatan === chip ? '' : chip)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                          catatan === chip
+                            ? 'border-rose-600 bg-rose-600 text-white'
+                            : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     type="text"
                     value={catatan}
                     onChange={(e) => setCatatan(e.target.value)}
                     placeholder="Contoh: Transfer gabungan pelunasan mingguan ke toko..."
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               </div>
@@ -465,11 +522,11 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
             {qaStep === 3 && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Periksa kembali sebelum melunasi {evalPay.selectedCount} nota
+                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                  Apakah Anda yakin melunasi {evalPay.selectedCount} nota ini sekarang?
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Saldo kas akan langsung berkurang dan status seluruh nota otomatis berubah menjadi Terbayar Kas.
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                  Saldo kas langsung berkurang dan status seluruh nota berubah menjadi Terbayar Kas.
                 </p>
               </div>
 
@@ -553,9 +610,9 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                   type="button"
                   disabled={isSubmitting}
                   onClick={onClose}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
+                  className="px-5 py-2.5 rounded-2xl border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40"
                 >
-                  Batal
+                  Tidak, Tutup
                 </button>
               )}
 
@@ -566,7 +623,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                     onClose();
                     onOpenTopUpCash(evalPay.shortfallRp);
                   }}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="px-5 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-sm flex items-center gap-2 transition-all cursor-pointer"
                 >
                   <PlusCircle className="w-4 h-4" />
                   <span>Isi Kas Dulu (+{formatRupiah(evalPay.shortfallRp)})</span>
@@ -576,26 +633,26 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                   type="button"
                   disabled={isSubmitting || evalPay.payableReceipts.length === 0}
                   onClick={handleNextQaStep}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40"
+                  className="px-6 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-extrabold shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:opacity-40"
                 >
                   <span>Lanjut</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
                 <button
                   type="submit"
                   disabled={isSubmitting || selectedReceipts.length === 0}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40"
+                  className="px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md flex items-center gap-2 transition-all cursor-pointer disabled:opacity-40"
                 >
                   {isSubmitting ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <ArrowUpRight className="w-4 h-4" />
+                    <CheckCircle2 className="w-4 h-4" />
                   )}
                   <span>
                     {isSubmitting
                       ? 'Melunasi...'
-                      : `Bayar ${evalPay.selectedCount} Nota (${formatRupiah(evalPay.totalAmountRp)})`}
+                      : `Ya, Bayar ${evalPay.selectedCount} Nota (${formatRupiah(evalPay.totalAmountRp)})`}
                   </span>
                 </button>
               )}

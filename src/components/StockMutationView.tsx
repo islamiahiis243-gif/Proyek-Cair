@@ -33,6 +33,7 @@ import { filterDocumentsForPov } from '../lib/projectReportEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import { computeServiceBoqProgressFromSchedule } from '../lib/scheduleEngine';
+import { formatRoleLabel } from '../lib/formatters';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -417,6 +418,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   const [docTitle, setDocTitle] = useState('Berita Acara Rekapitulasi Mutasi Barang & Gudang');
   const [docPeriode, setDocPeriode] = useState(() => new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }));
   const [docRingkasan, setDocRingkasan] = useState('');
+  const [showIssueStockDocQa, setShowIssueStockDocQa] = useState(false);
+  const [issueStockDocStep, setIssueStockDocStep] = useState<1 | 2>(1);
   const [batalDocTargetId, setBatalDocTargetId] = useState<string | null>(null);
   const [batalDocReason, setBatalDocReason] = useState('');
   const [gantiDocTargetId, setGantiDocTargetId] = useState<string | null>(null);
@@ -4481,104 +4484,210 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                     </p>
                   </div>
 
-                  {/* Ganti Jabatan Cepat: HANYA tampil jika pengguna sah memegang > 1 penugasan jabatan proyek */}
+                  {/* Ganti Jabatan Cepat (Toggle Pills Bahasa Indonesia): HANYA tampil jika pengguna sah memegang > 1 penugasan jabatan proyek */}
                   {userProjectRoles.length > 1 && (
-                    <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto bg-amber-50/70 dark:bg-amber-950/30 p-1.5 px-3 rounded-xl border border-amber-200 dark:border-amber-800/60">
-                      <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">Ganti Jabatan Cepat:</span>
-                      <select
-                        value={activeRole}
-                        onChange={(e) => setActiveRole(e.target.value as ImpersonateRole)}
-                        className="px-2 py-1 text-xs font-extrabold rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-800 text-amber-900 dark:text-amber-200 cursor-pointer shadow-2xs"
-                      >
-                        {userProjectRoles.map((roleOpt) => (
-                          <option key={roleOpt} value={roleOpt}>
-                            {roleOpt === 'Viewer/Pengamat' ? 'Pengamat (Klien)' : roleOpt}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-start sm:self-auto bg-amber-50/70 dark:bg-amber-950/30 p-2 px-3 rounded-2xl border border-amber-200 dark:border-amber-800/60">
+                      <span className="text-xs font-bold text-amber-900 dark:text-amber-200 mr-1">Jabatan Aktif:</span>
+                      {userProjectRoles.map((roleOpt) => (
+                        <button
+                          key={roleOpt}
+                          type="button"
+                          onClick={() => setActiveRole(roleOpt)}
+                          className={`px-3 py-1 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                            activeRole === roleOpt
+                              ? 'bg-amber-600 text-white shadow-xs'
+                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-amber-200 dark:border-amber-800'
+                          }`}
+                        >
+                          {formatRoleLabel(roleOpt)}
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
 
                 {rolePermissions.canIssue ? (
-                  <form onSubmit={handleIssueStockDocument} className="space-y-3 text-xs">
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                      <div className="md:col-span-2 space-y-1">
-                        <label className="block font-bold text-slate-700 dark:text-slate-300">
-                          Judul Dokumen Berita Acara / Laporan <span className="text-rose-500">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={docTitle}
-                          onChange={(e) => setDocTitle(e.target.value)}
-                          placeholder="Contoh: Berita Acara Rekapitulasi Mutasi Barang & Gudang"
-                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-amber-500/20"
-                        />
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 p-4">
+                    <div>
+                      <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        Terbitkan Berita Acara Resmi Mutasi Barang &amp; Gudang
                       </div>
-
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <label className="block font-bold text-slate-700 dark:text-slate-300">
-                            Periode Laporan <span className="text-rose-500">*</span>
-                          </label>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setDocPeriode('November 2026')}
-                              className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold hover:underline cursor-pointer"
-                            >
-                              Nov 2026
-                            </button>
-                            <span className="text-slate-300">·</span>
-                            <button
-                              type="button"
-                              onClick={() => setDocPeriode('Minggu Ini')}
-                              className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold hover:underline cursor-pointer"
-                            >
-                              Minggu Ini
-                            </button>
-                          </div>
-                        </div>
-                        <input
-                          type="text"
-                          required
-                          value={docPeriode}
-                          onChange={(e) => setDocPeriode(e.target.value)}
-                          placeholder="Contoh: November 2026"
-                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-medium focus:ring-2 focus:ring-amber-500/20"
-                        />
-                      </div>
-
-                      <div className="flex items-end">
-                        <button
-                          type="submit"
-                          disabled={submitting}
-                          className="w-full py-2 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-md hover:shadow-amber-500/25 transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-                        >
-                          {submitting ? (
-                            <>
-                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              <span>Menerbitkan...</span>
-                            </>
-                          ) : (
-                            <span>+ Terbitkan Dokumen Resmi</span>
-                          )}
-                        </button>
-                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                        Susun rekapitulasi fisik gudang dan mutasi barang untuk pengesahan berjenjang ber-QR.
+                      </p>
                     </div>
-                  </form>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIssueStockDocStep(1);
+                        setShowIssueStockDocQa(true);
+                      }}
+                      className="px-5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-extrabold shadow-md transition-all cursor-pointer"
+                    >
+                      + Terbitkan Dokumen Resmi
+                    </button>
+                  </div>
                 ) : (
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300">
                     {activeRole === 'Viewer/Pengamat' ? (
                       <p className="font-medium">
                         Jabatan Anda saat ini (<b>Pengamat</b>) memiliki akses baca, unduh PDF fisik, dan verifikasi kode QR atas dokumen resmi yang dibagikan untuk Klien.
                       </p>
                     ) : (
                       <p className="font-medium">
-                        Penerbitan Berita Acara resmi baru dilakukan oleh <b>Clerk</b>. Jabatan Anda saat ini (<b>{activeRole}</b>) memproses pemeriksaan atau pengesahan pada dokumen yang menunggu giliran di bawah.
+                        Penerbitan Berita Acara resmi baru dilakukan oleh <b>Klerk</b>. Jabatan Anda saat ini (<b>{formatRoleLabel(activeRole)}</b>) memproses pemeriksaan atau pengesahan pada dokumen yang menunggu giliran di bawah.
                       </p>
                     )}
+                  </div>
+                )}
+
+                {showIssueStockDocQa && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-5 backdrop-blur-xs">
+                    <div className="w-full max-w-2xl rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 overflow-hidden flex flex-col">
+                      <div className="flex items-center justify-between border-b border-slate-200 bg-amber-50/80 px-6 py-4 dark:border-slate-800 dark:bg-amber-950/40">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                              Terbitkan Berita Acara Mutasi Barang
+                            </h3>
+                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                              {formatRoleLabel(activeRole)}
+                            </span>
+                          </div>
+                          <p className="text-sm text-slate-600 dark:text-slate-300">
+                            Kartu {issueStockDocStep} dari 2 — Pilih Periode &amp; Konfirmasi Ya / Tidak
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowIssueStockDocQa(false)}
+                          className="rounded-2xl px-3 py-1.5 text-sm font-bold text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                        >
+                          ✕
+                        </button>
+                      </div>
+
+                      <form
+                        onSubmit={(e) => {
+                          void handleIssueStockDocument(e);
+                          setShowIssueStockDocQa(false);
+                        }}
+                        className="p-6 space-y-5"
+                      >
+                        {issueStockDocStep === 1 ? (
+                          <div className="space-y-4">
+                            <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                              Berita Acara Gudang periode mana yang ingin diterbitkan?
+                            </h4>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              {[
+                                {
+                                  label: 'Bulan Ini',
+                                  val: new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+                                },
+                                {
+                                  label: 'Minggu Ini',
+                                  val: `Pekan ${Math.ceil(new Date().getDate() / 7)} ${new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}`,
+                                },
+                                { label: 'Semua Periode', val: 'Kumulatif Seluruh Periode Proyek' },
+                              ].map((p) => {
+                                const active = docPeriode === p.val;
+                                return (
+                                  <button
+                                    key={p.label}
+                                    type="button"
+                                    onClick={() => setDocPeriode(p.val)}
+                                    className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                                      active
+                                        ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                                    }`}
+                                  >
+                                    <div className="text-sm font-extrabold text-slate-900 dark:text-white">{p.label}</div>
+                                    <div className="text-xs text-slate-500 mt-0.5 truncate">{p.val}</div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                                Pilih Cepat Judul Berita Acara (Toggle):
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {[
+                                  'Berita Acara Rekapitulasi Mutasi Barang & Gudang',
+                                  'Berita Acara Pemeriksaan Stok Fisik Lapangan',
+                                  'Berita Acara Serah Terima Material Proyek',
+                                ].map((ttl) => (
+                                  <button
+                                    key={ttl}
+                                    type="button"
+                                    onClick={() => setDocTitle(ttl)}
+                                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                                      docTitle === ttl
+                                        ? 'border-amber-600 bg-amber-600 text-white'
+                                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    {ttl}
+                                  </button>
+                                ))}
+                              </div>
+                              <input
+                                type="text"
+                                required
+                                value={docTitle}
+                                onChange={(e) => setDocTitle(e.target.value)}
+                                className="w-full px-4 py-3 text-base font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-2xl"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-4">
+                            <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                              Apakah Berita Acara Mutasi Barang ini siap diterbitkan?
+                            </h4>
+                            <div className="p-5 rounded-2xl border-2 border-amber-200 bg-amber-50/60 dark:border-amber-800 dark:bg-amber-950/30 space-y-1.5">
+                              <div className="text-lg font-extrabold text-slate-900 dark:text-white">{docTitle}</div>
+                              <div className="text-sm font-bold text-amber-800 dark:text-amber-200">Periode: {docPeriode}</div>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">
+                                Dokumen langsung masuk ke antrean pengesahan berjenjang dengan Kode QR keaslian.
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              issueStockDocStep === 1 ? setShowIssueStockDocQa(false) : setIssueStockDocStep(1)
+                            }
+                            className="px-5 py-2.5 rounded-2xl border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            {issueStockDocStep === 1 ? 'Tidak, Tutup' : '← Kembali'}
+                          </button>
+                          {issueStockDocStep === 1 ? (
+                            <button
+                              type="button"
+                              onClick={() => setIssueStockDocStep(2)}
+                              className="px-6 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-extrabold shadow-sm cursor-pointer"
+                            >
+                              Lanjut Konfirmasi →
+                            </button>
+                          ) : (
+                            <button
+                              type="submit"
+                              disabled={submitting}
+                              className="px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md cursor-pointer disabled:opacity-50"
+                            >
+                              {submitting ? 'Menerbitkan...' : 'Ya, Terbitkan Dokumen Resmi'}
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    </div>
                   </div>
                 )}
               </div>

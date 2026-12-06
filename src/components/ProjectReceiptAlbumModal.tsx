@@ -28,11 +28,14 @@ import {
   Upload,
   Sparkles,
   Download,
-  Loader2
+  Loader2,
+  ArrowLeft,
+  Check,
+  PenLine,
 } from 'lucide-react';
 import { useSmartGesture } from '../hooks/useSmartGesture';
 import { ProjectReceiptAlbumItem, MutasiBarang, MutasiKas, UserProfile, ReceiptScope } from '../types';
-import { formatDateTime } from '../lib/formatters';
+import { formatDateTime, formatRoleLabel } from '../lib/formatters';
 import { supersedeProjectReceipt, voidProjectReceipt, uploadReceiptFile } from '../lib/receiptStorage';
 import { evaluateBatchReceiptBundle } from '../lib/massActionEngine';
 import { generateReceiptBundlePDF } from '../lib/receiptBundlePdf';
@@ -68,7 +71,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
   onDataChanged,
   hideCashDetails = false,
 }) => {
-  const { tenantBranding } = useApp();
+  const { tenantBranding, activeRole } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'HAS_FILE' | 'HISTORY'>('ALL');
   const [scopeFilter, setScopeFilter] = useState<'ALL' | ReceiptScope>('ALL');
@@ -84,8 +87,11 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
   // State Carousel Thumbnail per Kartu
   const [cardPageIndices, setCardPageIndices] = useState<Record<string, number>>({});
 
-  // State Dialog Aksi GANTI NOTA (Supersede)
+  // State Dialog Aksi GANTI NOTA (Supersede) — 3 Kartu Q/A Besar
   const [replacingReceipt, setReplacingReceipt] = useState<ProjectReceiptAlbumItem | null>(null);
+  const [replaceStep, setReplaceStep] = useState<1 | 2 | 3>(1);
+  const [replacePresets, setReplacePresets] = useState<string[]>(['Foto nota sebelumnya kurang jelas']);
+  const [replaceShowCustom, setReplaceShowCustom] = useState<boolean>(false);
   const [replaceReason, setReplaceReason] = useState<string>('');
   const [replaceReceiptNo, setReplaceReceiptNo] = useState<string>('');
   const [replaceStoreName, setReplaceStoreName] = useState<string>('');
@@ -96,8 +102,11 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
   const [replaceFilePreviews, setReplaceFilePreviews] = useState<string[]>([]);
   const [isSubmittingReplace, setIsSubmittingReplace] = useState<boolean>(false);
 
-  // State Dialog Aksi BATAL NOTA (Void)
+  // State Dialog Aksi BATAL NOTA (Void) — 2 Kartu Q/A Besar
   const [voidingReceipt, setVoidingReceipt] = useState<ProjectReceiptAlbumItem | null>(null);
+  const [voidStep, setVoidStep] = useState<1 | 2>(1);
+  const [voidPresets, setVoidPresets] = useState<string[]>(['Transaksi pembelian batal atau retur penuh']);
+  const [voidShowCustom, setVoidShowCustom] = useState<boolean>(false);
   const [voidReason, setVoidReason] = useState<string>('');
   const [isSubmittingVoid, setIsSubmittingVoid] = useState<boolean>(false);
 
@@ -184,10 +193,35 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     onSwipeRight: handleInspectPrev
   });
 
-  // Buka form Ganti Nota
+  const suggestedAlbumStores = useMemo(() => {
+    const s = new Set<string>();
+    for (const item of albumItems) {
+      if (item.storeName?.trim() && item.storeName !== 'Pemasok Rekanan Proyek') {
+        s.add(item.storeName.trim());
+      }
+    }
+    return Array.from(s).slice(0, 8);
+  }, [albumItems]);
+
+  const composedReplaceReason = useMemo(() => {
+    const parts = [...replacePresets];
+    if (replaceShowCustom && replaceReason.trim()) parts.push(replaceReason.trim());
+    return parts.join('; ').trim();
+  }, [replacePresets, replaceShowCustom, replaceReason]);
+
+  const composedVoidReason = useMemo(() => {
+    const parts = [...voidPresets];
+    if (voidShowCustom && voidReason.trim()) parts.push(voidReason.trim());
+    return parts.join('; ').trim();
+  }, [voidPresets, voidShowCustom, voidReason]);
+
+  // Buka Kartu Q/A Ganti Nota
   const handleOpenReplaceModal = (item: ProjectReceiptAlbumItem, e: React.MouseEvent) => {
     e.stopPropagation();
     setReplacingReceipt(item);
+    setReplaceStep(1);
+    setReplacePresets(['Foto nota sebelumnya kurang jelas']);
+    setReplaceShowCustom(false);
     setReplaceReason('');
     setReplaceReceiptNo(item.receiptNo !== 'Tanpa No. Seri' ? item.receiptNo : '');
     setReplaceStoreName(item.storeName);
@@ -199,10 +233,13 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     setFeedbackError(null);
   };
 
-  // Buka dialog Batal Nota
+  // Buka Kartu Q/A Batal Nota
   const handleOpenVoidModal = (item: ProjectReceiptAlbumItem, e: React.MouseEvent) => {
     e.stopPropagation();
     setVoidingReceipt(item);
+    setVoidStep(1);
+    setVoidPresets(['Transaksi pembelian batal atau retur penuh']);
+    setVoidShowCustom(false);
     setVoidReason('');
     setFeedbackError(null);
   };
@@ -231,8 +268,8 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     e.preventDefault();
     if (!replacingReceipt) return;
 
-    if (!replaceReason.trim()) {
-      setFeedbackError('Alasan penggantian nota wajib diisi untuk jejak audit sah.');
+    if (!composedReplaceReason) {
+      setFeedbackError('Pilih minimal satu alasan penggantian nota untuk jejak audit sah.');
       return;
     }
     if (!replaceStoreName.trim()) {
@@ -272,7 +309,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
           receipt_scope: replacingReceipt.receiptScope || 'BELANJA_BARANG',
           status_verifikasi: 'TERCATAT'
         },
-        replaceReason.trim(),
+        composedReplaceReason,
         currentUser,
         targetMutationIds,
         targetCashIds
@@ -298,8 +335,8 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     e.preventDefault();
     if (!voidingReceipt) return;
 
-    if (!voidReason.trim()) {
-      setFeedbackError('Alasan pembatalan nota wajib diisi untuk kepatuhan audit.');
+    if (!composedVoidReason) {
+      setFeedbackError('Pilih minimal satu alasan pembatalan nota untuk kepatuhan audit.');
       return;
     }
 
@@ -312,7 +349,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
       const targetCashIds = (voidingReceipt.rawCashMutations || []).map((c) => c.id);
       const success = await voidProjectReceipt(
         targetId,
-        voidReason.trim(),
+        composedVoidReason,
         currentUser,
         targetMutationIds,
         targetCashIds
@@ -1003,161 +1040,299 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
       )}
 
       {/* =========================================================================
-          MODAL GANTI NOTA (Metode GANTI: Terbitkan Nota Baru & Alihkan Transaksi)
+          KARTU Q/A GANTI NOTA (3 KARTU BESAR: ALASAN TOGGLE -> DATA BARU -> YA/TIDAK)
       ========================================================================= */}
       {replacingReceipt && (
-        <div className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 animate-in zoom-in-95 duration-150">
-          <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-amber-50/80 dark:bg-amber-950/40">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 flex items-center justify-center">
-                  <FileEdit className="w-4 h-4" />
+        <div className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-xs">
+          <div className="relative w-full max-w-3xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-amber-50/80 dark:bg-amber-950/40">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-sm">
+                  <FileEdit className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Ganti Berkas / Identitas Nota Resmi
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Nota lama digantikan sah; seluruh {replacingReceipt.linkedMutationsCount} mutasi terkait otomatis dialihkan ke nota baru.
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      Ganti Berkas / Identitas Nota Resmi
+                    </h3>
+                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                      {formatRoleLabel(activeRole)}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Kartu {replaceStep} dari 3 — Seluruh {replacingReceipt.linkedMutationsCount} mutasi terkait otomatis dialihkan ke nota baru
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setReplacingReceipt(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                className="p-2 rounded-2xl text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitReplace} className="p-5 space-y-3.5 overflow-y-auto max-h-[75vh]">
-              {feedbackError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>{feedbackError}</span>
-                </div>
-              )}
-
-              {/* Alasan Penggantian (Wajib Jejak Audit) */}
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                  Alasan Penggantian Nota * (Wajib Audit)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={replaceReason}
-                  onChange={(e) => setReplaceReason(e.target.value)}
-                  placeholder="Contoh: Foto bon sebelumnya buram / Revisi nomor faktur dari kasir toko"
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500"
+            <div className="grid grid-cols-3 gap-2 px-6 pt-4">
+              {([1, 2, 3] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setReplaceStep(s)}
+                  className={`h-2.5 rounded-full transition-colors cursor-pointer ${
+                    s <= replaceStep ? 'bg-amber-500' : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
                 />
+              ))}
+            </div>
+
+            <form onSubmit={handleSubmitReplace} className="flex flex-1 min-h-0 flex-col">
+              <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                {feedbackError && (
+                  <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-sm font-semibold text-rose-800 dark:text-rose-200 flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+                    <span>{feedbackError}</span>
+                  </div>
+                )}
+
+                {replaceStep === 1 && (
+                  <div className="space-y-4">
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Mengapa Nota No. {replacingReceipt.receiptNo} perlu diganti?
+                    </h4>
+                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                      Klik satu atau lebih alasan di bawah untuk jejak audit penggantian sah.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {[
+                        'Foto nota sebelumnya kurang jelas',
+                        'Perbaikan nomor seri faktur dari toko',
+                        'Koreksi nama toko atau tanggal nota',
+                        'Penyesuaian total fisik nota dari suplier',
+                      ].map((preset) => {
+                        const active = replacePresets.includes(preset);
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              setReplacePresets((prev) =>
+                                prev.includes(preset) ? prev.filter((x) => x !== preset) : [...prev, preset]
+                              )
+                            }
+                            className={`rounded-2xl border-2 p-4 text-left text-sm font-bold transition-all cursor-pointer ${
+                              active
+                                ? 'border-amber-500 bg-amber-50 text-amber-950 dark:bg-amber-950/50 dark:text-amber-100'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-amber-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            {active ? '✓ ' : '+ '}
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setReplaceShowCustom((v) => !v)}
+                      className={`inline-flex items-center gap-2 rounded-xl border-2 px-4 py-2.5 text-sm font-bold cursor-pointer ${
+                        replaceShowCustom
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-100'
+                          : 'border-dashed border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <PenLine className="w-4 h-4" />
+                      <span>{replaceShowCustom ? 'Sembunyikan Alasan Manual' : 'Tulis Alasan Tambahan'}</span>
+                    </button>
+
+                    {replaceShowCustom && (
+                      <input
+                        type="text"
+                        value={replaceReason}
+                        onChange={(e) => setReplaceReason(e.target.value)}
+                        placeholder="Tulis keterangan tambahan..."
+                        className="w-full px-4 py-3 text-base rounded-2xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {replaceStep === 2 && (
+                  <div className="space-y-5">
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Bagaimana identitas dan berkas nota penggantinya?
+                    </h4>
+
+                    {suggestedAlbumStores.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                          Pilih Cepat Toko Terdaftar (Toggle):
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {suggestedAlbumStores.map((st) => {
+                            const active = replaceStoreName === st;
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setReplaceStoreName(st)}
+                                className={`rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                                  active
+                                    ? 'border-amber-600 bg-amber-600 text-white'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                }`}
+                              >
+                                {st}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
+                          Nama Toko / Suplier *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={replaceStoreName}
+                          onChange={(e) => setReplaceStoreName(e.target.value)}
+                          className="w-full px-4 py-3 text-base font-semibold rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
+                          Nomor Nota / Faktur *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={replaceReceiptNo}
+                          onChange={(e) => setReplaceReceiptNo(e.target.value)}
+                          className="w-full px-4 py-3 text-base font-mono font-extrabold rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
+                          Tanggal Nota
+                        </label>
+                        <input
+                          type="date"
+                          value={replaceReceiptDate}
+                          onChange={(e) => setReplaceReceiptDate(e.target.value)}
+                          className="w-full px-4 py-3 text-base font-semibold rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
+                          Total Fisik Bon (Rp)
+                        </label>
+                        <CurrencyInput
+                          value={replacePhysicalTotal ? Number(replacePhysicalTotal) : null}
+                          onChange={(val) => setReplacePhysicalTotal(val ? String(val) : '')}
+                          placeholder="Contoh: 280.000"
+                          inputClassName="px-4 py-3 text-base font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+                        Foto Bon / Pindai PDF Pengganti (Opsional bila hanya revisi teks — maks. 5 lembar):
+                      </label>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl border-2 border-dashed border-amber-400 bg-amber-50/50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-sm font-bold cursor-pointer hover:bg-amber-100">
+                          <Camera className="w-5 h-5" />
+                          <span>Pilih Foto / PDF Baru</span>
+                          <input
+                            type="file"
+                            accept="image/*,application/pdf"
+                            multiple
+                            onChange={handleSelectReplaceFiles}
+                            className="hidden"
+                          />
+                        </label>
+                        <span className="text-sm text-slate-600 dark:text-slate-300">
+                          {replaceFiles.length > 0
+                            ? `${replaceFiles.length} berkas baru siap diunggah`
+                            : 'Otomatis mempertahankan foto lama bila tidak diganti'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {replaceStep === 3 && (
+                  <div className="space-y-4">
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Apakah Anda yakin menerapkan penggantian nota resmi ini?
+                    </h4>
+                    <div className="rounded-2xl border-2 border-amber-200 bg-amber-50/60 p-5 space-y-2 dark:border-amber-800 dark:bg-amber-950/30">
+                      <div className="text-lg font-extrabold text-slate-900 dark:text-white">
+                        {replaceStoreName} · No. {replaceReceiptNo || 'Tanpa No. Seri'}
+                      </div>
+                      <div className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                        Tanggal: {replaceReceiptDate} · Total Fisik: Rp{' '}
+                        {(Number(replacePhysicalTotal) || replacingReceipt.totalPhysicalAmount).toLocaleString('id-ID')}
+                      </div>
+                      <div className="text-sm text-slate-700 dark:text-slate-300">
+                        Alasan Audit: {composedReplaceReason}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Nama Toko / Suplier *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={replaceStoreName}
-                    onChange={(e) => setReplaceStoreName(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Nomor Nota / Faktur *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={replaceReceiptNo}
-                    onChange={(e) => setReplaceReceiptNo(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Tanggal Nota
-                  </label>
-                  <input
-                    type="date"
-                    value={replaceReceiptDate}
-                    onChange={(e) => setReplaceReceiptDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Total Fisik Bon (Rp)
-                  </label>
-                  <CurrencyInput
-                    value={replacePhysicalTotal ? Number(replacePhysicalTotal) : null}
-                    onChange={(val) => setReplacePhysicalTotal(val ? String(val) : '')}
-                    placeholder="Contoh: 280.000"
-                    inputClassName="px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              {/* Unggah Foto Bon Baru Pengganti */}
-              <div className="space-y-1.5 pt-1">
-                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
-                  <span>Foto Bon / Scan PDF Pengganti (Opsional jika hanya revisi teks):</span>
-                  <span className="text-[10px] text-slate-500 font-normal">Hingga 5 lembar</span>
-                </label>
-
-                <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-xs font-bold cursor-pointer hover:bg-amber-100">
-                    <Camera className="w-4 h-4" />
-                    <span>Pilih Foto Baru</span>
-                    <input
-                      type="file"
-                      accept="image/*,application/pdf"
-                      multiple
-                      onChange={handleSelectReplaceFiles}
-                      className="hidden"
-                    />
-                  </label>
-                  <span className="text-[11px] text-slate-500">
-                    {replaceFiles.length > 0 ? `${replaceFiles.length} berkas baru dipilih` : 'Mempertahankan foto sebelumnya jika tidak diisi'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Tombol Aksi Simpan */}
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => setReplacingReceipt(null)}
+                  onClick={() =>
+                    replaceStep === 1 ? setReplacingReceipt(null) : setReplaceStep((s) => (s - 1) as 1 | 2 | 3)
+                  }
                   disabled={isSubmittingReplace}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-bold rounded-2xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
                 >
-                  Batal
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{replaceStep === 1 ? 'Tidak, Tutup' : 'Kembali'}</span>
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingReplace}
-                  className="px-5 py-2 text-xs font-bold rounded-xl bg-amber-600 hover:bg-amber-700 text-white shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {isSubmittingReplace ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Menyimpan Penggantian...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FileEdit className="w-3.5 h-3.5" />
-                      <span>Terapkan Penggantian Nota Sah</span>
-                    </>
-                  )}
-                </button>
+
+                {replaceStep < 3 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (replaceStep === 1 && !composedReplaceReason) {
+                        setFeedbackError('Pilih minimal satu alasan penggantian.');
+                        return;
+                      }
+                      if (replaceStep === 2 && !replaceStoreName.trim()) {
+                        setFeedbackError('Nama toko wajib diisi.');
+                        return;
+                      }
+                      setFeedbackError(null);
+                      setReplaceStep((s) => (s + 1) as 1 | 2 | 3);
+                    }}
+                    className="inline-flex items-center gap-2 px-6 py-3 text-sm font-extrabold rounded-2xl bg-amber-600 hover:bg-amber-700 text-white shadow-md cursor-pointer"
+                  >
+                    <span>Lanjut</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={isSubmittingReplace}
+                    className="inline-flex items-center gap-2 px-6 py-3 text-sm font-extrabold rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>{isSubmittingReplace ? 'Menyimpan...' : 'Ya, Terapkan Penggantian Nota'}</span>
+                  </button>
+                )}
               </div>
             </form>
           </div>
@@ -1165,85 +1340,173 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
       )}
 
       {/* =========================================================================
-          MODAL BATAL NOTA (Metode BATAL: Batalkan Permanen & Lepaskan Tautan Item)
+          KARTU Q/A BATAL NOTA (2 KARTU BESAR: ALASAN TOGGLE -> YA/TIDAK)
       ========================================================================= */}
       {voidingReceipt && (
-        <div className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-950/85 animate-in zoom-in-95 duration-150">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto shadow-inner">
-              <Ban className="w-6 h-6" />
-            </div>
-
-            <div className="text-center space-y-1.5">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                Batalkan Nota Resmi Toko
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-300">
-                Apakah Anda yakin ingin membatalkan nota <b>No. {voidingReceipt.receiptNo}</b> dari <b>{voidingReceipt.storeName}</b>?
-              </p>
-            </div>
-
-            <div className="p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-900 dark:text-rose-200 space-y-1.5">
-              <div className="font-bold flex items-center gap-1">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                <span>Konsekuensi Pembatalan Nota:</span>
+        <div className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-xs">
+          <div className="w-full max-w-2xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-rose-50/80 dark:bg-rose-950/40">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-sm">
+                  <Ban className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      Batalkan Nota Resmi Toko
+                    </h3>
+                    <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-900 dark:bg-rose-900/60 dark:text-rose-200">
+                      {formatRoleLabel(activeRole)}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Kartu {voidStep} dari 2 — No. {voidingReceipt.receiptNo} ({voidingReceipt.storeName})
+                  </p>
+                </div>
               </div>
-              <ul className="list-disc pl-4 space-y-1 text-[11px] text-rose-800 dark:text-rose-300">
-                <li>Nota akan ditandai berstatus <b>BATAL</b> permanen (tidak dapat dipulihkan).</li>
-                <li>Tautan ke <b>{voidingReceipt.linkedMutationsCount} item mutasi barang</b> akan dilepaskan (kembali menjadi <i>NOTA MENYUSUL</i>).</li>
-                <li>Nilai belanja riil nota ini dinolkan dari laporan keuangan.</li>
-              </ul>
+              <button
+                type="button"
+                onClick={() => setVoidingReceipt(null)}
+                className="p-2 rounded-2xl text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            {/* Kotak Error Inline Jika Terjadi Masalah */}
-            {feedbackError && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>{feedbackError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmitVoid} className="space-y-3">
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                  Alasan Pembatalan * (Wajib Jejak Audit)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={voidReason}
-                  onChange={(e) => setVoidReason(e.target.value)}
-                  placeholder="Contoh: Pesanan dibatalkan supplier / Transaksi retur barang total"
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-rose-500"
+            <div className="grid grid-cols-2 gap-2 px-6 pt-4">
+              {([1, 2] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setVoidStep(s)}
+                  className={`h-2.5 rounded-full transition-colors cursor-pointer ${
+                    s <= voidStep ? 'bg-rose-600' : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
                 />
+              ))}
+            </div>
+
+            <form onSubmit={handleSubmitVoid} className="flex flex-1 min-h-0 flex-col">
+              <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                {feedbackError && (
+                  <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-sm font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+                    <span>{feedbackError}</span>
+                  </div>
+                )}
+
+                {voidStep === 1 ? (
+                  <div className="space-y-4">
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Mengapa Nota No. {voidingReceipt.receiptNo} perlu dibatalkan?
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {[
+                        'Transaksi pembelian batal atau retur penuh',
+                        'Nota terunggah dua kali (ganda)',
+                        'Salah proyek atau salah unggah berkas',
+                        'Koreksi hasil pemeriksaan atasan',
+                      ].map((preset) => {
+                        const active = voidPresets.includes(preset);
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              setVoidPresets((prev) =>
+                                prev.includes(preset) ? prev.filter((x) => x !== preset) : [...prev, preset]
+                              )
+                            }
+                            className={`rounded-2xl border-2 p-4 text-left text-sm font-bold transition-all cursor-pointer ${
+                              active
+                                ? 'border-rose-600 bg-rose-50 text-rose-950 dark:bg-rose-950/50 dark:text-rose-100'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            {active ? '✓ ' : '+ '}
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setVoidShowCustom((v) => !v)}
+                      className={`inline-flex items-center gap-2 rounded-xl border-2 px-4 py-2.5 text-sm font-bold cursor-pointer ${
+                        voidShowCustom
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-100'
+                          : 'border-dashed border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <PenLine className="w-4 h-4" />
+                      <span>{voidShowCustom ? 'Sembunyikan Alasan Manual' : 'Tulis Alasan Tambahan'}</span>
+                    </button>
+
+                    {voidShowCustom && (
+                      <input
+                        type="text"
+                        value={voidReason}
+                        onChange={(e) => setVoidReason(e.target.value)}
+                        placeholder="Tulis keterangan tambahan..."
+                        className="w-full px-4 py-3 text-base rounded-2xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Apakah Anda yakin membatalkan Nota No. {voidingReceipt.receiptNo}?
+                    </h4>
+                    <div className="p-5 rounded-2xl bg-rose-50/80 dark:bg-rose-950/40 border-2 border-rose-200 dark:border-rose-900 text-sm text-rose-900 dark:text-rose-200 space-y-2">
+                      <div className="font-extrabold">Dampak Sinkronisasi Otomatis:</div>
+                      <ul className="list-disc pl-5 space-y-1 text-rose-800 dark:text-rose-300">
+                        <li>Nota ditandai berstatus <b>BATAL</b> permanen di jejak audit.</li>
+                        <li>Tautan pada <b>{voidingReceipt.linkedMutationsCount} item mutasi barang</b> dilepaskan (kembali ke <i>Nota Menyusul</i>).</li>
+                        <li>Alasan tercatat: <b>{composedVoidReason}</b>.</li>
+                      </ul>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 pt-2">
+              <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => setVoidingReceipt(null)}
+                  onClick={() => (voidStep === 1 ? setVoidingReceipt(null) : setVoidStep(1))}
                   disabled={isSubmittingVoid}
-                  className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 text-slate-700 dark:text-slate-300 font-bold text-xs transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 text-slate-700 dark:text-slate-200 font-bold text-sm cursor-pointer"
                 >
-                  Kembali
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{voidStep === 1 ? 'Tidak, Tutup' : 'Kembali'}</span>
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingVoid}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-colors shadow-md flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {isSubmittingVoid ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Membatalkan...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Ban className="w-3.5 h-3.5" />
-                      <span>Ya, Batalkan Nota</span>
-                    </>
-                  )}
-                </button>
+
+                {voidStep === 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!composedVoidReason) {
+                        setFeedbackError('Pilih minimal satu alasan pembatalan.');
+                        return;
+                      }
+                      setFeedbackError(null);
+                      setVoidStep(2);
+                    }}
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm shadow-md cursor-pointer"
+                  >
+                    <span>Lanjut Konfirmasi</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={isSubmittingVoid}
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    <Ban className="w-4 h-4" />
+                    <span>{isSubmittingVoid ? 'Membatalkan...' : 'Ya, Batalkan Nota'}</span>
+                  </button>
+                )}
               </div>
             </form>
           </div>

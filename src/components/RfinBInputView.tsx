@@ -82,7 +82,7 @@ export const RfinBInputView: React.FC = () => {
               </div>
               <h1 className="text-xl font-bold text-slate-900 dark:text-white">Aktivasi Kode Undangan (RFIN-B)</h1>
               <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
-                Masukkan kode RFIN-B yang Anda terima dari Company Super Admin (CSA) untuk mengaktifkan Jabatan resmi Anda pada proyek perusahaan.
+                Masukkan kode RFIN-B yang Anda terima dari Admin Utama Perusahaan untuk mengaktifkan Jabatan resmi Anda pada proyek perusahaan.
               </p>
             </div>
           </div>
@@ -122,13 +122,16 @@ export const RfinBInputView: React.FC = () => {
         </div>
       )}
 
-      {/* Form Input Kode */}
-      <form onSubmit={handlePreview} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
+      {/* Kartu Q/A Input Kode */}
+      <form onSubmit={handlePreview} className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
         <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Kode Undangan RFIN-B <span className="text-rose-500">*</span>
-          </label>
-          <div className="mt-1.5 flex gap-2">
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+            Apa kode undangan jabatan (RFIN-B) yang Anda terima?
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            Tempelkan kode undangan dari Admin Perusahaan untuk memeriksa rincian jabatan sebelum diaktifkan.
+          </p>
+          <div className="mt-4 flex flex-col sm:flex-row gap-3">
             <input
               type="text"
               required
@@ -139,19 +142,19 @@ export const RfinBInputView: React.FC = () => {
                 setPreview(null);
               }}
               placeholder="Contoh: RFB-XXXX-XXXX-XXXX"
-              className="flex-1 rounded-lg border border-slate-300 bg-white p-3 font-mono text-sm uppercase dark:border-slate-700 dark:bg-slate-950 tracking-wider"
+              className="flex-1 rounded-2xl border-2 border-slate-300 bg-white p-4 font-mono text-base font-extrabold uppercase dark:border-slate-700 dark:bg-slate-950 tracking-wider"
             />
             <button
               type="submit"
               disabled={busy || !code.trim()}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-600 px-6 py-4 text-sm font-extrabold text-white shadow-md hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              <span>{busy ? 'Memeriksa...' : 'Periksa'}</span>
+              <span>{busy ? 'Memeriksa...' : 'Periksa Kode'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
-          <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-            Kode RFIN-B dikirim ke email Anda oleh CSA dan terikat dengan akun Anda ({user.email}).
+          <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-300 font-medium">
+            Kode RFIN-B dikirim ke akun Anda ({user.email}) oleh Admin Utama Perusahaan.
           </p>
         </div>
       </form>
@@ -202,10 +205,10 @@ export const RfinBInputView: React.FC = () => {
               type="button"
               disabled={busy}
               onClick={handleRedeem}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3.5 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
             >
               <CheckCircle2 className="h-4 w-4" />
-              <span>{busy ? 'Mengaktifkan...' : 'Konfirmasi & Aktifkan Jabatan'}</span>
+              <span>{busy ? 'Mengaktifkan...' : 'Ya, Aktifkan Jabatan Ini'}</span>
             </button>
             <button
               type="button"
@@ -214,9 +217,9 @@ export const RfinBInputView: React.FC = () => {
                 setPreview(null);
                 setCode('');
               }}
-              className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-medium dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="rounded-2xl border border-slate-300 px-5 py-3.5 text-sm font-bold dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              Batal
+              Tidak, Batal
             </button>
           </div>
         </div>

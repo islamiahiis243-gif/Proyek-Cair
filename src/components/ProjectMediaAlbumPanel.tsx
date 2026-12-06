@@ -164,7 +164,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
   const ecosystem = useFeedEcosystemData(!isClientViewer);
   const [channelFilter, setChannelFilter] = useState<'ALL' | ProjectReelChannel>('ALL');
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [qaStep, setQaStep] = useState<1 | 2>(1);
+  const [qaStep, setQaStep] = useState<1 | 2 | 3>(1);
 
   const [stagedPhotos, setStagedPhotos] = useState<StagedBatchPhoto[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -367,6 +367,18 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
     return Array.from(names).filter((n) => !taggedPeople.includes(n)).slice(0, 10);
   }, [assets, dailyReports, taggedPeople]);
 
+  // Saran lokasi kerja dari riwayat aset & laporan harian proyek agar tinggal klik toggle
+  const suggestedAreas = useMemo(() => {
+    const areas = new Set<string>();
+    for (const a of assets) {
+      if (a.area_zona?.trim()) areas.add(a.area_zona.trim());
+    }
+    for (const r of dailyReports) {
+      if (r.location?.trim()) areas.add(r.location.trim());
+    }
+    return Array.from(areas).slice(0, 8);
+  }, [assets, dailyReports]);
+
   const handleAddTaggedPerson = (rawName: string) => {
     const clean = rawName.trim().slice(0, 40);
     if (!clean) return;
@@ -439,7 +451,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
       setTaggedPeople([]);
       setTagInput('');
       setComposerTool('NONE');
-      onNotify('ok', 'Status lapangan berhasil diterbitkan ke Feed Proyek.');
+      onNotify('ok', 'Status lapangan berhasil diterbitkan ke Linimasa Proyek.');
     } else {
       onNotify('err', res.message || 'Gagal menerbitkan status.');
     }
@@ -805,7 +817,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (qaStep < 2) return;
+    if (qaStep < 3) return;
     if (quota.isOverLimit) {
       setUploadError('Kuota penyimpanan paket standar proyek penuh (100 MB). Hapus postingan lama terlebih dahulu.');
       return;
@@ -1365,7 +1377,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
           {(
             [
               { id: 'ALL', label: `Semua (${allVisiblePosts.length})` },
-              { id: 'RESMI', label: `Reel Resmi (${resmiCount})` },
+              { id: 'RESMI', label: `Klip Resmi (${resmiCount})` },
               ...(isClientViewer && koordCount === 0
                 ? []
                 : [{ id: 'KOORDINASI' as const, label: `Koordinasi (${koordCount})` }]),
@@ -2100,86 +2112,94 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         </div>
       )}
 
-      {/* MODAL QA CARDS MULTI-UPLOAD (TANPA BOQ/WBS — OTOMATIS TERTAUT KE LAPORAN HARIAN) */}
+      {/* MODAL KARTU Q/A BESAR MULTI-UNGGAH (3 KARTU INTERAKTIF — OTOMATIS TERTAUT KE LAPORAN HARIAN) */}
       {uploadModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4">
-          <div className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-5 backdrop-blur-xs">
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-indigo-50/70 px-6 py-4 dark:border-slate-800 dark:bg-indigo-950/30">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Buat Postingan Feed & Reel Proyek
+                <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  Terbitkan Dokumentasi Linimasa &amp; Klip Proyek
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Kartu {qaStep} dari 2 —{' '}
-                  {qaStep === 1 ? 'Pilih Banyak Foto / Rekam Video / PDF' : 'Pilih Kanal & Terbitkan'}
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                  Kartu {qaStep} dari 3 —{' '}
+                  {qaStep === 1
+                    ? 'Pilih Foto / Rekam Video / Dokumen PDF'
+                    : qaStep === 2
+                    ? 'Pilih Kanal, Lokasi & Suasana'
+                    : 'Konfirmasi Akhir Ya / Tidak'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={resetUploadModal}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-2xl p-2 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 px-5 pt-3">
-              {[1, 2].map((s) => (
-                <div
+            <div className="grid grid-cols-3 gap-2 px-6 pt-4">
+              {([1, 2, 3] as const).map((s) => (
+                <button
                   key={s}
-                  className={`h-1.5 rounded-full ${
-                    s <= qaStep ? 'bg-blue-600 dark:bg-blue-400' : 'bg-slate-200 dark:bg-slate-800'
+                  type="button"
+                  onClick={() => {
+                    if (s <= qaStep) setQaStep(s);
+                  }}
+                  className={`h-2.5 rounded-full transition-colors cursor-pointer ${
+                    s <= qaStep ? 'bg-indigo-600 dark:bg-indigo-400' : 'bg-slate-200 dark:bg-slate-800'
                   }`}
                 />
               ))}
             </div>
 
             <form onSubmit={handleUploadSubmit} className="flex min-h-0 flex-1 flex-col">
-              <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              <div className="flex-1 space-y-5 overflow-y-auto p-6">
                 {uploadError && (
-                  <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200">
+                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
                     <span>{uploadError}</span>
                   </div>
                 )}
 
                 {qaStep === 1 && (
-                  <div className="space-y-3">
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Media apa yang ingin Anda bagikan di Feed proyek?
+                  <div className="space-y-4">
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Dokumentasi apa yang ingin Anda bagikan di Linimasa proyek?
                     </h4>
 
                     {isRecording ? (
-                      <div className="space-y-3 rounded-2xl border border-rose-300 bg-slate-950 p-3 text-center">
+                      <div className="space-y-3 rounded-2xl border border-rose-300 bg-slate-950 p-4 text-center">
                         <video
                           ref={videoPreviewRef}
                           muted
                           playsInline
-                          className="mx-auto max-h-56 w-full rounded-xl object-cover"
+                          className="mx-auto max-h-64 w-full rounded-xl object-cover"
                         />
-                        <div className="flex items-center justify-between px-1 text-xs font-bold text-white">
+                        <div className="flex items-center justify-between px-1 text-sm font-bold text-white">
                           <span className="inline-flex items-center gap-1.5 text-rose-400">
-                            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
+                            <span className="h-3 w-3 animate-pulse rounded-full bg-rose-500" />
                             Merekam 360p: {recordSec} / {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} dtk
                           </span>
                           <button
                             type="button"
                             onClick={handleStopMicroVideo}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700"
                           >
-                            <Square className="h-3.5 w-3.5 fill-current" />
+                            <Square className="h-4 w-4 fill-current" />
                             <span>Selesai Rekam</span>
                           </button>
                         </div>
                       </div>
                     ) : trimTarget ? (
-                      <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 dark:border-indigo-800/80 dark:bg-indigo-950/30">
+                      <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 dark:border-indigo-800/80 dark:bg-indigo-950/30">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <div className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
-                              Potong Video (Trim — Maks. {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} Detik)
+                            <div className="text-base font-extrabold text-indigo-950 dark:text-indigo-100">
+                              Potong Klip Video (Maks. {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} Detik)
                             </div>
-                            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                            <p className="text-xs text-slate-600 dark:text-slate-400">
                               Video Anda berdurasi <strong>{trimTarget.totalDurationSec} detik</strong>. Pilih bagian terbaik hingga {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} detik untuk dibagikan.
                             </p>
                           </div>
@@ -2189,7 +2209,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                               URL.revokeObjectURL(trimTarget.objectUrl);
                               setTrimTarget(null);
                             }}
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                           >
                             Ganti Video
                           </button>
@@ -2211,12 +2231,11 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                               vid.currentTime = trimStartSec;
                             }
                           }}
-                          className="max-h-52 w-full rounded-xl bg-black"
+                          className="max-h-56 w-full rounded-xl bg-black"
                         />
 
-                        {/* Tombol Pintas Cepat: Awal / Tengah / Akhir */}
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span className="font-semibold text-slate-600 dark:text-slate-400">Cepat:</span>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-bold text-slate-600 dark:text-slate-400">Pintas Cepat:</span>
                           {[
                             {
                               label: `Awal (0:00–${formatSecMmSs(trimLengthSec)})`,
@@ -2243,17 +2262,16 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                   trimVideoRef.current.currentTime = preset.start;
                                 }
                               }}
-                              className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300"
+                              className="rounded-xl border border-indigo-200 bg-white px-3 py-1.5 font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300"
                             >
                               {preset.label}
                             </button>
                           ))}
                         </div>
 
-                        {/* Slider Titik Mulai & Durasi Potongan */}
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div className="rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-900">
-                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                          <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+                            <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
                               <span>Mulai dari Detik</span>
                               <span className="font-mono text-indigo-600 dark:text-indigo-400">
                                 {formatSecMmSs(trimStartSec)} ({trimStartSec} dtk)
@@ -2275,12 +2293,12 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                   trimVideoRef.current.currentTime = nextStart;
                                 }
                               }}
-                              className="mt-1.5 h-1.5 w-full cursor-pointer accent-indigo-600"
+                              className="mt-2 h-2 w-full cursor-pointer accent-indigo-600"
                             />
                           </div>
 
-                          <div className="rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-900">
-                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                          <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+                            <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
                               <span>Durasi Potongan</span>
                               <span className="font-mono text-emerald-600 dark:text-emerald-400">
                                 {trimLengthSec} dtk (maks. {MEDIA_LIMITS.MAX_VIDEO_DURATION_SEC} dtk)
@@ -2298,13 +2316,13 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                 const maxStart = Math.max(0, trimTarget.totalDurationSec - nextLen);
                                 if (trimStartSec > maxStart) setTrimStartSec(maxStart);
                               }}
-                              className="mt-1.5 h-1.5 w-full cursor-pointer accent-emerald-600"
+                              className="mt-2 h-2 w-full cursor-pointer accent-emerald-600"
                             />
                           </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          <span className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300">
                             Rentang terpilih: {formatSecMmSs(trimStartSec)} –{' '}
                             {formatSecMmSs(
                               Math.min(trimTarget.totalDurationSec, trimStartSec + trimLengthSec)
@@ -2314,28 +2332,28 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           <button
                             type="button"
                             onClick={handleConfirmTrimVideo}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                            className="inline-flex items-center gap-2 rounded-2xl bg-indigo-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-indigo-700"
                           >
-                            <Sparkles className="h-3.5 w-3.5" />
-                            <span>Potong & Kompresi ({trimLengthSec} dtk)</span>
+                            <Sparkles className="h-4 w-4" />
+                            <span>Potong &amp; Kompresi ({trimLengthSec} dtk)</span>
                           </button>
                         </div>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 gap-2.5">
-                        <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50/40 p-3.5 hover:bg-blue-50 dark:border-blue-900/60 dark:bg-blue-950/20">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
-                            <ImageIcon className="h-5 w-5" />
+                      <div className="grid grid-cols-1 gap-3">
+                        <label className="flex cursor-pointer items-center gap-4 rounded-2xl border-2 border-blue-200 bg-blue-50/40 p-4 hover:border-blue-400 hover:bg-blue-50 dark:border-blue-900/60 dark:bg-blue-950/20">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
+                            <ImageIcon className="h-6 w-6" />
                           </div>
                           <div className="flex-1">
-                            <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Unggah Banyak Foto Sekaligus (Maks 10 Foto · WebP + Logo Watermark)
+                            <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                              Unggah Banyak Foto Sekaligus (Maks. 10 Foto + Cap Proyek)
                             </div>
-                            <p className="text-[11px] text-slate-500">
-                              Otomatis dikompresi ringan & ditempel logo Proyek Cair + info proyek di pojok bawah.
+                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                              Otomatis dikompresi ringan &amp; ditempel cap identitas proyek di pojok bawah.
                             </p>
                           </div>
-                          <Upload className="h-4 w-4 text-blue-500" />
+                          <Upload className="h-5 w-5 text-blue-500" />
                           <input
                             type="file"
                             accept="image/*"
@@ -2348,35 +2366,35 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                         <button
                           type="button"
                           onClick={handleStartMicroVideo}
-                          className="flex items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 text-left hover:bg-indigo-50 dark:border-indigo-900/60 dark:bg-indigo-950/20"
+                          className="flex items-center gap-4 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 p-4 text-left hover:border-indigo-400 hover:bg-indigo-50 dark:border-indigo-900/60 dark:bg-indigo-950/20 cursor-pointer"
                         >
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
-                            <Video className="h-5 w-5" />
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
+                            <Video className="h-6 w-6" />
                           </div>
                           <div className="flex-1">
-                            <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Rekam Video Mikro Langsung (360p · Maks 10 Detik)
+                            <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                              Rekam Klip Video Langsung (360p · Maks. 10 Detik)
                             </div>
-                            <p className="text-[11px] text-slate-500">
-                              Ukuran sangat hemat (~500 KB) siap tayang di Feed & Reel.
+                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                              Ukuran sangat hemat (~500 KB) siap tayang di Linimasa &amp; Klip Harian.
                             </p>
                           </div>
-                          <ArrowRight className="h-4 w-4 text-indigo-500" />
+                          <ArrowRight className="h-5 w-5 text-indigo-500" />
                         </button>
 
-                        <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/20">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
-                            <Film className="h-5 w-5" />
+                        <label className="flex cursor-pointer items-center gap-4 rounded-2xl border-2 border-emerald-200 bg-emerald-50/40 p-4 hover:border-emerald-400 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
+                            <Film className="h-6 w-6" />
                           </div>
                           <div className="flex-1">
-                            <div className="text-xs font-bold text-slate-900 dark:text-white">
-                              Pilih Video Pendek dari Galeri (MP4 / WebM / MOV · Maks 10 Detik)
+                            <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                              Pilih Video Pendek dari Galeri (Maks. 10 Detik)
                             </div>
-                            <p className="text-[11px] text-slate-500">
-                              Bila &gt; 10 detik bisa langsung dipotong (trim) · otomatis dikompresi 480p di browser.
+                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                              Bila &gt; 10 detik bisa langsung dipotong bagian terbaiknya · otomatis dikompresi 480p.
                             </p>
                           </div>
-                          <Upload className="h-4 w-4 text-emerald-500" />
+                          <Upload className="h-5 w-5 text-emerald-500" />
                           <input
                             type="file"
                             accept="video/mp4,video/webm,video/quicktime,video/*"
@@ -2385,19 +2403,19 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                           />
                         </label>
 
-                        <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-slate-200 p-3.5 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700 dark:bg-rose-900/60 dark:text-rose-300">
-                            <FileText className="h-5 w-5" />
+                        <label className="flex cursor-pointer items-center gap-4 rounded-2xl border-2 border-slate-200 p-4 hover:border-slate-400 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-700 dark:bg-rose-900/60 dark:text-rose-300">
+                            <FileText className="h-6 w-6" />
                           </div>
                           <div className="flex-1">
-                            <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            <div className="text-base font-extrabold text-slate-900 dark:text-white">
                               Unggah Lampiran Dokumen PDF (Maks. 3 MB)
                             </div>
-                            <p className="text-[11px] text-slate-500">
-                              Berita Acara, Izin Kerja (PTW), Hasil Uji Mutu, atau Dokumen Teknis.
+                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                              Berita Acara, Izin Kerja, Hasil Uji Mutu, atau Dokumen Teknis.
                             </p>
                           </div>
-                          <Upload className="h-4 w-4 text-slate-400" />
+                          <Upload className="h-5 w-5 text-slate-400" />
                           <input
                             type="file"
                             accept="application/pdf"
@@ -2411,97 +2429,224 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                 )}
 
                 {qaStep === 2 && (
-                  <div className="space-y-3.5">
-                    {/* Pilihan Kanal */}
+                  <div className="space-y-5">
                     <div>
-                      <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                        Jenis Postingan
-                      </label>
-                      <div className="mt-1.5 grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReelChannel('RESMI');
-                            setShareWithClient(true);
-                          }}
-                          className={`rounded-xl border p-2.5 text-left text-xs transition-all ${
-                            reelChannel === 'RESMI'
-                              ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500 dark:bg-emerald-950/40'
-                              : 'border-slate-200 dark:border-slate-700'
-                          }`}
-                        >
-                          <div className="font-bold text-slate-900 dark:text-white">
-                            Reel Progres Resmi
-                          </div>
-                          <div className="mt-0.5 text-[10px] text-slate-500">
-                            Otomatis terhubung sebagai bukti visual Laporan Harian.
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReelChannel('KOORDINASI');
-                            setShareWithClient(false);
-                          }}
-                          className={`rounded-xl border p-2.5 text-left text-xs transition-all ${
-                            reelChannel === 'KOORDINASI'
-                              ? 'border-sky-500 bg-sky-50/70 ring-1 ring-sky-500 dark:bg-sky-950/40'
-                              : 'border-slate-200 dark:border-slate-700'
-                          }`}
-                        >
-                          <div className="font-bold text-slate-900 dark:text-white">
-                            Koordinasi Harian
-                          </div>
-                          <div className="mt-0.5 text-[10px] text-slate-500">
-                            Update cepat internal tim; bisa dipromosikan ke Resmi.
-                          </div>
-                        </button>
-                      </div>
-
-                      {reelChannel === 'RESMI' && (
-                        <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-[11px] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
-                          {matchingReportForUploadDate ? (
-                            <span>
-                              ✓ Otomatis ditautkan ke <strong>Laporan Harian {matchingReportForUploadDate.report_no}</strong> ({getDirectDailyReportBadge(matchingReportForUploadDate).label}).
-                            </span>
-                          ) : (
-                            <span>
-                              Belum ada Laporan Harian tanggal {mediaDate} — setelah diterbitkan, Anda bisa klik 1 tombol untuk membuat Laporan Harian dari postingan ini.
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {reelChannel === 'KOORDINASI' && (
-                        <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                          <input
-                            type="checkbox"
-                            checked={shareWithClient}
-                            onChange={(e) => setShareWithClient(e.target.checked)}
-                            className="rounded text-sky-600"
-                          />
-                          <span>Tampilkan juga koordinasi ini ke Klien (untuk klarifikasi cepat)</span>
-                        </label>
-                      )}
+                      <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                        Bagaimana kanal, lokasi area, dan keterangan dokumentasi ini?
+                      </h4>
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                        Pilih kanal tujuan dan klik saran area/suasana di bawah agar tidak perlu ketik panjang.
+                      </p>
                     </div>
 
-                    {/* Pratinjau Batch Foto */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReelChannel('RESMI');
+                          setShareWithClient(true);
+                        }}
+                        className={`rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                          reelChannel === 'RESMI'
+                            ? 'border-emerald-600 bg-emerald-50/80 dark:border-emerald-400 dark:bg-emerald-950/40'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                          Klip Progres Resmi
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                          Otomatis terhubung sebagai bukti visual Laporan Harian.
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReelChannel('KOORDINASI');
+                          setShareWithClient(false);
+                        }}
+                        className={`rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                          reelChannel === 'KOORDINASI'
+                            ? 'border-sky-600 bg-sky-50/80 dark:border-sky-400 dark:bg-sky-950/40'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                          Koordinasi Harian
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                          Pembaruan cepat internal tim; bisa diresmikan kapan saja.
+                        </div>
+                      </button>
+                    </div>
+
+                    {reelChannel === 'RESMI' && (
+                      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                        {matchingReportForUploadDate ? (
+                          <span>
+                            ✓ Otomatis ditautkan ke <strong>Laporan Harian {matchingReportForUploadDate.report_no}</strong> ({getDirectDailyReportBadge(matchingReportForUploadDate).label}).
+                          </span>
+                        ) : (
+                          <span>
+                            Belum ada Laporan Harian tanggal {mediaDate} — setelah diterbitkan, Anda bisa klik 1 tombol untuk membuat Laporan Harian dari dokumentasi ini.
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {reelChannel === 'KOORDINASI' && (
+                      <button
+                        type="button"
+                        onClick={() => setShareWithClient((v) => !v)}
+                        className={`w-full rounded-2xl border-2 px-4 py-3 text-left text-sm font-bold transition-all cursor-pointer ${
+                          shareWithClient
+                            ? 'border-sky-600 bg-sky-50 text-sky-900 dark:bg-sky-950/40 dark:text-sky-100'
+                            : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {shareWithClient ? '✓ ' : '○ '}Tampilkan juga koordinasi ini ke Klien (untuk klarifikasi cepat)
+                      </button>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                          Tanggal Dokumentasi
+                        </label>
+                        <input
+                          type="date"
+                          value={mediaDate}
+                          onChange={(e) => setMediaDate(e.target.value)}
+                          className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-semibold dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                          Area / Lokasi Kerja (Tercetak di Cap Proyek)
+                        </label>
+                        <input
+                          type="text"
+                          value={areaZona}
+                          onChange={(e) => setAreaZona(e.target.value)}
+                          placeholder="Mis. Pondasi Kantor UDU"
+                          className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-semibold dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                        {suggestedAreas.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {suggestedAreas.map((ar) => {
+                              const active = areaZona === ar;
+                              return (
+                                <button
+                                  key={ar}
+                                  type="button"
+                                  onClick={() => setAreaZona(active ? '' : ar)}
+                                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                                    active
+                                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {ar}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                        Keterangan Singkat Dokumentasi
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={caption}
+                        onChange={(e) => setCaption(e.target.value)}
+                        placeholder="Ceritakan progres lapangan hari ini..."
+                        className="mt-1.5 w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-slate-200">
+                        Suasana / Kegiatan (Klik untuk Toggle — Opsional):
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {FEELING_ACTIVITY_OPTIONS.slice(0, 8).map((opt) => {
+                          const active = feelingActivity === opt.displayText;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setFeelingActivity(active ? '' : opt.displayText)}
+                              className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                                active
+                                  ? 'border-amber-500 bg-amber-500 text-white'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              }`}
+                            >
+                              {opt.emoji} {opt.prefix === 'sedang' ? `Sedang ${opt.label}` : `Merasa ${opt.label}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-slate-200">
+                        Bersama Tim / Rekan (Klik untuk Toggle — Opsional):
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[...taggedPeople, ...suggestedPeople].slice(0, 10).map((person) => {
+                          const active = taggedPeople.includes(person);
+                          return (
+                            <button
+                              key={person}
+                              type="button"
+                              onClick={() =>
+                                setTaggedPeople((prev) =>
+                                  prev.includes(person) ? prev.filter((p) => p !== person) : [...prev, person]
+                                )
+                              }
+                              className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                                active
+                                  ? 'border-blue-600 bg-blue-600 text-white'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              }`}
+                            >
+                              {active ? '✓ ' : '+ '}
+                              {person}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {qaStep === 3 && (
+                  <div className="space-y-4">
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Apakah dokumentasi lapangan ini siap diterbitkan?
+                    </h4>
+
                     {stagedPhotos.length > 0 && (
-                      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                          <span className="inline-flex items-center gap-1">
-                            <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-                            {stagedPhotos.length} Foto (1 Postingan Kolase · WebP + Logo Proyek Cair)
+                      <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+                        <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Sparkles className="h-4 w-4 text-blue-500" />
+                            {stagedPhotos.length} Foto Siap Terbit (Otomatis Diberi Cap Proyek)
                           </span>
                           <span className="text-slate-500">
                             {formatBytesCompact(stagedPhotos.reduce((s, p) => s + p.rawBytes, 0))}
                           </span>
                         </div>
-                        <div className="grid max-h-36 grid-cols-3 gap-2 overflow-y-auto">
+                        <div className="grid max-h-40 grid-cols-3 gap-2 overflow-y-auto">
                           {stagedPhotos.map((ph, idx) => (
                             <div
                               key={ph.id}
-                              className="relative h-20 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700"
+                              className="relative h-24 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700"
                             >
                               <img src={ph.previewUrl} alt={ph.file.name} className="h-full w-full object-cover" />
                               {stagedPhotos.length > 1 && (
@@ -2510,7 +2655,7 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                                   onClick={() => setStagedPhotos((prev) => prev.filter((_, i) => i !== idx))}
                                   className="absolute right-1 top-1 rounded bg-rose-600/90 p-0.5 text-white"
                                 >
-                                  <X className="h-3 w-3" />
+                                  <X className="h-3.5 w-3.5" />
                                 </button>
                               )}
                             </div>
@@ -2520,158 +2665,49 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                     )}
 
                     {videoCompressing && selectedType === 'VIDEO' && (
-                      <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 dark:border-indigo-800 dark:bg-indigo-950/40">
-                        <div className="flex items-center justify-between text-xs font-bold text-indigo-800 dark:text-indigo-200">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Sparkles className="h-3.5 w-3.5 animate-pulse" />
-                            Mengompresi video ke 480p agar hemat kuota...
-                          </span>
+                      <div className="space-y-2 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-800 dark:bg-indigo-950/40">
+                        <div className="flex items-center justify-between text-sm font-bold text-indigo-800 dark:text-indigo-200">
+                          <span>Mengompresi video ke 480p agar hemat kuota...</span>
                           <span className="font-mono">{videoCompressPct}%</span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-indigo-200/70 dark:bg-indigo-900/70">
-                          <div
-                            className="h-full rounded-full bg-indigo-600 transition-all duration-200 dark:bg-indigo-400"
-                            style={{ width: `${Math.max(5, videoCompressPct)}%` }}
-                          />
-                        </div>
-                        <p className="text-[10px] text-indigo-700/80 dark:text-indigo-300/80">
-                          Proses berjalan di perangkat Anda secara real-time (~sesuai durasi klip). Mohon tunggu sebentar.
-                        </p>
                       </div>
                     )}
 
                     {previewUrl && selectedType === 'VIDEO' && !videoCompressing && (
-                      <div className="space-y-1.5">
-                        <video src={previewUrl} controls playsInline className="max-h-40 w-full rounded-xl bg-black" />
+                      <div className="space-y-2">
+                        <video src={previewUrl} controls playsInline className="max-h-48 w-full rounded-2xl bg-black" />
                         {videoCompressionNote && (
-                          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                             ✓ {videoCompressionNote}
                           </div>
                         )}
                       </div>
                     )}
+
                     {selectedFile && selectedType === 'PDF' && (
-                      <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60">
-                        <FileText className="h-6 w-6 text-rose-500" />
-                        <div className="min-w-0 flex-1 text-xs">
-                          <div className="truncate font-bold text-slate-900 dark:text-white">
-                            {selectedFile.name}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {formatBytesCompact(selectedFile.size)}
-                          </div>
+                      <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                        <FileText className="h-7 w-7 text-rose-500" />
+                        <div className="min-w-0 flex-1 text-sm">
+                          <div className="truncate font-bold text-slate-900 dark:text-white">{selectedFile.name}</div>
+                          <div className="text-xs text-slate-500">{formatBytesCompact(selectedFile.size)}</div>
                         </div>
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Tanggal Dokumentasi
-                        </label>
-                        <input
-                          type="date"
-                          value={mediaDate}
-                          onChange={(e) => setMediaDate(e.target.value)}
-                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                        />
+                    <div className="rounded-2xl border-2 border-indigo-200 bg-indigo-50/50 p-4 space-y-1.5 text-sm dark:border-indigo-800 dark:bg-indigo-950/20">
+                      <div className="font-extrabold text-slate-900 dark:text-white">
+                        Kanal: {reelChannel === 'RESMI' ? 'Klip Progres Resmi (Tautan Laporan Harian)' : 'Koordinasi Harian'}
                       </div>
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Area / Lokasi (Tercetak di Watermark)
-                        </label>
-                        <input
-                          type="text"
-                          value={areaZona}
-                          onChange={(e) => setAreaZona(e.target.value)}
-                          placeholder="Mis. Pondasi Kontainer Kiri"
-                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                        />
+                      <div className="text-slate-700 dark:text-slate-300">
+                        Tanggal: {mediaDate} · Area: {areaZona.trim() || 'Umum Proyek'}
                       </div>
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Cerita / Keterangan Postingan
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={caption}
-                        onChange={(e) => setCaption(e.target.value)}
-                        placeholder="Ceritakan progres lapangan hari ini..."
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      />
-                    </div>
-
-                    {/* Merasa... & Bersama... di Modal Unggah */}
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Merasa / Sedang... (Opsional)
-                        </label>
-                        <select
-                          value={feelingActivity}
-                          onChange={(e) => setFeelingActivity(e.target.value)}
-                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                        >
-                          <option value="">— Tanpa suasana —</option>
-                          {FEELING_ACTIVITY_OPTIONS.map((opt) => (
-                            <option key={opt.id} value={opt.displayText}>
-                              {opt.emoji} {opt.prefix === 'sedang' ? `Sedang ${opt.label}` : `Merasa ${opt.label}`}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          Bersama... (Tandai Rekan)
-                        </label>
-                        <div className="mt-1 flex items-center gap-1">
-                          <input
-                            type="text"
-                            value={tagInput}
-                            onChange={(e) => setTagInput(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleAddTaggedPerson(tagInput);
-                              }
-                            }}
-                            placeholder="Nama rekan lalu Enter..."
-                            className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleAddTaggedPerson(tagInput)}
-                            disabled={!tagInput.trim()}
-                            className="rounded-xl bg-blue-600 px-2.5 py-2 text-xs font-bold text-white disabled:opacity-40"
-                          >
-                            +
-                          </button>
-                        </div>
-                        {taggedPeople.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1">
-                            {taggedPeople.map((person) => (
-                              <span
-                                key={person}
-                                className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
-                              >
-                                {person}
-                                <button
-                                  type="button"
-                                  onClick={() => setTaggedPeople((prev) => prev.filter((p) => p !== person))}
-                                >
-                                  <X className="h-2.5 w-2.5" />
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                      {caption.trim() && (
+                        <div className="text-slate-700 dark:text-slate-300">Keterangan: &ldquo;{caption.trim()}&rdquo;</div>
+                      )}
                     </div>
 
                     {uploadProgressText && (
-                      <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+                      <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
                         {uploadProgressText}
                       </div>
                     )}
@@ -2679,31 +2715,42 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/70 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-900">
                 <button
                   type="button"
                   disabled={uploading}
-                  onClick={() => (qaStep === 1 ? resetUploadModal() : setQaStep(1))}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  onClick={() => (qaStep === 1 ? resetUploadModal() : setQaStep((s) => (s - 1) as 1 | 2 | 3))}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  {qaStep === 2 && <ArrowLeft className="h-3.5 w-3.5" />}
-                  <span>{qaStep === 1 ? 'Tutup' : 'Ganti Berkas'}</span>
+                  {qaStep > 1 && <ArrowLeft className="h-4 w-4" />}
+                  <span>{qaStep === 1 ? 'Tidak, Tutup' : 'Kembali'}</span>
                 </button>
                 {qaStep === 2 && (
                   <button
+                    type="button"
+                    disabled={videoCompressing}
+                    onClick={() => setQaStep(3)}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-indigo-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <span>Lanjut Konfirmasi</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                )}
+                {qaStep === 3 && (
+                  <button
                     type="submit"
                     disabled={uploading || videoCompressing || (selectedType === 'VIDEO' && !selectedFile)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                   >
-                    <Upload className="h-3.5 w-3.5" />
+                    <Upload className="h-4 w-4" />
                     <span>
                       {videoCompressing
                         ? `Mengompresi (${videoCompressPct}%)...`
                         : uploading
                         ? 'Menerbitkan...'
                         : stagedPhotos.length > 1
-                        ? `Terbitkan ${stagedPhotos.length} Foto`
-                        : 'Terbitkan Postingan'}
+                        ? `Ya, Terbitkan ${stagedPhotos.length} Foto`
+                        : 'Ya, Terbitkan Dokumentasi'}
                     </span>
                   </button>
                 )}
@@ -2713,32 +2760,32 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
         </div>
       )}
 
-      {/* Modal Konfirmasi Hapus Postingan */}
+      {/* Modal Konfirmasi Hapus Dokumentasi (Ukuran Besar) */}
       {deleteTargetPost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-              Hapus Postingan dari Feed?
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+              Apakah Anda yakin ingin menghapus dokumentasi ini dari Linimasa?
             </h4>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Postingan ini ({deleteTargetPost.items.length} media) akan dihapus permanen dari Feed proyek untuk menghemat kuota penyimpanan.
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              Sebanyak <strong>{deleteTargetPost.items.length} berkas media</strong> pada kiriman ini akan dihapus permanen untuk menghemat kapasitas penyimpanan proyek.
             </p>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-6 flex justify-end gap-3">
               <button
                 type="button"
                 disabled={deleting}
                 onClick={() => setDeleteTargetPost(null)}
-                className="rounded-xl border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                className="rounded-2xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
               >
-                Batal
+                Tidak, Simpan Saja
               </button>
               <button
                 type="button"
                 disabled={deleting}
                 onClick={handleConfirmDeletePost}
-                className="rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                className="rounded-2xl bg-rose-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
               >
-                {deleting ? 'Menghapus...' : 'Ya, Hapus'}
+                {deleting ? 'Menghapus...' : 'Ya, Hapus Dokumentasi'}
               </button>
             </div>
           </div>

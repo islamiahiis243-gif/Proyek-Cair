@@ -84,6 +84,7 @@ import {
 import { getReceiptSignedUrl } from '../lib/receiptStorage';
 import { uploadProjectMediaFile } from '../lib/projectMediaEngine';
 import { generateDailyProgressPDF } from '../lib/dailyProgressPdf';
+import { formatRoleLabel } from '../lib/formatters';
 import {
   buildAutoDailyReportFromSchedule,
   buildWbsScheduleStepTicks,
@@ -1193,7 +1194,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
       await onAutoSyncSchedule(
         itemsToSync,
         correctionAccess.isHigherCorrection
-          ? correctionNote.trim() || `Dikoreksi oleh ${activeRole}`
+          ? correctionNote.trim() || `Dikoreksi oleh ${formatRoleLabel(activeRole)}`
           : undefined
       );
     }
@@ -1273,7 +1274,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                       ? `Tinjauan ${clientLabel}`
                       : 'Rincian Laporan'
                     : correctionAccess.isHigherCorrection
-                    ? `Koreksi ${activeRole}`
+                    ? `Koreksi ${formatRoleLabel(activeRole)}`
                     : `Kartu ${step} / ${TOTAL_STEPS}`}
                 </span>
                 <h2 className="text-base font-extrabold text-slate-900 sm:text-lg dark:text-white">
@@ -2767,13 +2768,13 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
               {!readOnly && correctionAccess.isHigherCorrection && (
                 <div className="rounded-2xl border border-indigo-300 bg-indigo-50/60 p-4 dark:border-indigo-800 dark:bg-indigo-950/30">
                   <label className="mb-1.5 block text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-200">
-                    Catatan Koreksi {activeRole} (mengunci perubahan dari jabatan di bawah Anda):
+                    Catatan Koreksi {formatRoleLabel(activeRole)} (mengunci perubahan dari jabatan di bawah Anda):
                   </label>
                   <input
                     type="text"
                     value={correctionNote}
                     onChange={(e) => setCorrectionNote(e.target.value)}
-                    placeholder={`Contoh: Penyesuaian capaian fisik lapangan hasil pemeriksaan ${activeRole}...`}
+                    placeholder={`Contoh: Penyesuaian capaian fisik lapangan hasil pemeriksaan ${formatRoleLabel(activeRole)}...`}
                     className="w-full rounded-xl border border-indigo-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm dark:border-indigo-700 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
@@ -3090,7 +3091,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
               <CheckCircle2 className="h-4 w-4" />
               <span>
                 {correctionAccess.isHigherCorrection
-                  ? `Simpan Koreksi ${activeRole}`
+                  ? `Simpan Koreksi ${formatRoleLabel(activeRole)}`
                   : activeEditingReport
                   ? 'Simpan Pembaruan Laporan'
                   : 'Terbitkan Laporan'}

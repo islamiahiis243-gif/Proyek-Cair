@@ -45,6 +45,7 @@ import {
   filterDocumentsForPov,
 } from '../lib/projectReportEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
+import { formatRoleLabel } from '../lib/formatters';
 import { buildPoModuleContribution } from '../lib/procurementEngine';
 import { DocumentAudiencePov, MutasiKas } from '../types';
 import { ExportSettingsModal, ExportSettingsConfig } from './ExportSettingsModal';
@@ -683,7 +684,7 @@ export const ReportsView: React.FC = () => {
               <BadgeCheck className="w-3.5 h-3.5 text-blue-500 shrink-0" />
               <span className="font-bold">{user.name}</span>
               <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-extrabold">
-                {activeRole === 'Viewer/Pengamat' ? 'Pengamat' : activeRole}
+                {formatRoleLabel(activeRole)}
               </span>
             </div>
 
@@ -1157,28 +1158,34 @@ export const ReportsView: React.FC = () => {
 
                 <div>
                   <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                    Urutan Baris Dokumen:
+                    Urutan Baris Dokumen (Toggle):
                   </span>
-                  <div className="relative">
-                    <ArrowUpDown className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                    <select
-                      value={sortOrder}
-                      onChange={(e) => setSortOrder(e.target.value as any)}
-                      className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
-                    >
-                      <option value="DATE_DESC">Tanggal: Terbaru ke Terlama</option>
-                      <option value="DATE_ASC">Tanggal: Terlama ke Terbaru</option>
-                      <option value="AMOUNT_DESC">
-                        {reportType === 'stock' || reportType === 'warehouse'
-                          ? 'Volume: Terbanyak ke Sedikit'
-                          : 'Nominal: Terbesar ke Terkecil'}
-                      </option>
-                      <option value="AMOUNT_ASC">
-                        {reportType === 'stock' || reportType === 'warehouse'
-                          ? 'Volume: Sedikit ke Terbanyak'
-                          : 'Nominal: Terkecil ke Terbesar'}
-                      </option>
-                    </select>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { id: 'DATE_DESC', label: 'Terbaru' },
+                      { id: 'DATE_ASC', label: 'Terlama' },
+                      {
+                        id: 'AMOUNT_DESC',
+                        label: reportType === 'stock' || reportType === 'warehouse' ? 'Vol. Terbanyak' : 'Rp Terbesar',
+                      },
+                      {
+                        id: 'AMOUNT_ASC',
+                        label: reportType === 'stock' || reportType === 'warehouse' ? 'Vol. Sedikit' : 'Rp Terkecil',
+                      },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSortOrder(opt.id as any)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                          sortOrder === opt.id
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>

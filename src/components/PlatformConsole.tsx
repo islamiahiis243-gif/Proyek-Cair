@@ -348,9 +348,9 @@ Platform Super Admin (PSA) - Proyek Cair`;
   // ─── Tab nav ────────────────────────────────────────────────────────────────
   const tabs: { id: typeof tab; label: string; badge?: number }[] = [
     { id: 'permohonan', label: 'Permohonan RFIN-A', badge: jmlPending },
-    { id: 'tenant',     label: 'Tenant & Kursi Admin' },
+    { id: 'tenant',     label: 'Perusahaan & Kursi Admin' },
     { id: 'profil',     label: 'Perubahan Profil' },
-    { id: 'role',       label: 'Role & Permission' },
+    { id: 'role',       label: 'Jabatan & Wewenang' },
     { id: 'audit',      label: 'Jejak Aktivitas' },
   ];
 
@@ -375,11 +375,11 @@ Platform Super Admin (PSA) - Proyek Cair`;
               </button>
               <span className="text-slate-300 dark:text-slate-700">/</span>
               <span className="text-xs font-extrabold text-blue-600 dark:text-blue-400">
-                Platform Console
+                Konsol Platform
               </span>
             </div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Platform Console</h1>
-            <p className="text-xs text-slate-500">Control plane global · PSA only</p>
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Konsol Pengelola Platform</h1>
+            <p className="text-xs text-slate-500">Pusat kendali utama platform · Khusus Admin Platform</p>
           </div>
         </div>
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4 shrink-0">
@@ -425,7 +425,7 @@ Platform Super Admin (PSA) - Proyek Cair`;
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <KartuStat label="Menunggu peninjauan" nilai={jmlPending} icon={Clock3}
             warna="bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300" />
-          <KartuStat label="Tenant terdaftar" nilai={data.companies.length} icon={Building2}
+          <KartuStat label="Perusahaan terdaftar" nilai={data.companies.length} icon={Building2}
             warna="bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300" />
           <KartuStat label="Kursi admin belum diklaim" nilai={jmlKlaimPending} icon={Users}
             warna="bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300" />
@@ -467,29 +467,40 @@ Platform Super Admin (PSA) - Proyek Cair`;
                   Daftar Permohonan Registrasi Perusahaan
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  Penerimaan memulai provisioning Company + Workspace + Kursi CSA. Tolak untuk mencegah pembuatan tenant.
+                  Penerimaan memulai penyediaan Perusahaan, Ruang Kerja, dan Kursi Admin Utama Perusahaan.
                 </p>
               </div>
 
-              {/* Filter & cari */}
-              <div className="flex flex-col gap-2 border-b border-slate-100 p-4 sm:flex-row dark:border-slate-800">
+              <div className="flex flex-col gap-2.5 border-b border-slate-100 p-4 sm:flex-row sm:items-center dark:border-slate-800">
                 <div className="relative flex-1">
                   <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     value={cari} onChange={e => setCari(e.target.value)}
-                    placeholder="Cari nama perusahaan, email, atau ID…"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                    placeholder="Cari nama perusahaan, email, atau kode…"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
-                <select
-                  value={filter} onChange={e => setFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-                >
-                  <option value="PENDING">Menunggu peninjauan</option>
-                  <option value="ACCEPTED">Diterima</option>
-                  <option value="REJECTED">Ditolak</option>
-                  <option value="ALL">Semua status</option>
-                </select>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'PENDING', label: 'Menunggu' },
+                    { id: 'ACCEPTED', label: 'Diterima' },
+                    { id: 'REJECTED', label: 'Ditolak' },
+                    { id: 'ALL', label: 'Semua' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                        filter === f.id
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Tabel permohonan */}
@@ -533,7 +544,7 @@ Platform Super Admin (PSA) - Proyek Cair`;
               <div className="border-b border-slate-100 p-5 dark:border-slate-800">
                 <h2 className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
                   <Building2 className="h-4 w-4 text-blue-600" />
-                  Tenant Terdaftar & Kursi Company Super Admin
+                  Perusahaan Terdaftar &amp; Kursi Admin Utama Perusahaan
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
                   Terbitkan RFIN-A ke calon CSA yang belum klaim kursinya.
@@ -658,23 +669,43 @@ Platform Super Admin (PSA) - Proyek Cair`;
               <div className="border-b border-slate-100 p-5 dark:border-slate-800">
                 <h2 className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
                   <ShieldCheck className="h-4 w-4 text-blue-600" />
-                  Katalog Role & Mapping Permission
+                  Katalog Jabatan &amp; Pemetaan Wewenang
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  PSA menetapkan bundle permission per role. Perubahan langsung memengaruhi effective access semua anggota dengan role tersebut.
+                  Admin Platform menetapkan paket wewenang per jabatan. Perubahan langsung berlaku pada akses aktif seluruh anggota dengan jabatan tersebut.
                 </p>
               </div>
-              <div className="border-b border-slate-100 p-4 dark:border-slate-800">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Alasan perubahan mapping (wajib, minimal 8 karakter)
-                  <input
-                    value={alasanMapping}
-                    onChange={e => setAlasanMapping(e.target.value)}
-                    minLength={8} maxLength={500}
-                    placeholder="Dasar kebijakan perubahan mapping role-permission…"
-                    className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-                  />
-                </label>
+              <div className="border-b border-slate-100 p-4 dark:border-slate-800 space-y-2">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Pilih Alasan Perubahan Wewenang (Klik Toggle atau Ketik):
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Penyesuaian kebijakan tata kelola operasional proyek',
+                    'Penyelarasan hak pengesahan dokumen berjenjang',
+                    'Pembatasan keamanan akses data keuangan',
+                  ].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setAlasanMapping(alasanMapping === chip ? '' : chip)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        alasanMapping === chip
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  value={alasanMapping}
+                  onChange={e => setAlasanMapping(e.target.value)}
+                  minLength={8} maxLength={500}
+                  placeholder="Dasar kebijakan perubahan pemetaan jabatan dan wewenang…"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {roles.map(role => {
@@ -687,7 +718,7 @@ Platform Super Admin (PSA) - Proyek Cair`;
                       <summary className="flex cursor-pointer list-none items-center justify-between">
                         <div>
                           <span className="font-semibold text-slate-900 dark:text-white">{role.display_name}</span>
-                          <span className="ml-2 text-xs text-slate-500">{role.role_code} · {jmlAktif} permission aktif</span>
+                          <span className="ml-2 text-xs text-slate-500">{role.role_code} · {jmlAktif} wewenang aktif</span>
                           <p className="mt-0.5 text-xs text-slate-400">{role.description}</p>
                         </div>
                         <ChevronRight className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-90" />
@@ -714,7 +745,7 @@ Platform Super Admin (PSA) - Proyek Cair`;
                                       <b className="text-slate-900 dark:text-white">{p.display_name}</b>
                                       <span className="mt-0.5 block text-slate-500">{p.description}</span>
                                       {p.requires_authority_check && (
-                                        <span className="mt-1 block text-amber-600 dark:text-amber-400">⚠ Memerlukan Authority</span>
+                                        <span className="mt-1 block text-amber-600 dark:text-amber-400">⚠ Memerlukan Wewenang Khusus</span>
                                       )}
                                     </span>
                                   </label>
@@ -729,8 +760,8 @@ Platform Super Admin (PSA) - Proyek Cair`;
                 })}
               </div>
               <p className="border-t border-slate-100 p-4 text-xs text-amber-600 dark:border-slate-800 dark:text-amber-400">
-                ⚠ Tidak ada bundle default yang ditebak otomatis. Role hanya menghasilkan akses setelah mapping disahkan di sini.
-                Permission berlabel "Memerlukan Authority" tetap memerlukan verifikasi konteks, project scope, dan state workflow.
+                ⚠ Tidak ada paket bawaan yang ditebak otomatis. Jabatan hanya menghasilkan akses setelah pemetaan disahkan di sini.
+                Wewenang berlabel &ldquo;Memerlukan Wewenang Khusus&rdquo; tetap memerlukan verifikasi konteks proyek dan tahap alur pengesahan.
               </p>
             </div>
           )}
@@ -813,7 +844,7 @@ Platform Super Admin (PSA) - Proyek Cair`;
       {kodeTerbit && (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 p-4 sm:items-center">
           <div className="w-full max-w-lg rounded-2xl border border-amber-200 bg-white p-6 shadow-2xl dark:border-amber-800 dark:bg-slate-900">
-            <p className="text-xs font-semibold uppercase tracking-widest text-amber-600 dark:text-amber-400">Credential rahasia · tampil satu kali</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-amber-600 dark:text-amber-400">Kunci rahasia · tampil satu kali</p>
             <h2 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">RFIN-A Diterbitkan</h2>
             <div className="mt-2 space-y-0.5 text-sm text-slate-700 dark:text-slate-300">
               <p>Perusahaan: <b>{namaTerbit}</b></p>
@@ -874,64 +905,90 @@ Platform Super Admin (PSA) - Proyek Cair`;
 
       {/* ── Modal: Review Permohonan ─────────────────────────────────────── */}
       {terpilih && (
-        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-5">
-          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:rounded-2xl sm:p-7">
+        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/75 backdrop-blur-xs p-0 sm:items-center sm:p-5">
+          <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:rounded-3xl sm:p-8 space-y-5">
             <div className="flex items-start justify-between">
               <div>
-                <p className="text-xs uppercase tracking-widest text-blue-600 dark:text-blue-400">Peninjauan Permohonan</p>
-                <h2 className="mt-1 text-lg font-bold text-slate-900 dark:text-white">{terpilih.legal_name}</h2>
+                <p className="text-xs font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400">Peninjauan Permohonan Pendaftaran</p>
+                <h2 className="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">{terpilih.legal_name}</h2>
               </div>
               <button disabled={busy} onClick={() => setTerpilih(null)} aria-label="Tutup">
-                <XCircle className="h-5 w-5 text-slate-400 hover:text-slate-600" />
+                <XCircle className="h-6 w-6 text-slate-400 hover:text-slate-600" />
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
-                ['Nama Legal', terpilih.legal_name],
-                ['NPWP Masked', `•••• •••• •••• ${terpilih.npwp_last4}`],
-                ['Calon CSA', terpilih.super_admin_email],
-                ['Tanggal Ajukan', tgl(terpilih.created_at)],
+                ['Nama Legal Perusahaan', terpilih.legal_name],
+                ['NPWP Tersamar', `•••• •••• •••• ${terpilih.npwp_last4}`],
+                ['Calon Admin Perusahaan', terpilih.super_admin_email],
+                ['Tanggal Pengajuan', tgl(terpilih.created_at)],
               ].map(([k, v]) => (
-                <div key={k} className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950">
-                  <p className="text-[11px] text-slate-400">{k}</p>
-                  <p className="mt-0.5 break-all text-sm font-semibold text-slate-900 dark:text-white">{v}</p>
+                <div key={k} className="rounded-2xl bg-slate-50 p-3.5 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800">
+                  <p className="text-xs text-slate-500">{k}</p>
+                  <p className="mt-0.5 break-all text-sm font-bold text-slate-900 dark:text-white">{v}</p>
                 </div>
               ))}
             </div>
 
             {terpilih.notes && (
-              <div className="mt-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-950">
-                <p className="text-[11px] text-slate-400">Catatan dari pemohon</p>
-                <p className="mt-0.5 text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">{terpilih.notes}</p>
+              <div className="rounded-2xl bg-slate-50 p-4 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800">
+                <p className="text-xs font-bold text-slate-500">Catatan dari Pemohon</p>
+                <p className="mt-1 text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">{terpilih.notes}</p>
               </div>
             )}
 
-            <label className="mt-4 block text-sm font-semibold text-slate-700 dark:text-slate-300">
-              Alasan keputusan <span className="text-rose-500">*</span> (minimal 10 karakter)
+            <div className="space-y-2.5">
+              <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                Apa dasar keputusan atas permohonan ini? <span className="text-rose-500">*</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  'Identitas badan usaha dan NPWP 16 digit telah diverifikasi sesuai.',
+                  'Permohonan disetujui untuk pembukaan ruang kerja perusahaan baru.',
+                  'Data legalitas atau email pengelola belum lengkap, mohon ajukan ulang.',
+                  'Terdeteksi pengajuan ganda untuk badan usaha yang sama.',
+                ].map((preset) => {
+                  const active = alasanReview === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setAlasanReview(active ? '' : preset)}
+                      className={`rounded-2xl border-2 px-3.5 py-2 text-left text-xs font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'border-blue-600 bg-blue-50 text-blue-950 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-100'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {active ? '✓ ' : '+ '}
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
               <textarea
                 value={alasanReview}
                 onChange={e => setAlasanReview(e.target.value)}
-                maxLength={2000} rows={3}
-                placeholder="Catatan yang akan tersimpan di audit trail…"
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                maxLength={2000} rows={2}
+                placeholder="Atau ketik catatan keputusan yang akan tersimpan di jejak audit…"
+                className="w-full rounded-2xl border-2 border-slate-200 bg-slate-50 p-3.5 text-sm font-medium dark:border-slate-700 dark:bg-slate-950"
               />
-            </label>
+            </div>
 
-            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-              Penerimaan secara otomatis membuat <b>Company</b>, <b>Company Workspace</b>, dan satu <b>Kursi CSA (UNCLAIMED)</b>.
-              Tenant belum aktif operasional sebelum kursi diklaim melalui kode RFIN-A.
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              Penerimaan secara otomatis menyiapkan <b>Perusahaan</b>, <b>Ruang Kerja Perusahaan</b>, dan satu <b>Kursi Admin Utama (Belum Diklaim)</b>.
             </div>
 
             {terpilih.status === 'PENDING' && (
-              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end pt-2">
                 <button disabled={busy} onClick={() => void putuskan('REJECTED')}
-                  className="rounded-lg border border-rose-300 px-4 py-2.5 text-sm text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-800 dark:text-rose-300">
-                  Tolak Permohonan
+                  className="rounded-2xl border-2 border-rose-300 px-5 py-3 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-800 dark:text-rose-300 cursor-pointer">
+                  Tidak, Tolak Permohonan
                 </button>
                 <button disabled={busy} onClick={() => void putuskan('ACCEPTED')}
-                  className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
-                  {busy ? 'Menyimpan…' : 'Terima & Siapkan Klaim'}
+                  className="rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 cursor-pointer">
+                  {busy ? 'Menyimpan…' : 'Ya, Terima & Siapkan Klaim'}
                 </button>
               </div>
             )}

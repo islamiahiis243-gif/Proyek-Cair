@@ -48,7 +48,7 @@ import {
   validateCashWizardStep,
 } from '../lib/cashflowEngine';
 import { buildOccurredAtIso, formatIndonesianDate } from '../lib/stockMutationEngine';
-import { formatRupiah } from '../lib/formatters';
+import { formatRoleLabel, formatRupiah } from '../lib/formatters';
 import { fetchSupplierStores, saveSupplierStore, uploadReceiptFile } from '../lib/receiptStorage';
 
 interface CashMutationWizardModalProps {
@@ -535,7 +535,7 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                   </span>
                 )}
                 <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                  {activeRole}
+                  {formatRoleLabel(activeRole)}
                 </span>
                 <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
                   {cardStep === 'DONE'

@@ -59,6 +59,7 @@ import {
   OfficialDocGantiQaModal,
 } from './MutationQaModals';
 import { formatRupiah, formatDateTime, generateCashflowPDF } from '../lib/pdfGenerator';
+import { formatRoleLabel } from '../lib/formatters';
 import type {
   ExportSettingsConfig,
   CashExportPresetKey,
@@ -339,6 +340,8 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   const [docPeriode, setDocPeriode] = useState(() =>
     new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })
   );
+  const [showIssueCashDocQa, setShowIssueCashDocQa] = useState(false);
+  const [issueCashDocStep, setIssueCashDocStep] = useState<1 | 2>(1);
   const [docSortDir, setDocSortDir] = useState<'desc' | 'asc'>('desc');
   const [batalDocTargetId, setBatalDocTargetId] = useState<string | null>(null);
   const [batalDocReason, setBatalDocReason] = useState('');
@@ -2653,95 +2656,207 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                     </p>
                   </div>
 
-                  {/* Ganti Jabatan Cepat: HANYA muncul jika pengguna sah memegang > 1 penugasan jabatan proyek */}
+                  {/* Ganti Jabatan Cepat (Toggle Pills Bahasa Indonesia): HANYA muncul jika pengguna sah memegang > 1 penugasan jabatan proyek */}
                   {userAssignments.length > 1 && (
-                    <div className="flex items-center gap-2 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800 shrink-0">
-                      <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
-                        Ganti Jabatan Cepat:
+                    <div className="flex flex-wrap items-center gap-1.5 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 rounded-2xl border border-amber-200 dark:border-amber-800 shrink-0">
+                      <span className="text-xs font-bold text-amber-900 dark:text-amber-200 mr-1">
+                        Jabatan Aktif:
                       </span>
-                      <select
-                        value={activeRole}
-                        onChange={(e) => setActiveRole(e.target.value as ImpersonateRole)}
-                        className="text-xs font-bold bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg px-2 py-1 text-slate-900 dark:text-white cursor-pointer"
-                      >
-                        {userAssignments
-                          .map((a) => mapRoleCode(a.role_code))
-                          .filter((r, i, arr) => r !== 'Viewer/Pengamat' && arr.indexOf(r) === i)
-                          .map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                      </select>
+                      {userAssignments
+                        .map((a) => mapRoleCode(a.role_code))
+                        .filter((r, i, arr) => r !== 'Viewer/Pengamat' && arr.indexOf(r) === i)
+                        .map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setActiveRole(r)}
+                            className={`px-3 py-1 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                              activeRole === r
+                                ? 'bg-amber-600 text-white shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-amber-200 dark:border-amber-800'
+                            }`}
+                          >
+                            {formatRoleLabel(r)}
+                          </button>
+                        ))}
                     </div>
                   )}
                 </div>
 
                 {rolePermissions.canIssue ? (
-                  <form onSubmit={handleIssueCashDocument} className="space-y-3 text-xs">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-semibold text-slate-500">Preset Periode:</span>
-                      {[
-                        {
-                          label: 'Bulan Ini',
-                          val: new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
-                        },
-                        {
-                          label: 'Minggu Ini',
-                          val: `Pekan ${Math.ceil(new Date().getDate() / 7)} ${new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}`,
-                        },
-                        { label: 'Semua Periode', val: 'Kumulatif Seluruh Periode Proyek' },
-                      ].map((p) => (
-                        <button
-                          key={p.label}
-                          type="button"
-                          onClick={() => setDocPeriode(p.val)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
-                        >
-                          {p.label}
-                        </button>
-                      ))}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 p-4">
+                    <div>
+                      <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        Terbitkan Berita Acara Kas Resmi Ber-QR
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                        Susun otomatis rekapitulasi arus kas aktif periode berjalan untuk masuk ke alur pengesahan berjenjang.
+                      </p>
                     </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                      <div className="md:col-span-2">
-                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Judul Berita Acara Kas <span className="text-rose-500">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={docTitle}
-                          onChange={(e) => setDocTitle(e.target.value)}
-                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Periode Laporan <span className="text-rose-500">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={docPeriode}
-                          onChange={(e) => setDocPeriode(e.target.value)}
-                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl"
-                        />
-                      </div>
-                      <div className="flex items-end">
-                        <button
-                          type="submit"
-                          disabled={submitting}
-                          className="w-full py-2 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-45"
-                        >
-                          {submitting ? 'Menerbitkan...' : '+ Terbitkan Berita Acara Kas'}
-                        </button>
-                      </div>
-                    </div>
-                  </form>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIssueCashDocStep(1);
+                        setShowIssueCashDocQa(true);
+                      }}
+                      className="px-5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-extrabold shadow-md transition-colors cursor-pointer"
+                    >
+                      + Terbitkan Berita Acara Kas
+                    </button>
+                  </div>
                 ) : (
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 font-medium">
-                    Penerbitan Berita Acara baru dilakukan oleh <b>Clerk</b>. Jabatan Anda saat ini (<b>{activeRole}</b>) memproses pemeriksaan atau pengesahan pada baris yang menunggu giliran di bawah.
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 font-medium">
+                    Penerbitan Berita Acara baru dilakukan oleh <b>Klerk</b>. Jabatan Anda saat ini (<b>{formatRoleLabel(activeRole)}</b>) memproses pemeriksaan atau pengesahan pada baris yang menunggu giliran di bawah.
+                  </div>
+                )}
+
+                {showIssueCashDocQa && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-5 backdrop-blur-xs">
+                    <div className="w-full max-w-2xl rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 overflow-hidden flex flex-col">
+                      <div className="flex items-center justify-between border-b border-slate-200 bg-amber-50/80 px-6 py-4 dark:border-slate-800 dark:bg-amber-950/40">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                              Terbitkan Berita Acara Kas Resmi
+                            </h3>
+                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                              {formatRoleLabel(activeRole)}
+                            </span>
+                          </div>
+                          <p className="text-sm text-slate-600 dark:text-slate-300">
+                            Kartu {issueCashDocStep} dari 2 — Pilih Periode &amp; Konfirmasi Ya / Tidak
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowIssueCashDocQa(false)}
+                          className="rounded-2xl p-2 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                        >
+                          <X className="w-5 h-5" />
+                        </button>
+                      </div>
+
+                      <form
+                        onSubmit={(e) => {
+                          void handleIssueCashDocument(e);
+                          setShowIssueCashDocQa(false);
+                        }}
+                        className="p-6 space-y-5"
+                      >
+                        {issueCashDocStep === 1 ? (
+                          <div className="space-y-4">
+                            <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                              Berita Acara Kas periode mana yang ingin diterbitkan?
+                            </h4>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              {[
+                                {
+                                  label: 'Bulan Ini',
+                                  val: new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+                                },
+                                {
+                                  label: 'Minggu Ini',
+                                  val: `Pekan ${Math.ceil(new Date().getDate() / 7)} ${new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}`,
+                                },
+                                { label: 'Semua Periode', val: 'Kumulatif Seluruh Periode Proyek' },
+                              ].map((p) => {
+                                const active = docPeriode === p.val;
+                                return (
+                                  <button
+                                    key={p.label}
+                                    type="button"
+                                    onClick={() => setDocPeriode(p.val)}
+                                    className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                                      active
+                                        ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                                    }`}
+                                  >
+                                    <div className="text-sm font-extrabold text-slate-900 dark:text-white">{p.label}</div>
+                                    <div className="text-xs text-slate-500 mt-0.5 truncate">{p.val}</div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                                Pilih Cepat Judul Berita Acara (Toggle):
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {[
+                                  'Berita Acara Rekapitulasi Arus Kas & Mutasi Dana',
+                                  'Berita Acara Pertanggungjawaban Kas Lapangan',
+                                  'Laporan Resmi Realisasi Belanja & Saldo Kas Proyek',
+                                ].map((ttl) => (
+                                  <button
+                                    key={ttl}
+                                    type="button"
+                                    onClick={() => setDocTitle(ttl)}
+                                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                                      docTitle === ttl
+                                        ? 'border-amber-600 bg-amber-600 text-white'
+                                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    {ttl}
+                                  </button>
+                                ))}
+                              </div>
+                              <input
+                                type="text"
+                                required
+                                value={docTitle}
+                                onChange={(e) => setDocTitle(e.target.value)}
+                                className="w-full px-4 py-3 text-base font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-2xl"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-4">
+                            <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                              Apakah Berita Acara Kas ini siap diterbitkan?
+                            </h4>
+                            <div className="p-5 rounded-2xl border-2 border-amber-200 bg-amber-50/60 dark:border-amber-800 dark:bg-amber-950/30 space-y-1.5">
+                              <div className="text-lg font-extrabold text-slate-900 dark:text-white">{docTitle}</div>
+                              <div className="text-sm font-bold text-amber-800 dark:text-amber-200">Periode: {docPeriode}</div>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">
+                                Dokumen langsung masuk ke antrean pengesahan berjenjang dengan Kode QR keaslian.
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              issueCashDocStep === 1 ? setShowIssueCashDocQa(false) : setIssueCashDocStep(1)
+                            }
+                            className="px-5 py-2.5 rounded-2xl border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            {issueCashDocStep === 1 ? 'Tidak, Tutup' : '← Kembali'}
+                          </button>
+                          {issueCashDocStep === 1 ? (
+                            <button
+                              type="button"
+                              onClick={() => setIssueCashDocStep(2)}
+                              className="px-6 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-extrabold shadow-sm cursor-pointer"
+                            >
+                              Lanjut Konfirmasi →
+                            </button>
+                          ) : (
+                            <button
+                              type="submit"
+                              disabled={submitting}
+                              className="px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md cursor-pointer disabled:opacity-50"
+                            >
+                              {submitting ? 'Menerbitkan...' : 'Ya, Terbitkan Berita Acara Kas'}
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    </div>
                   </div>
                 )}
               </div>

@@ -50,6 +50,7 @@ import {
   stepWbsPctByHalfSchedule,
 } from '../lib/scheduleEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
+import { formatRoleLabel } from '../lib/formatters';
 import { ScheduleSetupModal } from './ScheduleSetupModal';
 
 interface ScheduleCurvePanelProps {
@@ -130,6 +131,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
   const [voPanelOpen, setVoPanelOpen] = useState(false);
   const [promotingVo, setPromotingVo] = useState<NonBoqVoSummaryItem | null>(null);
+  const [addendumQaStep, setAddendumQaStep] = useState<1 | 2 | 3>(1);
   const [addendumWbsCode, setAddendumWbsCode] = useState('');
   const [addendumQty, setAddendumQty] = useState('');
   const [addendumUnitPrice, setAddendumUnitPrice] = useState('');
@@ -303,6 +305,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
 
   const openPromoteVoForm = (vo: NonBoqVoSummaryItem) => {
     setPromotingVo(vo);
+    setAddendumQaStep(1);
     setAddendumWbsCode('');
     setAddendumQty(String(vo.jumlah));
     setAddendumUnitPrice(String(vo.unitPriceEst || 0));
@@ -1167,124 +1170,233 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                       {showFinancials && canManageSchedule && onPromoteNonBoqToAddendum && (
                         <button
                           type="button"
-                          onClick={() =>
-                            isEditingThis ? setPromotingVo(null) : openPromoteVoForm(vo)
-                          }
-                          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
-                            isEditingThis
-                              ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                              : 'bg-purple-600 text-white hover:bg-purple-700'
-                          }`}
+                          onClick={() => openPromoteVoForm(vo)}
+                          className="shrink-0 rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-purple-700 cursor-pointer"
                         >
-                          {isEditingThis ? 'Tutup Form' : 'Jadikan Addendum BOQ'}
+                          Jadikan Addendum BOQ
                         </button>
                       )}
                     </div>
-
-                    {isEditingThis && (
-                      <form
-                        onSubmit={handleSubmitPromoteAddendum}
-                        className="mt-2.5 space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/30"
-                      >
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          <label className="block text-[11px]">
-                            <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              Masuk ke Sub-Divisi WBS
-                            </span>
-                            <select
-                              value={addendumWbsCode}
-                              onChange={(e) => setAddendumWbsCode(e.target.value)}
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            >
-                              <option value="">Buat Pos Addendum Baru (ADD/VO)</option>
-                              {localItems.map((wbs) => (
-                                <option key={wbs.id} value={wbs.wbs_code}>
-                                  {wbs.wbs_code} — {wbs.name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="block text-[11px]">
-                            <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              Volume Addendum ({vo.satuan})
-                            </span>
-                            <input
-                              type="number"
-                              min={0.01}
-                              step="any"
-                              required
-                              value={addendumQty}
-                              onChange={(e) => setAddendumQty(e.target.value)}
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                          </label>
-
-                          <label className="block text-[11px]">
-                            <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              Harga Satuan Addendum (Rp)
-                            </span>
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              required
-                              value={addendumUnitPrice}
-                              onChange={(e) => setAddendumUnitPrice(e.target.value)}
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                            />
-                          </label>
-                        </div>
-
-                        <label className="block text-[11px]">
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">
-                            Catatan / Nomor Addendum (Opsional)
-                          </span>
-                          <input
-                            type="text"
-                            value={addendumNote}
-                            onChange={(e) => setAddendumNote(e.target.value)}
-                            placeholder="Contoh: Addendum #1 disetujui klien tgl ..."
-                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                          />
-                        </label>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                            <input
-                              type="checkbox"
-                              checked={addendumAutoSync}
-                              onChange={(e) => setAddendumAutoSync(e.target.checked)}
-                              className="h-3.5 w-3.5 rounded accent-indigo-600"
-                            />
-                            <span>Otomatis selaraskan bobot Kurva "S" kembali tepat 100%</span>
-                          </label>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setPromotingVo(null)}
-                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                            >
-                              Batal
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={submittingAddendum}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>
-                                {submittingAddendum ? 'Memproses...' : 'Resmikan ke BOQ-AllItem'}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      </form>
-                    )}
                   </div>
                 );
               })}
             </div>
+
+            {promotingVo && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-5 backdrop-blur-xs">
+                <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-center justify-between border-b border-slate-200 bg-purple-50/70 px-6 py-4 dark:border-slate-800 dark:bg-purple-950/30">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                          Resmikan Pekerjaan Tambah ke Addendum BOQ
+                        </h3>
+                        <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-bold text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
+                          {formatRoleLabel(activeRole)}
+                        </span>
+                      </div>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        Kartu {addendumQaStep} dari 3 — {promotingVo.namaBarang} ({promotingVo.jumlah} {promotingVo.satuan})
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPromotingVo(null)}
+                      className="rounded-2xl px-3 py-1.5 text-sm font-bold text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 px-6 pt-4">
+                    {([1, 2, 3] as const).map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setAddendumQaStep(s)}
+                        className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                          s <= addendumQaStep ? 'bg-purple-600' : 'bg-slate-200 dark:bg-slate-800'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleSubmitPromoteAddendum} className="flex min-h-0 flex-1 flex-col">
+                    <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                      {addendumQaStep === 1 && (
+                        <div className="space-y-4">
+                          <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                            Pos Addendum ini ditempatkan di sub-divisi mana?
+                          </h4>
+                          <p className="text-sm text-slate-600 dark:text-slate-300">
+                            Pilih sub-divisi yang ada atau buat pos khusus pekerjaan tambah baru.
+                          </p>
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <button
+                              type="button"
+                              onClick={() => setAddendumWbsCode('')}
+                              className={`rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                                addendumWbsCode === ''
+                                  ? 'border-purple-600 bg-purple-50 dark:border-purple-400 dark:bg-purple-950/40'
+                                  : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                              }`}
+                            >
+                              <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                                Buat Sub-Divisi Addendum Baru (ADD/VO)
+                              </div>
+                              <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                                Dikelompokkan terpisah agar nilai kontrak awal tetap terlihat jelas.
+                              </div>
+                            </button>
+                            {localItems.map((wbs) => {
+                              const selected = addendumWbsCode === wbs.wbs_code;
+                              return (
+                                <button
+                                  key={wbs.id}
+                                  type="button"
+                                  onClick={() => setAddendumWbsCode(wbs.wbs_code)}
+                                  className={`rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                                    selected
+                                      ? 'border-purple-600 bg-purple-50 dark:border-purple-400 dark:bg-purple-950/40'
+                                      : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                                  }`}
+                                >
+                                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                                    {wbs.wbs_code} — {wbs.name}
+                                  </div>
+                                  <div className="mt-0.5 text-xs text-slate-500">Bobot saat ini: {wbs.weight_pct.toFixed(2)}%</div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {addendumQaStep === 2 && (
+                        <div className="space-y-4">
+                          <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                            Berapa volume dan harga satuan yang disepakati?
+                          </h4>
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
+                              <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+                                Volume Addendum ({promotingVo.satuan})
+                              </label>
+                              <input
+                                type="number"
+                                min={0.01}
+                                step="any"
+                                required
+                                value={addendumQty}
+                                onChange={(e) => setAddendumQty(e.target.value)}
+                                className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-mono text-lg font-extrabold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
+                              <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+                                Harga Satuan Disepakati (Rp)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                required
+                                value={addendumUnitPrice}
+                                onChange={(e) => setAddendumUnitPrice(e.target.value)}
+                                className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-mono text-lg font-extrabold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+                              Nomor / Catatan Persetujuan Addendum (Opsional)
+                            </label>
+                            <input
+                              type="text"
+                              value={addendumNote}
+                              onChange={(e) => setAddendumNote(e.target.value)}
+                              placeholder="Contoh: Disetujui bersama pada Berita Acara Pekerjaan Tambah #1"
+                              className="mt-1.5 w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {addendumQaStep === 3 && (
+                        <div className="space-y-4">
+                          <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                            Apakah Anda yakin meresmikan Addendum BOQ ini?
+                          </h4>
+                          <div className="rounded-2xl border-2 border-purple-200 bg-purple-50/60 p-5 space-y-2 dark:border-purple-800 dark:bg-purple-950/30">
+                            <div className="text-lg font-extrabold text-slate-900 dark:text-white">
+                              {promotingVo.namaBarang}
+                            </div>
+                            <div className="text-sm font-bold text-purple-800 dark:text-purple-200">
+                              {Number(addendumQty || 0).toLocaleString('id-ID')} {promotingVo.satuan} ×{' '}
+                              {formatRupiah(Number(addendumUnitPrice || 0))} ={' '}
+                              {formatRupiah(Number(addendumQty || 0) * Number(addendumUnitPrice || 0))}
+                            </div>
+                            <div className="text-sm text-slate-700 dark:text-slate-300">
+                              Sub-Divisi Tujuan: {addendumWbsCode || 'Pos Addendum Baru (ADD/VO)'}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setAddendumAutoSync((v) => !v)}
+                            className={`w-full rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                              addendumAutoSync
+                                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30'
+                                : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                            }`}
+                          >
+                            <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                              {addendumAutoSync ? '✓ ' : '○ '}Selaraskan bobot Kurva &ldquo;S&rdquo; otomatis kembali tepat 100%
+                            </div>
+                            <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                              Klik untuk mengubah pilihan penyelarasan otomatis setelah Addendum masuk Master BOQ.
+                            </div>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-900">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          addendumQaStep === 1
+                            ? setPromotingVo(null)
+                            : setAddendumQaStep((s) => (s - 1) as 1 | 2 | 3)
+                        }
+                        className="rounded-2xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        {addendumQaStep === 1 ? 'Tidak, Tutup' : '← Kembali'}
+                      </button>
+
+                      {addendumQaStep < 3 ? (
+                        <button
+                          type="button"
+                          onClick={() => setAddendumQaStep((s) => (s + 1) as 1 | 2 | 3)}
+                          className="rounded-2xl bg-purple-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-purple-700 cursor-pointer"
+                        >
+                          Lanjut →
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={submittingAddendum}
+                          className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>{submittingAddendum ? 'Memproses...' : 'Ya, Resmikan ke Master BOQ'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

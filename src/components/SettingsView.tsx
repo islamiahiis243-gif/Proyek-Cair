@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { formatRoleLabel } from '../lib/formatters';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { AvatarCropperModal } from './AvatarCropperModal';
 import {
@@ -329,7 +330,7 @@ export const SettingsView: React.FC = () => {
               <div>
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                   <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                  <span>Penugasan Karyawan Proyek ({activeRole})</span>
+                  <span>Penugasan Karyawan Proyek ({formatRoleLabel(activeRole)})</span>
                 </div>
                 <h1 className="text-xl font-bold text-slate-900 dark:text-white mt-1.5">
                   Pengaturan Data Diri & TTE Lapangan
@@ -394,7 +395,7 @@ export const SettingsView: React.FC = () => {
             <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Jabatan Penugasan Saat Ini</span>
               <div className="font-bold text-sm text-slate-900 dark:text-white mt-0.5 flex items-center gap-2">
-                <span>{activeRole}</span>
+                <span>{formatRoleLabel(activeRole)}</span>
                 <span className="text-xs font-normal text-slate-500 dark:text-slate-400">({user.email})</span>
               </div>
             </div>
@@ -503,7 +504,7 @@ export const SettingsView: React.FC = () => {
                   Tanda Tangan Elektronik Sah (TTE)
                 </div>
                 <div className="font-bold text-slate-800 dark:text-slate-200">{fullName || user.name}</div>
-                <div className="text-slate-500 dark:text-slate-400">{activeRole} · {activeCompany.name}</div>
+                <div className="text-slate-500 dark:text-slate-400">{formatRoleLabel(activeRole)} · {activeCompany.name}</div>
                 <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono font-medium">
                   STATUS: TERVERIFIKASI SISTEM
                 </div>
@@ -540,7 +541,7 @@ export const SettingsView: React.FC = () => {
               <div>
                 <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   {theme === 'dark' ? <Moon className="w-4 h-4 text-purple-400" /> : <Sun className="w-4 h-4 text-amber-500" />}
-                  Tema: {theme === 'dark' ? 'Mode Gelap (Dark)' : 'Mode Terang (Light)'}
+                  Tema: {theme === 'dark' ? 'Mode Gelap' : 'Mode Terang'}
                 </span>
                 <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 block">
                   Klik untuk beralih ke {theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
@@ -579,7 +580,7 @@ export const SettingsView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors shrink-0 cursor-pointer"
           >
             <User className="w-3.5 h-3.5" />
-            <span>Beralih ke Akun Personal</span>
+            <span>Beralih ke Akun Pribadi</span>
           </button>
         </div>
       </div>
@@ -793,7 +794,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900 dark:text-white">Mode Terang (Light)</span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white">Mode Terang</span>
                 {theme === 'light' && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
               </div>
               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-medium leading-relaxed">
@@ -819,7 +820,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900 dark:text-white">Mode Gelap (Dark)</span>
+                <span className="text-xs font-bold text-slate-900 dark:text-white">Mode Gelap</span>
                 {theme === 'dark' && <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />}
               </div>
               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-medium leading-relaxed">
@@ -849,7 +850,7 @@ export const SettingsView: React.FC = () => {
             <span className="text-2xl">🇮🇩</span>
             <div>
               <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>Bahasa Indonesia (Native 100%)</span>
+                <span>Bahasa Indonesia Baku (100% Asli)</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-600 text-white">Aktif</span>
               </div>
               <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
@@ -976,7 +977,7 @@ export const SettingsView: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Ekspor Backup JSON</span>
+              <span>Unduh Cadangan Data (.json)</span>
             </button>
           )}
         </div>

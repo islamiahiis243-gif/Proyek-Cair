@@ -23,6 +23,7 @@ import {
   PhysicalMaterialItem
 } from '../types';
 import { useApp } from '../context/AppContext';
+import { formatRoleLabel } from '../lib/formatters';
 import {
   buildStockMutationPayload,
   buildStockMutationPayloads,
@@ -70,7 +71,7 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
   onSubmitPayload,
   onSuccessNotice
 }) => {
-  const { tenantBranding, activeRole, items, stockMutations } = useApp();
+  const { tenantBranding, activeRole, items, stockMutations, cashMutations } = useApp();
   const providerLabels = useMemo(
     () => ({
       contractorName: tenantBranding.contractorName,
@@ -245,6 +246,18 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
     }
     return null;
   }, [answers.mutationType, answers.physicalMaterial, answers.customItemName, stockMutations]);
+
+  const wizardPicSuggestions = useMemo(() => {
+    const s = new Set<string>();
+    if (defaultPicName?.trim()) s.add(defaultPicName.trim());
+    for (const m of stockMutations || []) {
+      if (m.pic_penerima_penyerah?.trim() && m.pic_penerima_penyerah !== '-') s.add(m.pic_penerima_penyerah.trim());
+    }
+    for (const c of cashMutations || []) {
+      if (c.pic?.trim() && c.pic !== '-') s.add(c.pic.trim());
+    }
+    return Array.from(s).slice(0, 6);
+  }, [defaultPicName, stockMutations, cashMutations]);
 
   if (!isOpen) return null;
 
@@ -465,17 +478,22 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                 )}
               </div>
               <div>
-                <div className="text-base sm:text-lg font-extrabold leading-tight">
-                  {isDoneNext
-                    ? 'Catatan Berhasil Disimpan!'
-                    : answers.mutationType === 'MASUK'
-                    ? 'Catat Barang Masuk'
-                    : 'Catat Barang Keluar'}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="text-base sm:text-lg font-extrabold leading-tight">
+                    {isDoneNext
+                      ? 'Catatan Berhasil Disimpan!'
+                      : answers.mutationType === 'MASUK'
+                      ? 'Catat Barang Masuk'
+                      : 'Catat Barang Keluar'}
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 border border-white/25">
+                    {formatRoleLabel(activeRole)}
+                  </span>
                 </div>
                 <div className="text-xs sm:text-sm text-white/90 font-medium mt-0.5">
                   {isDoneNext
                     ? `Total ${sessionSavedCount} item telah dicatat pada sesi ini`
-                    : `Langkah ${safeStepIndex + 1} dari ${steps.length} · ${theme.badgeLabel}`}
+                    : `Kartu ${safeStepIndex + 1} dari ${steps.length} · ${theme.badgeLabel}`}
                 </div>
               </div>
             </div>
@@ -1582,10 +1600,10 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
             <div className="space-y-5">
               <div>
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-snug">
-                  Sudah sesuai? Siap disimpan
+                  Apakah catatan mutasi barang ini sudah sesuai?
                 </h2>
                 <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300 font-medium">
-                  Ringkasan hasil olahan sistem sebelum dicatat ke jurnal proyek.
+                  Periksa ringkasan di bawah, lalu pilih <b>Ya</b> untuk menyimpan ke jurnal gudang.
                 </p>
               </div>
 
@@ -1694,14 +1712,32 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                    {answers.mutationType === 'MASUK' ? 'Diterima oleh (PIC)' : 'Diserahkan oleh (PIC)'}
+                    {answers.mutationType === 'MASUK' ? 'Diterima oleh (Petugas Gudang)' : 'Diserahkan / Dipakai oleh (Mandor/Petugas)'}
                   </label>
                   <input
                     type="text"
                     value={answers.pic}
                     onChange={(e) => setAnswers({ ...answers, pic: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white rounded-xl text-sm font-medium"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white rounded-xl text-sm font-semibold"
                   />
+                  {wizardPicSuggestions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {wizardPicSuggestions.map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setAnswers({ ...answers, pic: answers.pic === p ? '' : p })}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                            answers.pic === p
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
@@ -1802,9 +1838,9 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                 type="button"
                 onClick={onClose}
                 disabled={submitting}
-                className="px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
               >
-                Batal
+                Tidak, Tutup
               </button>
 
               <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
@@ -1831,8 +1867,8 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                       {submitting
                         ? 'Menyimpan...'
                         : answers.mutationType === 'MASUK'
-                        ? 'Simpan Masuk'
-                        : 'Simpan Keluar'}
+                        ? 'Ya, Simpan Masuk'
+                        : 'Ya, Simpan Keluar'}
                     </span>
                   </button>
                 ) : (

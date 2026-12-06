@@ -1,5 +1,6 @@
 import React, { useState, useEffect, startTransition } from 'react';
 import { useApp } from '../context/AppContext';
+import { formatRoleLabel } from '../lib/formatters';
 import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   LayoutDashboard,
@@ -159,7 +160,7 @@ export const Sidebar: React.FC = () => {
   } else {
     // Mode Impersonate (Karyawan / Anggota Proyek Lapangan)
     modeTitle = activeProject?.name || activeCompany.name || 'Proyek Aktif';
-    modeSubtitle = `${activeCompany.name || 'Perusahaan'} · Jabatan: ${activeRole}`;
+    modeSubtitle = `${activeCompany.name || 'Perusahaan'} · Jabatan: ${formatRoleLabel(activeRole)}`;
     ModeIcon = activeRole === 'Viewer/Pengamat' ? Eye : Hexagon;
     themeAccent = activeRole === 'Viewer/Pengamat' ? 'cyan' : 'amber';
 
@@ -394,7 +395,13 @@ export const Sidebar: React.FC = () => {
             <div className="flex justify-between items-center">
               <span className="text-slate-600 dark:text-slate-300 font-medium">Mode:</span>
               <span className="font-bold uppercase text-slate-800 dark:text-slate-100">
-                {appMode === 'PERSONAL' ? 'PRIBADI' : appMode === 'IMPERSONATE' ? 'PENUGASAN LAPANGAN' : appMode}
+                {appMode === 'PERSONAL'
+                  ? 'PRIBADI'
+                  : appMode === 'IMPERSONATE'
+                  ? 'PENUGASAN LAPANGAN'
+                  : appMode === 'CSA'
+                  ? 'ADMIN PERUSAHAAN'
+                  : 'ADMIN PLATFORM'}
               </span>
             </div>
             <button

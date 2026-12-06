@@ -40,7 +40,7 @@ import {
 } from '../lib/cashflowEngine';
 import { CurrencyInput } from './CurrencyInput';
 import { QuantityInput } from './QuantityInput';
-import { formatDateTime, formatRupiah } from '../lib/formatters';
+import { formatDateTime, formatRoleLabel, formatRupiah } from '../lib/formatters';
 import { buildOccurredAtIso, getTodayLocalDate } from '../lib/stockMutationEngine';
 
 function toLocalDateInput(isoOrDate: string | undefined): string {
@@ -121,7 +121,7 @@ export const CashBatalQaModal: React.FC<CashBatalQaModalProps> = ({
                 Kartu {step} / 2
               </span>
               <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {activeRole}
+                {formatRoleLabel(activeRole)}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
                 {step === 1 ? 'Mengapa transaksi ini dibatalkan?' : 'Yakin batalkan transaksi ini?'}
@@ -506,7 +506,7 @@ export const CashGantiQaModal: React.FC<CashGantiQaModalProps> = ({
                 Kartu {stepIdx + 1} / {totalCards}
               </span>
               <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {activeRole}
+                {formatRoleLabel(activeRole)}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
                 {cardQuestion}
@@ -1132,7 +1132,7 @@ export const CashLpjQaModal: React.FC<CashLpjQaModalProps> = ({
                 Kartu {step} / 3
               </span>
               <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {activeRole}
+                {formatRoleLabel(activeRole)}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
                 {step === 1
@@ -1460,7 +1460,7 @@ export const CashProofQaModal: React.FC<CashProofQaModalProps> = ({
                 Kartu {step} / 2
               </span>
               <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {activeRole}
+                {formatRoleLabel(activeRole)}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
                 {step === 1
@@ -1663,7 +1663,7 @@ export const StockBatalQaModal: React.FC<StockBatalQaModalProps> = ({
                 Kartu {step} / 2
               </span>
               <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {activeRole}
+                {formatRoleLabel(activeRole)}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
                 {step === 1 ? 'Mengapa mutasi barang ini dibatalkan?' : 'Yakin batalkan mutasi barang ini?'}
@@ -1947,7 +1947,7 @@ export const StockGantiQaModal: React.FC<StockGantiQaModalProps> = ({
                 Kartu {stepIdx + 1} / {totalCards}
               </span>
               <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {activeRole}
+                {formatRoleLabel(activeRole)}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
                 {question}
@@ -2310,7 +2310,7 @@ export const OfficialDocBatalQaModal: React.FC<{
         <div className="border-b border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-900 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span className="rounded-xl bg-rose-600 px-3 py-1 text-xs font-extrabold text-white">
-              {activeRole}
+              {formatRoleLabel(activeRole)}
             </span>
             <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
               Mengapa {docLabel} dibatalkan?
@@ -2414,7 +2414,7 @@ export const OfficialDocGantiQaModal: React.FC<{
         <div className="border-b border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-900 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span className="rounded-xl bg-amber-600 px-3 py-1 text-xs font-extrabold text-white">
-              Kartu {step} / 2 · {activeRole}
+              Kartu {step} / 2 · {formatRoleLabel(activeRole)}
             </span>
             <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
               {step === 1 ? `Mengapa ${docLabel} diganti?` : 'Apa judul dokumen penggantinya?'}

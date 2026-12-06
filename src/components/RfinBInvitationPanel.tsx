@@ -550,26 +550,30 @@ export const RfinBInvitationPanel: React.FC<{
         )}
 
         <form onSubmit={handleIssue} className="space-y-5">
-          {/* Indikator Langkah QA Cards */}
+          {/* Indikator Langkah QA Cards Interaktif */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold">
+            <div className="flex items-center justify-between text-xs font-bold">
               <span className="text-blue-700 dark:text-blue-300">
-                Langkah {qaStep} dari 4 —{' '}
+                Kartu {qaStep} dari 4 —{' '}
                 {qaStep === 1
                   ? 'Email & Masa Berlaku Kode'
                   : qaStep === 2
                   ? 'Jabatan & Proyek Penugasan'
                   : qaStep === 3
                   ? 'Rincian Hak Wewenang'
-                  : 'Ringkasan & Terbitkan Kode'}
+                  : 'Konfirmasi Akhir Ya / Tidak'}
               </span>
               <span className="text-slate-400">{Math.round((qaStep / 4) * 100)}%</span>
             </div>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-4 gap-2">
               {([1, 2, 3, 4] as const).map((s) => (
-                <div
+                <button
                   key={s}
-                  className={`h-1.5 rounded-full transition-colors ${
+                  type="button"
+                  onClick={() => {
+                    if (s <= qaStep) setQaStep(s);
+                  }}
+                  className={`h-2.5 rounded-full transition-colors cursor-pointer ${
                     s <= qaStep
                       ? 'bg-blue-600 dark:bg-blue-400'
                       : 'bg-slate-200 dark:bg-slate-800'
@@ -581,18 +585,18 @@ export const RfinBInvitationPanel: React.FC<{
 
           {/* KARTU 1: EMAIL & MASA BERLAKU */}
           {qaStep === 1 && (
-          <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+          <div className="space-y-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-5">
             <div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+              <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
                 Siapa calon anggota tim yang diundang dan berapa masa berlaku kodenya?
               </h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Masukkan alamat surel penerima kode RFIN-B. Jika belum punya akun, ia bisa langsung mendaftar lalu mengklaim kode.
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+                Masukkan alamat surel penerima kode RFIN-B, lalu klik masa berlaku di bawah.
               </p>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <label className="block text-sm font-bold text-slate-700 dark:text-slate-200">
                   Email Calon Anggota Tim <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -605,28 +609,40 @@ export const RfinBInvitationPanel: React.FC<{
                     setEmail(e.target.value);
                   }}
                   placeholder="contoh: staf@email.com"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="mt-1.5 w-full rounded-2xl border-2 border-slate-300 bg-white p-3.5 text-base font-semibold dark:border-slate-700 dark:bg-slate-950"
                 />
-                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-                  Boleh akun yang belum pernah mendaftar; setelah daftar akun ia bisa langsung mengklaim kode.
-                </p>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Masa Berlaku Kode
+                <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">
+                  Pilih Masa Berlaku Kode (Toggle):
                 </label>
-                <select
-                  value={expiryDays}
-                  onChange={(e) => setExpiryDays(e.target.value)}
-                  disabled={busy}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
-                >
-                  <option value="3">3 Hari</option>
-                  <option value="7">7 Hari (Disarankan)</option>
-                  <option value="14">14 Hari</option>
-                  <option value="30">30 Hari</option>
-                </select>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {[
+                    { val: '3', label: '3 Hari', sub: 'Singkat' },
+                    { val: '7', label: '7 Hari', sub: 'Disarankan' },
+                    { val: '14', label: '14 Hari', sub: '2 Pekan' },
+                    { val: '30', label: '30 Hari', sub: '1 Bulan' },
+                  ].map((opt) => {
+                    const active = expiryDays === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setExpiryDays(opt.val)}
+                        className={`rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${
+                          active
+                            ? 'border-blue-600 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/40'
+                            : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'
+                        }`}
+                      >
+                        <div className="text-sm font-extrabold text-slate-900 dark:text-white">{opt.label}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">{opt.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -634,46 +650,41 @@ export const RfinBInvitationPanel: React.FC<{
 
           {/* KARTU 2: JABATAN & PROYEK */}
           {qaStep === 2 && (
-          <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+          <div className="space-y-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-5">
             <div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+              <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
                 Jabatan apa yang ditugaskan dan pada proyek mana saja?
               </h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Satu orang boleh merangkap beberapa jabatan dengan menerbitkan satu kode RFIN-B untuk tiap jabatan.
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+                Klik salah satu kartu jabatan dan pilih proyek yang ditugaskan.
               </p>
             </div>
 
-            {/* Pemilihan Jabatan */}
+            {/* Pemilihan Jabatan (Kartu Toggle Tanpa Radio Kecil) */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">
                 Pilih Jabatan Penugasan pada Proyek <span className="text-rose-500">*</span>
               </label>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {ROLES.map((r) => {
                   const isSelected = selectedRole === r.code;
                   return (
-                    <label
+                    <button
                       key={r.code}
-                      className={`flex flex-col p-3 rounded-xl border cursor-pointer transition-all ${
+                      type="button"
+                      onClick={() => handleRoleChange(r.code)}
+                      className={`flex flex-col p-4 rounded-2xl border-2 text-left cursor-pointer transition-all ${
                         isSelected
-                          ? 'border-blue-500 bg-blue-50/60 dark:border-blue-600 dark:bg-blue-950/30'
-                          : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/50'
+                          ? 'border-blue-600 bg-blue-50/80 dark:border-blue-400 dark:bg-blue-950/40 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-blue-300 dark:border-slate-800 dark:bg-slate-900'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="projectRole"
-                          value={r.code}
-                          checked={isSelected}
-                          onChange={() => handleRoleChange(r.code)}
-                          className="text-blue-600 focus:ring-blue-500"
-                        />
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">{r.name}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-extrabold text-slate-900 dark:text-white">{r.name}</span>
+                        {isSelected && <Check className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />}
                       </div>
-                      <span className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium leading-relaxed">{r.desc}</span>
-                    </label>
+                      <span className="mt-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{r.desc}</span>
+                    </button>
                   );
                 })}
               </div>
@@ -1029,10 +1040,10 @@ export const RfinBInvitationPanel: React.FC<{
               <button
                 type="submit"
                 disabled={busy || projects.length === 0}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <Send className="h-4 w-4" />
-                <span>{busy ? 'Menerbitkan...' : 'Terbitkan Kode RFIN-B'}</span>
+                <span>{busy ? 'Menerbitkan...' : 'Ya, Terbitkan Kode RFIN-B'}</span>
               </button>
             )}
           </div>

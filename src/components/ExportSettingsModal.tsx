@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
+import { formatRoleLabel } from '../lib/formatters';
 
 export type ExportTargetType = 'BOQ' | 'WAREHOUSE' | 'STOCK_JOURNAL' | 'CASH' | 'PROJECT_INTEGRATED';
 
@@ -522,25 +523,25 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 animate-in fade-in duration-150 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto"
     >
-      <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col my-auto transition-colors">
+      <div className="w-full max-w-4xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col my-auto transition-colors">
         {/* Header Modal */}
-        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-blue-50/70 dark:bg-slate-800/40">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 shrink-0">
+            <div className="p-2.5 rounded-2xl bg-blue-100 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 shrink-0">
               {getTargetIcon()}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 id="export-modal-title" className="text-base font-bold text-slate-900 dark:text-white truncate">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 id="export-modal-title" className="text-lg font-extrabold text-slate-900 dark:text-white truncate">
                   Studio Ekspor Dokumen PDF
                 </h2>
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-                  <Sparkles className="w-2.5 h-2.5" /> Sistem Terpadu
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200">
+                  {formatRoleLabel(activeRole)}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 font-medium mt-0.5 truncate">
+              <p className="text-sm text-slate-600 dark:text-slate-300 font-medium mt-0.5 truncate">
                 {title} · {totalOriginalCount} data aktif
               </p>
             </div>
@@ -549,32 +550,36 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
             type="button"
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-2 rounded-2xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Konten Form Studio QA Cards */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[72vh]">
-          {/* Indikator Langkah QA Cards */}
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 overflow-y-auto max-h-[76vh]">
+          {/* Indikator Langkah QA Cards Interaktif */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold">
+            <div className="flex items-center justify-between text-xs font-bold">
               <span className="text-blue-700 dark:text-blue-300">
-                Langkah {qaStep} dari 3 —{' '}
+                Kartu {qaStep} dari 3 —{' '}
                 {qaStep === 1
                   ? 'Profil Cepat & Saringan Data'
                   : qaStep === 2
                   ? 'Pilihan Kolom, Privasi Rp & Kertas'
-                  : 'Judul, Urutan & Unduh PDF'}
+                  : 'Judul, Urutan & Konfirmasi Unduh'}
               </span>
               <span className="text-slate-400">{Math.round((qaStep / 3) * 100)}%</span>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-2">
               {([1, 2, 3] as const).map((s) => (
-                <div
+                <button
                   key={s}
-                  className={`h-1.5 rounded-full transition-colors ${
+                  type="button"
+                  onClick={() => {
+                    if (s <= qaStep) setQaStep(s);
+                  }}
+                  className={`h-2.5 rounded-full transition-colors cursor-pointer ${
                     s <= qaStep
                       ? 'bg-blue-600 dark:bg-blue-400'
                       : 'bg-slate-200 dark:bg-slate-800'
@@ -585,7 +590,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           </div>
 
           {qaError && (
-            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-200">
+            <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-sm font-semibold text-rose-700 dark:text-rose-200">
               {qaError}
             </div>
           )}
@@ -594,11 +599,11 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           {qaStep === 1 && (
           <div className="space-y-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
                 Untuk keperluan apa dokumen PDF ini dicetak dan data mana yang disertakan?
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Pilih paket cepat di bawah atau sesuaikan saringan pihak dan kondisi data.
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                Klik salah satu paket cepat 1-klik di bawah atau sesuaikan saringan pihak dan kondisi data.
               </p>
             </div>
             {targetType === 'PROJECT_INTEGRATED' && (
@@ -936,11 +941,11 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           {qaStep === 2 && (
           <div className="space-y-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Kolom apa saja yang ingin ditampilkan dan bagaimana orientasi halamannya?
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                Kolom apa saja yang ingin ditampilkan dan bagaimana orientasi kertasnya?
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Atur privasi nominal rupiah, centang kolom yang relevan, lalu pilih orientasi kertas.
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                Atur sakelar privasi nominal rupiah, klik kolom yang relevan, lalu pilih orientasi kertas.
               </p>
             </div>
           <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 space-y-3">
@@ -1118,10 +1123,10 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           {qaStep === 3 && (
           <div className="space-y-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Atur judul dokumen, urutan baris, lalu unduh PDF
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                Apakah pengaturan judul dan urutan dokumen PDF ini sudah siap diunduh?
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
                 Semua kolom di bawah opsional — kosongkan bila ingin menggunakan judul resmi bawaan sistem.
               </p>
             </div>
@@ -1144,25 +1149,35 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
                 </p>
               </div>
 
-              {/* Urutan Baris (Sortir) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Urutkan Berdasarkan:
+              {/* Urutan Baris (Sortir Toggle Tanpa Select) */}
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Urutkan Berdasarkan (Klik untuk Toggle):
                   </label>
-                  <select
-                    value={sortKey}
-                    onChange={(e) => setSortKey(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
-                  >
-                    {sortOptions.map(opt => (
-                      <option key={opt.key} value={opt.key}>{opt.label}</option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sortOptions.map((opt) => {
+                      const active = sortKey === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setSortKey(opt.key)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                            active
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                     Arah Urutan:
                   </label>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1268,9 +1283,9 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
                 type="button"
                 onClick={onClose}
                 disabled={isSubmitting}
-                className="px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                className="px-5 py-2.5 text-sm font-bold rounded-2xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
               >
-                Batal
+                Tidak, Tutup
               </button>
             )}
 
@@ -1279,26 +1294,26 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
                 type="button"
                 onClick={handleNextQaStep}
                 disabled={isSubmitting}
-                className="px-5 py-2.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                className="px-6 py-2.5 text-sm font-extrabold rounded-2xl bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
               >
                 <span>Lanjut</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
               <button
                 type="submit"
                 disabled={isSubmitting || selectedColumns.length === 0}
-                className="px-5 py-2.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                className="px-6 py-2.5 text-sm font-extrabold rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
               >
                 {isSubmitting ? (
                   <>
-                    <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     <span>Memproses PDF...</span>
                   </>
                 ) : (
                   <>
                     <FileText className="w-4 h-4" />
-                    <span>Unduh Dokumen PDF</span>
+                    <span>Ya, Unduh Dokumen PDF</span>
                   </>
                 )}
               </button>

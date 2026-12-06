@@ -38,3 +38,45 @@ export function formatDateOnly(dateString: string): string {
     return dateString;
   }
 }
+
+/**
+ * Mengubah kode/nama peran sistem menjadi label Bahasa Indonesia ringkas & tidak ambigu
+ * untuk lencana jabatan (badge user) di seluruh antarmuka, tanpa mengubah kode peran di database.
+ */
+export function formatRoleLabel(role?: string | null, isSoloClerk?: boolean): string {
+  if (isSoloClerk) return 'Klerk Mandiri';
+  if (!role) return 'Petugas';
+  const raw = role.trim();
+  const upper = raw.toUpperCase();
+  if (upper === 'CLERK' || upper === 'KLERK') return 'Klerk';
+  if (upper === 'KLERK SOLO' || upper === '⭐ KLERK SOLO') return 'Klerk Mandiri';
+  if (upper === 'FOREMAN' || upper === 'MANDOR') return 'Mandor';
+  if (upper === 'SPV.' || upper === 'SPV' || upper === 'SUPERVISOR' || upper === 'PENGAWAS') return 'Pengawas';
+  if (upper === 'DEPT. MANAGER' || upper === 'DEPT_MANAGER' || upper === 'MANAGER' || upper === 'MANAJER BAGIAN') {
+    return 'Manajer Bagian';
+  }
+  if (
+    upper === 'KTT/PROJ. MANAGER' ||
+    upper === 'KTT_PM' ||
+    upper === 'PM' ||
+    upper === 'PROJECT MANAGER' ||
+    upper === 'MANAJER PROYEK'
+  ) {
+    return 'Manajer Proyek';
+  }
+  if (upper === 'CEO/DIREKTUR' || upper === 'CEO' || upper === 'DIRECTOR' || upper === 'DIREKTUR') {
+    return 'Direktur';
+  }
+  if (
+    upper === 'VIEWER/PENGAMAT' ||
+    upper === 'VIEWER' ||
+    upper === 'OBSERVER' ||
+    upper === 'PENGAMAT'
+  ) {
+    return 'Pengamat';
+  }
+  if (upper === 'CSA' || upper === 'COMPANY_SUPER_ADMIN') return 'Admin Perusahaan';
+  if (upper === 'PSA' || upper === 'PLATFORM_SUPER_ADMIN') return 'Admin Platform';
+  return raw;
+}
+

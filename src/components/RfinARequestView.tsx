@@ -185,22 +185,26 @@ export const RfinARequestView: React.FC = () => {
         </div>
       )}
 
-      {/* Formulir Pendaftaran QA Cards */}
-      <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-5">
+      {/* Formulir Pendaftaran QA Cards Besar */}
+      <form onSubmit={handleSubmit} className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-6">
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <FileText className="h-4 w-4 text-blue-600" /> Pendaftaran Perusahaan & Calon Admin Utama
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <FileText className="h-5 w-5 text-blue-600" /> Pendaftaran Perusahaan &amp; Calon Admin Utama
             </h2>
-            <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
-              Langkah {qaStep} dari 3
+            <span className="text-xs font-bold text-blue-700 dark:text-blue-300">
+              Kartu {qaStep} dari 3
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-2">
             {([1, 2, 3] as const).map((s) => (
-              <div
+              <button
                 key={s}
-                className={`h-1.5 rounded-full transition-colors ${
+                type="button"
+                onClick={() => {
+                  if (s <= qaStep) setQaStep(s);
+                }}
+                className={`h-2.5 rounded-full transition-colors cursor-pointer ${
                   s <= qaStep
                     ? 'bg-blue-600 dark:bg-blue-400'
                     : 'bg-slate-200 dark:bg-slate-800'
@@ -212,12 +216,12 @@ export const RfinARequestView: React.FC = () => {
 
         {/* KARTU 1: IDENTITAS PERUSAHAAN */}
         {qaStep === 1 && (
-          <div className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+          <div className="space-y-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-5">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
                 Apa identitas resmi perusahaan yang akan didaftarkan?
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
                 Masukkan nama legal badan usaha, NPWP 16 digit, dan alamat domisili kantor.
               </p>
             </div>
@@ -362,24 +366,25 @@ export const RfinARequestView: React.FC = () => {
               </div>
             </div>
 
-            <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                required
-                disabled={busy}
-                checked={declarationAccepted}
-                onChange={(e) => setDeclarationAccepted(e.target.checked)}
-                className="mt-0.5 rounded text-blue-600"
-              />
-              <span>
+            <button
+              type="button"
+              onClick={() => setDeclarationAccepted((v) => !v)}
+              className={`w-full flex items-start gap-3 rounded-2xl border-2 p-4 text-left text-sm transition-all cursor-pointer ${
+                declarationAccepted
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/40 dark:text-emerald-100'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300'
+              }`}
+            >
+              <span className="mt-0.5 font-extrabold text-base">{declarationAccepted ? '✓' : '○'}</span>
+              <span className="font-semibold">
                 Saya menyatakan bahwa data perusahaan yang diajukan adalah benar, dan email yang tercantum berhak menerima kode aktivasi RFIN-A untuk mengelola Ruang Kerja Perusahaan.
               </span>
-            </label>
+            </button>
           </div>
         )}
 
         {/* Navigasi QA Cards */}
-        <div className="flex items-center justify-between gap-3 pt-1">
+        <div className="flex items-center justify-between gap-3 pt-2">
           {qaStep > 1 ? (
             <button
               type="button"
@@ -388,9 +393,9 @@ export const RfinARequestView: React.FC = () => {
                 setMessage('');
                 setQaStep((s) => (s - 1) as 1 | 2 | 3);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 dark:border-slate-700 px-5 py-3 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-4 w-4" />
               <span>Kembali</span>
             </button>
           ) : (
@@ -402,19 +407,19 @@ export const RfinARequestView: React.FC = () => {
               type="button"
               disabled={busy}
               onClick={handleNextQaStep}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-2xl bg-blue-600 px-6 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-blue-700 cursor-pointer"
             >
               <span>Lanjut</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight className="h-4 w-4" />
             </button>
           ) : (
             <button
               type="submit"
               disabled={busy || !declarationAccepted}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
             >
               <Send className="h-4 w-4" />
-              <span>{busy ? 'Mengirim Permohonan...' : 'Kirim Permohonan Pendaftaran (RFIN-A)'}</span>
+              <span>{busy ? 'Mengirim Permohonan...' : 'Ya, Kirim Permohonan Pendaftaran (RFIN-A)'}</span>
             </button>
           )}
         </div>

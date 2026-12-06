@@ -31,7 +31,8 @@ import {
 import { MutasiBarang, SupplierStore, UserProfile, ProjectReceiptAlbumItem } from '../types';
 import { uploadReceiptFile, fetchSupplierStores, saveSupplierStore, buildProjectReceiptAlbum, createProjectReceipt } from '../lib/receiptStorage';
 import { getSupabaseClient } from '../lib/supabase';
-import { formatDateTime } from '../lib/formatters';
+import { formatDateTime, formatRoleLabel } from '../lib/formatters';
+import { useApp } from '../context/AppContext';
 
 interface EditableItemRow {
   mutationId: string;
@@ -65,6 +66,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   projectId,
   onSuccess
 }) => {
+  const { activeRole } = useApp();
   // State Langkah Alur (Pertanyaan -> Pilih Album / Form Baru)
   const [flowStep, setFlowStep] = useState<ReceiptFlowStep>('QUESTION');
   const [formQaStep, setFormQaStep] = useState<1 | 2 | 3>(1);
@@ -527,41 +529,36 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 
   if (!isOpen) return null;
 
+  const suggestedStorePills = useMemo(() => {
+    const s = new Set<string>();
+    for (const st of knownStores) if (st.nama_toko?.trim()) s.add(st.nama_toko.trim());
+    for (const al of albumItems) if (al.storeName?.trim()) s.add(al.storeName.trim());
+    return Array.from(s).slice(0, 8);
+  }, [knownStores, albumItems]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/70 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-4xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="relative w-full max-w-4xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
         {/* Header Modal */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-blue-50/70 dark:bg-slate-800/50">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
               <Receipt className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
                   Penyelarasan Nota Resmi Toko
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200">
+                  {formatRoleLabel(activeRole)}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
                   {itemRows.length} Item Mutasi
                 </span>
-                {flowStep === 'QUESTION' && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
-                    Langkah 1: Asal Usul Nota
-                  </span>
-                )}
-                {flowStep === 'ALBUM_PICK' && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800">
-                    Pilih dari Album Nota
-                  </span>
-                )}
-                {flowStep === 'FORM_LINKED' && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800">
-                    Tertaut ke Album: {storeName || 'Nota'}
-                  </span>
-                )}
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Menerapkan nomor nota, harga riil, dan foto fisik nota toko melalui metode penggantian (DIGANTI) tanpa hapus data.
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                Menerapkan nomor nota, harga riil, dan berkas fisik nota toko secara sah tanpa merusak jejak audit.
               </p>
             </div>
           </div>
@@ -570,81 +567,79 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-2 rounded-2xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* =========================================================================
-            TAHAP 1: KARTU PERTANYAAN (Apakah Nota Sudah Pernah Diunggah Sebelumnya?)
+            TAHAP 1: KARTU PERTANYAAN BESAR (Apakah Nota Sudah Pernah Diunggah Sebelumnya?)
         ========================================================================= */}
         {flowStep === 'QUESTION' && (
-          <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center text-center space-y-6">
+          <div className="flex-1 overflow-y-auto p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-6">
             <div className="w-16 h-16 rounded-3xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200/80 dark:border-blue-800 flex items-center justify-center shadow-inner">
               <HelpCircle className="w-8 h-8" />
             </div>
 
-            <div className="space-y-2 max-w-lg">
-              <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            <div className="space-y-2 max-w-2xl">
+              <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
                 Apakah berkas nota fisik ini sudah pernah diunggah sebelumnya?
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Pilih salah satu agar berkas tidak terunggah ganda, kapasitas penyimpanan tetap hemat, dan seluruh item dapat saling terhubung ke nota yang sama.
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                Pilih salah satu kartu di bawah agar berkas tidak terunggah ganda dan seluruh item se-nota otomatis saling terhubung.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-xl text-left">
-              {/* Opsi 1: Ya, Sudah Pernah Diunggah (Pilih dari Album) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-2xl text-left">
               <button
                 type="button"
                 onClick={() => setFlowStep('ALBUM_PICK')}
-                className="p-4 rounded-2xl border-2 border-indigo-200 dark:border-indigo-800/80 bg-gradient-to-b from-indigo-50/70 to-indigo-50/30 dark:from-indigo-950/40 dark:to-indigo-950/10 hover:border-indigo-600 dark:hover:border-indigo-400 hover:shadow-lg transition-all cursor-pointer flex flex-col justify-between group"
+                className="p-5 rounded-3xl border-2 border-indigo-200 dark:border-indigo-800/80 bg-gradient-to-b from-indigo-50/70 to-indigo-50/30 dark:from-indigo-950/40 dark:to-indigo-950/10 hover:border-indigo-600 dark:hover:border-indigo-400 hover:shadow-lg transition-all cursor-pointer flex flex-col justify-between group"
               >
-                <div className="space-y-2.5">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform shadow-xs">
-                    <Images className="w-5 h-5" />
+                <div className="space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform shadow-xs">
+                    <Images className="w-6 h-6" />
                   </div>
                   <div>
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <span>Ya, Sudah Pernah Diunggah</span>
+                    <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      Ya, Sudah Ada di Album Nota
                     </h4>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-snug">
+                    <p className="text-sm text-slate-600 dark:text-slate-300 mt-1 leading-snug">
                       Pilih dari <b>Album Nota</b> yang sudah ada. Nomor nota, nama toko, dan foto langsung tertaut tanpa unggah ulang.
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-4 pt-2.5 border-t border-indigo-100 dark:border-indigo-900/60 flex items-center justify-between text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                  <span>{albumItems.length} Nota di Album</span>
+                <div className="mt-4 pt-3 border-t border-indigo-100 dark:border-indigo-900/60 flex items-center justify-between text-sm font-extrabold text-indigo-600 dark:text-indigo-400">
+                  <span>{albumItems.length} Nota Tersedia</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </div>
               </button>
 
-              {/* Opsi 2: Belum, Unggah Berkas Nota Baru */}
               <button
                 type="button"
                 onClick={() => {
                   setFormQaStep(1);
                   setFlowStep('FORM_NEW');
                 }}
-                className="p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600 dark:hover:border-blue-400 hover:shadow-lg transition-all cursor-pointer flex flex-col justify-between group"
+                className="p-5 rounded-3xl border-2 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-600 dark:hover:border-blue-400 hover:shadow-lg transition-all cursor-pointer flex flex-col justify-between group"
               >
-                <div className="space-y-2.5">
-                  <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 flex items-center justify-center group-hover:scale-110 transition-transform shadow-xs">
-                    <Upload className="w-5 h-5" />
+                <div className="space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 flex items-center justify-center group-hover:scale-110 transition-transform shadow-xs">
+                    <Upload className="w-6 h-6" />
                   </div>
                   <div>
-                    <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <span>Belum, Unggah Nota Baru</span>
+                    <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      Belum, Unggah Nota Baru
                     </h4>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-snug">
-                      Unggah foto kamera atau pindai PDF bon baru dari toko. Nota ini otomatis masuk ke Album Proyek untuk item berikutnya.
+                    <p className="text-sm text-slate-600 dark:text-slate-300 mt-1 leading-snug">
+                      Unggah foto kamera atau PDF bon baru dari toko. Otomatis tersimpan ke Album Proyek untuk item berikutnya.
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-4 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs font-bold text-blue-600 dark:text-blue-400">
+                <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-sm font-extrabold text-blue-600 dark:text-blue-400">
                   <span>Unggah Berkas Baru</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </div>
@@ -821,26 +816,30 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
         ========================================================================= */}
         {(flowStep === 'FORM_NEW' || flowStep === 'FORM_LINKED') && (
           <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-            {/* Indikator Langkah QA Cards */}
+            {/* Indikator Langkah QA Cards Interaktif */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-bold">
+              <div className="flex items-center justify-between text-xs font-bold">
                 <span className="text-blue-700 dark:text-blue-300">
-                  Langkah {formQaStep} dari 3 —{' '}
+                  Kartu {formQaStep} dari 3 —{' '}
                   {formQaStep === 1
-                    ? 'Identitas Nota & Berkas Fisik'
+                    ? 'Identitas Toko & Berkas Nota'
                     : formQaStep === 2
-                    ? 'Rincian Item & Harga Satuan'
-                    : 'Konfirmasi & Rekonsiliasi Nota'}
+                    ? 'Rincian Volume & Harga Satuan'
+                    : 'Konfirmasi Akhir Ya / Tidak'}
                 </span>
                 <span className="text-slate-400">
                   {Math.round((formQaStep / 3) * 100)}%
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-2">
                 {([1, 2, 3] as const).map((stepNum) => (
-                  <div
+                  <button
                     key={stepNum}
-                    className={`h-1.5 rounded-full transition-colors ${
+                    type="button"
+                    onClick={() => {
+                      if (stepNum <= formQaStep) setFormQaStep(stepNum);
+                    }}
+                    className={`h-2.5 rounded-full transition-colors cursor-pointer ${
                       stepNum <= formQaStep
                         ? flowStep === 'FORM_LINKED'
                           ? 'bg-indigo-600 dark:bg-indigo-400'
@@ -907,38 +906,62 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 
             {/* KARTU 1: IDENTITAS TOKO & LEMBAR NOTA FISIK */}
             {formQaStep === 1 && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 p-4 space-y-3.5">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 p-5 space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
                   Dari toko mana dan berapa nomor nota resminya?
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Lengkapi identitas toko, tanggal nota, nomor seri faktur, dan lampiran berkas fisik.
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                  Klik nama toko langganan di bawah atau lengkapi identitas nota beserta berkas fisiknya.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {suggestedStorePills.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    Pilih Cepat Toko Langganan (Toggle):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {suggestedStorePills.map((st) => {
+                      const active = storeName === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => {
+                            setStoreName(active ? '' : st);
+                            const matched = knownStores.find((k) => k.nama_toko === st);
+                            if (!active && matched?.telepon) setStoreContact(matched.telepon);
+                          }}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                            active
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {active ? '✓ ' : ''}
+                          {st}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {/* Nama Toko */}
                 <div className="space-y-1 sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="block text-sm font-bold text-slate-700 dark:text-slate-200">
                     Nama Toko / Suplier *
                   </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      required
-                      list="store-suggestions"
-                      value={storeName}
-                      onChange={(e) => setStoreName(e.target.value)}
-                      placeholder="Contoh: CV. SIAGA MUDA / TB Sumber Rezeki"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
-                    />
-                    <datalist id="store-suggestions">
-                      {knownStores.map((s) => (
-                        <option key={s.id} value={s.nama_toko} />
-                      ))}
-                    </datalist>
-                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={storeName}
+                    onChange={(e) => setStoreName(e.target.value)}
+                    placeholder="Contoh: CV. SIAGA MUDA / TB Sumber Rezeki"
+                    className="w-full px-3.5 py-2.5 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
                 </div>
 
                 {/* Nomor Kontak Toko */}
@@ -1222,11 +1245,11 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
             <div className="space-y-4">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Periksa kembali sebelum menerapkan nota resmi
+                  <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    Apakah identitas dan nilai nota resmi ini sudah benar?
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Pastikan identitas toko, nomor seri nota, dan akumulasi rupiah sudah sesuai dengan lembar fisik.
+                  <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                    Pastikan toko, nomor seri nota, dan akumulasi rupiah sudah sesuai lembar fisik sebelum disimpan.
                   </p>
                 </div>
 
@@ -1336,9 +1359,9 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 type="button"
                 onClick={onClose}
                 disabled={isSubmitting}
-                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+                className="px-5 py-2.5 text-sm font-bold rounded-2xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
               >
-                Batal
+                Tidak, Tutup
               </button>
             )}
 
@@ -1347,10 +1370,10 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 type="button"
                 onClick={handleNextFormQaStep}
                 disabled={isSubmitting}
-                className="px-5 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="px-6 py-2.5 text-sm font-extrabold rounded-2xl bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors flex items-center gap-2 cursor-pointer"
               >
                 <span>Lanjut</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-4 h-4" />
               </button>
             )}
 
@@ -1359,10 +1382,10 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                 type="button"
                 onClick={handleSubmit}
                 disabled={isSubmitting || itemRows.length === 0}
-                className={`px-5 py-2 text-xs font-bold rounded-xl text-white shadow-xs transition-colors flex items-center gap-2 cursor-pointer ${
+                className={`px-6 py-2.5 text-sm font-extrabold rounded-2xl text-white shadow-md transition-colors flex items-center gap-2 cursor-pointer ${
                   flowStep === 'FORM_LINKED'
                     ? 'bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50'
-                    : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50'
+                    : 'bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50'
                 }`}
               >
                 {flowStep === 'FORM_LINKED' ? <Link2 className="w-4 h-4" /> : <Receipt className="w-4 h-4" />}
@@ -1370,8 +1393,8 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                   {isSubmitting
                     ? 'Menyimpan...'
                     : flowStep === 'FORM_LINKED'
-                    ? `Simpan & Tautkan ke Nota Ini (${itemRows.length} Item)`
-                    : `Simpan & Terapkan Nota (${itemRows.length} Item)`}
+                    ? `Ya, Tautkan Nota (${itemRows.length} Item)`
+                    : `Ya, Simpan & Terapkan Nota (${itemRows.length} Item)`}
                 </span>
               </button>
             )}

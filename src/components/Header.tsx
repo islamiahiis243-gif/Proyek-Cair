@@ -18,7 +18,7 @@ import {
   Bell,
   Mail
 } from 'lucide-react';
-import { formatRupiah } from '../lib/formatters';
+import { formatRupiah, formatRoleLabel } from '../lib/formatters';
 import { resolveStockApprovalTargetTab } from '../lib/cashflowEngine';
 import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import { getSupabaseClient } from '../lib/supabase';
@@ -275,8 +275,8 @@ export const Header: React.FC = () => {
                   title: `${pendingStockApprovalCount} Antrean Persetujuan Mutasi Barang`,
                   message:
                     stockApprovalTargetTab === 'OFFICIAL_DOCUMENTS'
-                      ? `Menunggu tindakan jabatan ${activeRole} pada Dokumen Resmi Mutasi Barang.`
-                      : `Menunggu tindakan jabatan ${activeRole} di Jurnal Mutasi / Dokumen Resmi Barang.`,
+                      ? `Menunggu tindakan jabatan ${formatRoleLabel(activeRole)} pada Dokumen Resmi Mutasi Barang.`
+                      : `Menunggu tindakan jabatan ${formatRoleLabel(activeRole)} di Jurnal Mutasi / Dokumen Resmi Barang.`,
                   tone: 'sky' as const,
                   actionLabel:
                     stockApprovalTargetTab === 'OFFICIAL_DOCUMENTS'
@@ -297,8 +297,8 @@ export const Header: React.FC = () => {
                   title: `${pendingCashApprovalCount} Antrean Persetujuan Mutasi Dana`,
                   message:
                     cashApprovalTargetTab === 'DOCUMENTS'
-                      ? `Menunggu tindakan jabatan ${activeRole} pada Berita Acara Kas.`
-                      : `Menunggu tindakan jabatan ${activeRole} di Jurnal Kas / Berita Acara Kas.`,
+                      ? `Menunggu tindakan jabatan ${formatRoleLabel(activeRole)} pada Berita Acara Kas.`
+                      : `Menunggu tindakan jabatan ${formatRoleLabel(activeRole)} di Jurnal Kas / Berita Acara Kas.`,
                   tone: 'amber' as const,
                   actionLabel:
                     cashApprovalTargetTab === 'DOCUMENTS'
@@ -317,7 +317,7 @@ export const Header: React.FC = () => {
                 {
                   id: 'op-po-approval',
                   title: `${pendingPoApprovalCount} Antrean Persetujuan Surat Pesanan (PO)`,
-                  message: `Menunggu tindakan jabatan ${activeRole} pada Daftar Surat Pesanan (PO).`,
+                  message: `Menunggu tindakan jabatan ${formatRoleLabel(activeRole)} pada Daftar Surat Pesanan (PO).`,
                   tone: 'amber' as const,
                   actionLabel: 'Buka Pengadaan & PO',
                   onClick: () => {
@@ -333,7 +333,7 @@ export const Header: React.FC = () => {
                 {
                   id: 'op-doc-approval',
                   title: `${pendingDocumentApprovalCount} Laporan Terpadu Menunggu Pengesahan`,
-                  message: `Menunggu tinjauan jabatan ${activeRole} di Studio Laporan PDF.`,
+                  message: `Menunggu tinjauan jabatan ${formatRoleLabel(activeRole)} di Studio Laporan PDF.`,
                   tone: 'teal' as const,
                   actionLabel: 'Buka Studio Laporan',
                   onClick: () => {
@@ -557,15 +557,13 @@ export const Header: React.FC = () => {
                 <span className="truncate max-w-[80px] sm:max-w-none">
                   {appMode === 'IMPERSONATE'
                     ? isSoloClerk
-                      ? '⭐ Klerk Solo'
-                      : activeRole === 'Viewer/Pengamat'
-                      ? 'PENGAMAT'
-                      : activeRole
+                      ? '⭐ Klerk Mandiri'
+                      : formatRoleLabel(activeRole)
                     : appMode === 'CSA'
-                    ? 'CSA'
+                    ? 'Admin Perusahaan'
                     : appMode === 'PSA'
-                    ? 'PSA'
-                    : 'PRIBADI'}
+                    ? 'Admin Platform'
+                    : 'Pribadi'}
                 </span>
                 <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
               </div>
@@ -652,7 +650,7 @@ export const Header: React.FC = () => {
                           </div>
                           <div className="mt-1.5 flex items-center justify-between gap-2">
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                              Jabatan: {proj.role_name || role}
+                              Jabatan: {formatRoleLabel(proj.role_name || role)}
                             </span>
                             {['Dept. Manager', 'KTT/Proj. Manager', 'CEO/Direktur', 'Spv.'].includes(role) && (
                               <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-semibold">TTE/QR</span>

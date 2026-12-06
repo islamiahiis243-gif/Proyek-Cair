@@ -22,10 +22,16 @@ import {
   Play,
   Sparkles,
   ArrowRightCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  PenLine,
+  X,
   Scale,
   Lock,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { formatRoleLabel } from '../lib/formatters';
 import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   DailyClientRequestCategory,
@@ -240,6 +246,10 @@ export const DailyProgressView: React.FC = () => {
   const [rainCondition, setRainCondition] = useState<DailyWeatherCondition>('HUJAN_DERAS');
   const [rainImpact, setRainImpact] = useState<DailyWeatherImpact>('HENTI_KERJA');
   const [rainNote, setRainNote] = useState('');
+  const [showRainQaModal, setShowRainQaModal] = useState(false);
+  const [rainQaStep, setRainQaStep] = useState<1 | 2 | 3>(1);
+  const [rainSelectedNotes, setRainSelectedNotes] = useState<string[]>([]);
+  const [rainShowCustomNote, setRainShowCustomNote] = useState(false);
 
   const ongoingRainLog = useMemo(
     () => projectWeatherLogs.find((w) => !w.ended_at) || null,
@@ -284,8 +294,9 @@ export const DailyProgressView: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // State pengajuan permohonan dukungan klien berdiri sendiri (2-arah kapan saja tanpa harus buka wizard penuh)
+  // State pengajuan permohonan dukungan klien berdiri sendiri (2-arah kapan saja lewat Kartu Q/A Besar)
   const [showNewClientReqForm, setShowNewClientReqForm] = useState(false);
+  const [clientReqQaStep, setClientReqQaStep] = useState<1 | 2 | 3 | 4>(1);
   const [reqDate, setReqDate] = useState(() => getLocalDateIso());
   const [reqCategory, setReqCategory] = useState<DailyClientRequestCategory>('MATERIAL_JATAH_KLIEN');
   const [reqPriority, setReqPriority] = useState<'NORMAL' | 'MENDESAK'>('NORMAL');
@@ -297,13 +308,23 @@ export const DailyProgressView: React.FC = () => {
   const [reqReturnDate, setReqReturnDate] = useState('');
   const [actionDialog, setActionDialog] = useState<
     | null
-    | { kind: 'VOID'; report: DailyProgressReport; input: string }
+    | {
+        kind: 'VOID';
+        report: DailyProgressReport;
+        step: 1 | 2;
+        selectedPresets: string[];
+        showCustom: boolean;
+        input: string;
+      }
     | {
         kind: 'CLIENT_REQ_NOTE';
         reportId: string;
         requestId: string;
         nextStatus: DailyClientRequestStatus;
         label: string;
+        step: 1 | 2;
+        selectedPresets: string[];
+        showCustom: boolean;
         input: string;
       }
   >(null);
@@ -314,6 +335,7 @@ export const DailyProgressView: React.FC = () => {
     setEditingReport(null);
     setModalClientReviewMode(false);
     setShowNewClientReqForm(false);
+    setShowRainQaModal(false);
     setActionDialog(null);
     setSearchQuery('');
     setStatusFilter('ALL');
@@ -524,12 +546,20 @@ export const DailyProgressView: React.FC = () => {
       setReqTitle('');
       setReqSpec('');
       setReqBoqItemId('');
+      setClientReqQaStep(1);
       setShowNewClientReqForm(false);
     }
   };
 
   const handleVoid = (report: DailyProgressReport) => {
-    setActionDialog({ kind: 'VOID', report, input: '' });
+    setActionDialog({
+      kind: 'VOID',
+      report,
+      step: 1,
+      selectedPresets: ['Tercatat ganda pada tanggal yang sama'],
+      showCustom: false,
+      input: '',
+    });
   };
 
   const canSyncSchedule = !isViewer;
@@ -613,27 +643,38 @@ export const DailyProgressView: React.FC = () => {
           : nextStatus === 'DISETUJUI'
           ? 'Disetujui Klien'
           : 'Ditolak / Perlu Penyesuaian',
+      step: 1,
+      selectedPresets: [],
+      showCustom: Boolean(existingComment.trim()),
       input: existingComment,
     });
   };
 
+  const composeActionDialogText = (dlg: NonNullable<typeof actionDialog>): string => {
+    const parts = [...dlg.selectedPresets];
+    if (dlg.showCustom && dlg.input.trim()) {
+      parts.push(dlg.input.trim());
+    }
+    return parts.join('; ').trim();
+  };
+
   const handleConfirmActionDialog = async () => {
     if (!actionDialog) return;
+    const composed = composeActionDialogText(actionDialog);
     if (actionDialog.kind === 'VOID') {
-      const reason = actionDialog.input.trim();
-      if (!reason) {
-        showToast('err', 'Alasan pembatalan wajib diisi.');
+      if (!composed) {
+        showToast('err', 'Pilih atau tulis alasan pembatalan terlebih dahulu.');
         return;
       }
       setBusyId(actionDialog.report.id);
-      const res = await batalDailyProgressReport(actionDialog.report.id, reason);
+      const res = await batalDailyProgressReport(actionDialog.report.id, composed);
       setBusyId(null);
       setActionDialog(null);
       showToast(res.success ? 'ok' : 'err', res.message);
       return;
     }
     setBusyId(actionDialog.requestId);
-    const note = actionDialog.input.trim() || undefined;
+    const note = composed || undefined;
     const res = await updateDailyClientRequestStatus(
       actionDialog.reportId,
       actionDialog.requestId,
@@ -710,7 +751,7 @@ export const DailyProgressView: React.FC = () => {
                 className="inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2.5 text-xs font-bold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
               >
                 <CloudRain className="h-4 w-4" />
-                Stopwatch Hujan · Mulai
+                Hitung Waktu Hujan · Mulai
               </button>
             )}
 
@@ -752,7 +793,7 @@ export const DailyProgressView: React.FC = () => {
                   className="inline-flex items-center gap-2 rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-slate-800"
                 >
                   <Lock className="h-4 w-4" />
-                  Lihat Laporan Hari Ini (Dikunci {todayAcc.lockedByRole})
+                  Lihat Laporan Hari Ini (Dikunci {formatRoleLabel(todayAcc.lockedByRole)})
                 </button>
               );
             })()}
@@ -979,7 +1020,7 @@ export const DailyProgressView: React.FC = () => {
                 activeTab === 'MEDIA' ? 'text-white' : 'text-indigo-600 dark:text-fuchsia-300'
               }`}
             />
-            <span>Feed & Reel</span>
+            <span>Linimasa &amp; Klip</span>
             <span
               className={`rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
                 activeTab === 'MEDIA'
@@ -1387,171 +1428,29 @@ export const DailyProgressView: React.FC = () => {
       {activeTab === 'CLIENT_REQUESTS' && (
         <div className="space-y-3">
           {!isViewer && (
-            <div className="rounded-2xl border border-purple-500/25 bg-white p-4 dark:bg-slate-900">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-purple-500/25 bg-white p-5 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
-                    <Send className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+                  <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
+                    <Send className="h-5 w-5 text-purple-600 dark:text-purple-400" />
                     Komunikasi &amp; Permohonan Dukungan ke {clientLabel} (2-Arah)
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Permohonan yang diajukan di sini otomatis terhubung ke Laporan Harian tanggal terkait dan langsung tampil di dasbor {clientLabel}.
+                  <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+                    Permohonan otomatis terhubung ke Laporan Harian tanggal terkait dan langsung tampil di dasbor {clientLabel}.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowNewClientReqForm((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-purple-700"
+                  onClick={() => {
+                    setClientReqQaStep(1);
+                    setShowNewClientReqForm(true);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-purple-600 px-5 py-3 text-sm font-extrabold text-white shadow-md hover:bg-purple-700 cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  {showNewClientReqForm ? 'Tutup Form' : `Ajukan Permohonan ke ${clientLabel}`}
+                  <Plus className="h-4 w-4" />
+                  <span>Ajukan Permohonan ke {clientLabel}</span>
                 </button>
               </div>
-
-              {showNewClientReqForm && (
-                <form
-                  onSubmit={handleSubmitStandaloneClientReq}
-                  className="mt-3 space-y-3 rounded-xl border border-purple-200/80 bg-purple-50/40 p-3.5 dark:border-purple-900/60 dark:bg-purple-950/20"
-                >
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        Tanggal Pengajuan
-                      </label>
-                      <input
-                        type="date"
-                        value={reqDate}
-                        onChange={(e) => setReqDate(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        Kategori Dukungan
-                      </label>
-                      <select
-                        value={reqCategory}
-                        onChange={(e) => setReqCategory(e.target.value as DailyClientRequestCategory)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      >
-                        <option value="MATERIAL_JATAH_KLIEN">Material Jatah Klien</option>
-                        <option value="PEMINJAMAN_ALAT">Peminjaman Alat / Unit</option>
-                        <option value="IZIN_KERJA_PTW">Izin Kerja / PTW</option>
-                        <option value="KEPUTUSAN_TEKNIS">Keputusan Teknis / Gambar</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        Prioritas
-                      </label>
-                      <select
-                        value={reqPriority}
-                        onChange={(e) => setReqPriority(e.target.value as 'NORMAL' | 'MENDESAK')}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      >
-                        <option value="NORMAL">Normal</option>
-                        <option value="MENDESAK">Mendesak (Hambat Kerja)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        Target Dibutuhkan
-                      </label>
-                      <input
-                        type="date"
-                        value={reqTargetDate}
-                        onChange={(e) => setReqTargetDate(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      />
-                    </div>
-                  </div>
-
-                  {reqCategory === 'MATERIAL_JATAH_KLIEN' && clientSuppliedShortages.length > 0 && (
-                    <div>
-                      <div className="mb-1 text-[11px] font-semibold text-purple-800 dark:text-purple-300">
-                        Saran Cepat Material Jatah {clientLabel} yang Belum Tiba Penuh:
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {clientSuppliedShortages.slice(0, 6).map((sh) => (
-                          <button
-                            key={sh.boqItemId}
-                            type="button"
-                            onClick={() => {
-                              setReqBoqItemId(sh.boqItemId);
-                              setReqTitle(`Penyediaan ${sh.namaBarang} (${sh.kodeBoq})`);
-                              setReqSpec(`Sisa kebutuhan ${sh.sisaBelumTiba} ${sh.satuan}`);
-                            }}
-                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                              reqBoqItemId === sh.boqItemId
-                                ? 'border-purple-600 bg-purple-600 text-white'
-                                : 'border-purple-300 bg-white text-purple-800 hover:bg-purple-100 dark:border-purple-800 dark:bg-slate-800 dark:text-purple-200'
-                            }`}
-                          >
-                            {sh.namaBarang} (Sisa {sh.sisaBelumTiba} {sh.satuan})
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {reqCategory === 'IZIN_KERJA_PTW' && (
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        Jenis Izin Kerja (PTW)
-                      </label>
-                      <select
-                        value={reqPtwType}
-                        onChange={(e) => setReqPtwType(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      >
-                        {PTW_PERMIT_TYPES.map((ptw) => (
-                          <option key={ptw} value={ptw}>
-                            {ptw}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {reqCategory === 'PEMINJAMAN_ALAT' && (
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        Rencana Tanggal Pengembalian Alat
-                      </label>
-                      <input
-                        type="date"
-                        value={reqReturnDate}
-                        onChange={(e) => setReqReturnDate(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:w-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      />
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-                    <input
-                      type="text"
-                      value={reqTitle}
-                      onChange={(e) => setReqTitle(e.target.value)}
-                      placeholder="Uraian permohonan (mis. Persetujuan jalur instalasi pipa / Pengiriman material jatah)..."
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-7 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={reqSpec}
-                      onChange={(e) => setReqSpec(e.target.value)}
-                      placeholder="Spesifikasi / jumlah / lokasi (opsional)..."
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-3 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                    />
-                    <button
-                      type="submit"
-                      disabled={busyId === 'new-client-req'}
-                      className="rounded-lg bg-purple-600 px-3 py-2 text-xs font-bold text-white hover:bg-purple-700 disabled:opacity-60 sm:col-span-2"
-                    >
-                      {busyId === 'new-client-req' ? 'Mengirim...' : 'Kirim Permohonan'}
-                    </button>
-                  </div>
-                </form>
-              )}
             </div>
           )}
 
@@ -1737,83 +1636,31 @@ export const DailyProgressView: React.FC = () => {
       {activeTab === 'WEATHER' && (
         <div className="space-y-4">
           {!isViewer && (
-            <div className="rounded-2xl border border-sky-500/25 bg-white p-4 dark:bg-slate-900">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-sky-500/25 bg-white p-5 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
-                    <CloudRain className="h-4 w-4 text-sky-500" />
-                    Catat Kejadian Hujan (Rentang Jam)
+                  <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
+                    <CloudRain className="h-5 w-5 text-sky-500" />
+                    Pencatatan Kendala Cuaca &amp; Hujan Lapangan
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Seluruh catatan hujan di sini otomatis ditarik ke Laporan Progres Harian sesuai tanggalnya.
+                  <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+                    Seluruh catatan hujan di sini otomatis tersinkron ke Laporan Progres Harian sesuai tanggalnya (antisipasi lupa tekan hitung waktu saat hujan turun).
                   </p>
                 </div>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                <input
-                  type="date"
-                  value={rainFormDate}
-                  onChange={(e) => setRainFormDate(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-                <input
-                  type="time"
-                  value={rainStart}
-                  onChange={(e) => setRainStart(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-                <input
-                  type="time"
-                  value={rainEnd}
-                  onChange={(e) => setRainEnd(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-                <select
-                  value={rainCondition}
-                  onChange={(e) => setRainCondition(e.target.value as DailyWeatherCondition)}
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="HUJAN_DERAS">Hujan Deras</option>
-                  <option value="HUJAN_RINGAN">Hujan Ringan</option>
-                  <option value="ANGIN_KENCANG">Angin Kencang</option>
-                </select>
-                <select
-                  value={rainImpact}
-                  onChange={(e) => setRainImpact(e.target.value as DailyWeatherImpact)}
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                >
-                  <option value="HENTI_KERJA">Henti Kerja</option>
-                  <option value="NORMAL">Tetap Jalan</option>
-                </select>
                 <button
                   type="button"
-                  disabled={busyId === 'rain-manual'}
-                  onClick={async () => {
-                    setBusyId('rain-manual');
-                    const res = await addManualWeatherLog({
-                      log_date: rainFormDate,
-                      start_time: rainStart,
-                      end_time: rainEnd,
-                      kondisi: rainCondition,
-                      dampak: rainImpact,
-                      catatan: rainNote,
-                    });
-                    setBusyId(null);
-                    if (res.success) setRainNote('');
-                    showToast(res.success ? 'ok' : 'err', res.message);
+                  onClick={() => {
+                    setRainQaStep(1);
+                    setRainSelectedNotes([]);
+                    setRainShowCustomNote(false);
+                    setShowRainQaModal(true);
                   }}
-                  className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700 sm:col-span-2"
+                  className="inline-flex items-center gap-2 rounded-2xl bg-sky-600 px-5 py-3 text-sm font-extrabold text-white shadow-md hover:bg-sky-700 cursor-pointer"
                 >
-                  Simpan
+                  <Plus className="h-4 w-4" />
+                  <span>Catat Kejadian Hujan</span>
                 </button>
               </div>
-              <input
-                type="text"
-                value={rainNote}
-                onChange={(e) => setRainNote(e.target.value)}
-                placeholder="Catatan singkat (opsional, mis. Area tapak cor tergenang)..."
-                className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
             </div>
           )}
 
@@ -1901,68 +1748,985 @@ export const DailyProgressView: React.FC = () => {
         </div>
       )}
 
-      {/* Dialog Konfirmasi Ringan Non-Blocking (Pengganti window.prompt) */}
-      {actionDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              {actionDialog.kind === 'VOID'
-                ? `Batalkan Laporan ${actionDialog.report.report_no}`
-                : `Tandai Permohonan: ${actionDialog.label}`}
-            </h3>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              {actionDialog.kind === 'VOID'
-                ? 'Laporan tidak akan dihapus permanen dan tetap tersimpan sebagai arsip audit.'
-                : `Tambahkan catatan tanggapan dari ${clientLabel} (opsional) sebelum menyimpan status.`}
-            </p>
-            <textarea
-              rows={3}
-              autoFocus
-              value={actionDialog.input}
-              onChange={(e) => setActionDialog({ ...actionDialog, input: e.target.value })}
-              placeholder={
-                actionDialog.kind === 'VOID'
-                  ? 'Tulis alasan pembatalan (wajib)...'
-                  : 'Tulis komentar/catatan (mis. disetujui user dan sedang dimintakan izin pihak terkait, atau mohon pengajuan H-1)...'
-              }
-              className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-            />
-            {actionDialog.kind === 'CLIENT_REQ_NOTE' && (
-              <div className="mt-2.5 space-y-1.5">
-                <div className="text-[10px] font-semibold text-slate-500">Pilih cepat contoh komentar:</div>
-                <div className="flex flex-wrap gap-1">
-                  {CLIENT_COMMENT_QUICK_TEMPLATES.map((tpl) => (
-                    <button
-                      key={tpl}
-                      type="button"
-                      onClick={() => setActionDialog({ ...actionDialog, input: tpl })}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-left text-[10px] text-slate-700 hover:border-purple-400 hover:bg-purple-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                    >
-                      {tpl}
-                    </button>
-                  ))}
+      {/* KARTU Q/A BESAR: AJUKAN PERMOHONAN DUKUNGAN KE KLIEN (4 KARTU INTERAKTIF) */}
+      {showNewClientReqForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-5 backdrop-blur-xs">
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-purple-50/70 px-6 py-4 dark:border-slate-800 dark:bg-purple-950/30">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-purple-600 text-white shadow-sm">
+                  <Send className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      Permohonan Dukungan ke {clientLabel}
+                    </h3>
+                    <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-bold text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
+                      {formatRoleLabel(activeRole)}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Kartu {clientReqQaStep} dari 4 — Langsung terhubung ke Laporan Harian &amp; Dasbor {clientLabel}
+                  </p>
                 </div>
               </div>
-            )}
-            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewClientReqForm(false)}
+                className="rounded-2xl p-2 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 px-6 pt-4">
+              {([1, 2, 3, 4] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => {
+                    if (s <= clientReqQaStep || reqTitle.trim()) setClientReqQaStep(s);
+                  }}
+                  className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                    s <= clientReqQaStep ? 'bg-purple-600 dark:bg-purple-400' : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {clientReqQaStep === 1 && (
+                <div className="space-y-5">
+                  <div>
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Dukungan apa yang dibutuhkan dari {clientLabel}?
+                    </h4>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                      Pilih kategori permohonan dan tingkat kepentingannya di lapangan.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          id: 'MATERIAL_JATAH_KLIEN' as DailyClientRequestCategory,
+                          title: `Material Jatah ${clientLabel}`,
+                          desc: 'Permintaan pengiriman material yang disediakan klien.',
+                        },
+                        {
+                          id: 'PEMINJAMAN_ALAT' as DailyClientRequestCategory,
+                          title: 'Peminjaman Alat / Unit',
+                          desc: 'Pinjam pakai alat berat, kendaraan, atau fasilitas lokasi.',
+                        },
+                        {
+                          id: 'IZIN_KERJA_PTW' as DailyClientRequestCategory,
+                          title: 'Izin Kerja Resmi',
+                          desc: 'Pengajuan izin kerja keselamatan area khusus.',
+                        },
+                        {
+                          id: 'KEPUTUSAN_TEKNIS' as DailyClientRequestCategory,
+                          title: 'Keputusan Teknis / Gambar',
+                          desc: 'Klarifikasi titik kerja, jalur instalasi, atau persetujuan gambar.',
+                        },
+                      ] as const
+                    ).map((cat) => {
+                      const active = reqCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setReqCategory(cat.id)}
+                          className={`rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-purple-600 bg-purple-50/90 shadow-sm dark:border-purple-400 dark:bg-purple-950/40'
+                              : 'border-slate-200 bg-white hover:border-purple-300 dark:border-slate-800 dark:bg-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-base font-extrabold text-slate-900 dark:text-white">{cat.title}</span>
+                            {active && <CheckCircle2 className="h-5 w-5 text-purple-600 dark:text-purple-400" />}
+                          </div>
+                          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{cat.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2 pt-2">
+                    <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                      Seberapa mendesak kebutuhan ini?
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      {(
+                        [
+                          { id: 'NORMAL' as const, label: 'Normal (Terjadwal)', sub: 'Mengikuti jadwal kerja reguler' },
+                          { id: 'MENDESAK' as const, label: 'Mendesak (Hambat Kerja)', sub: 'Pekerjaan tertahan bila belum ada' },
+                        ] as const
+                      ).map((p) => {
+                        const active = reqPriority === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setReqPriority(p.id)}
+                            className={`rounded-2xl border-2 p-3.5 text-left transition-all cursor-pointer ${
+                              active
+                                ? p.id === 'MENDESAK'
+                                  ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/40'
+                                  : 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40'
+                                : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                            }`}
+                          >
+                            <div className="text-base font-extrabold text-slate-900 dark:text-white">{p.label}</div>
+                            <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{p.sub}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {clientReqQaStep === 2 && (
+                <div className="space-y-5">
+                  <div>
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Apa rincian dukungan yang diajukan?
+                    </h4>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                      Klik saran pintar di bawah agar otomatis terisi, atau lengkapi sesuai kondisi lapangan.
+                    </p>
+                  </div>
+
+                  {reqCategory === 'MATERIAL_JATAH_KLIEN' && clientSuppliedShortages.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-sm font-bold text-purple-800 dark:text-purple-300">
+                        Pilih Material Jatah {clientLabel} yang Belum Tiba Penuh:
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {clientSuppliedShortages.slice(0, 8).map((sh) => {
+                          const selected = reqBoqItemId === sh.boqItemId;
+                          return (
+                            <button
+                              key={sh.boqItemId}
+                              type="button"
+                              onClick={() => {
+                                if (selected) {
+                                  setReqBoqItemId('');
+                                } else {
+                                  setReqBoqItemId(sh.boqItemId);
+                                  setReqTitle(`Penyediaan ${sh.namaBarang} (${sh.kodeBoq})`);
+                                  setReqSpec(`Sisa kebutuhan ${sh.sisaBelumTiba} ${sh.satuan}`);
+                                }
+                              }}
+                              className={`rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${
+                                selected
+                                  ? 'border-purple-600 bg-purple-600 text-white shadow-sm'
+                                  : 'border-purple-200 bg-purple-50/50 text-slate-900 hover:border-purple-400 dark:border-purple-800 dark:bg-slate-800 dark:text-white'
+                              }`}
+                            >
+                              <div className="text-sm font-extrabold">{sh.namaBarang}</div>
+                              <div className={`text-xs mt-0.5 ${selected ? 'text-purple-100' : 'text-slate-500 dark:text-slate-300'}`}>
+                                Kode {sh.kodeBoq} · Sisa {sh.sisaBelumTiba} {sh.satuan}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {reqCategory === 'IZIN_KERJA_PTW' && (
+                    <div className="space-y-2">
+                      <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                        Pilih Jenis Izin Kerja (Klik untuk Toggle):
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {PTW_PERMIT_TYPES.map((ptw) => {
+                          const selected = reqPtwType === ptw;
+                          return (
+                            <button
+                              key={ptw}
+                              type="button"
+                              onClick={() => {
+                                setReqPtwType(ptw);
+                                if (!reqTitle.trim()) setReqTitle(`Pengajuan ${ptw}`);
+                              }}
+                              className={`rounded-2xl border-2 p-3 text-left text-sm font-bold transition-all cursor-pointer ${
+                                selected
+                                  ? 'border-purple-600 bg-purple-50 text-purple-900 dark:border-purple-400 dark:bg-purple-950/50 dark:text-purple-100'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-purple-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              }`}
+                            >
+                              {ptw}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {(reqCategory === 'PEMINJAMAN_ALAT' || reqCategory === 'KEPUTUSAN_TEKNIS') && (
+                    <div className="space-y-2">
+                      <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                        Saran Cepat Uraian Permohonan:
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {(reqCategory === 'PEMINJAMAN_ALAT'
+                          ? [
+                              'Peminjaman alat angkat untuk penurunan material berat',
+                              'Peminjaman unit angkut area lokasi proyek',
+                              'Peminjaman sumber daya listrik / genset sementara',
+                            ]
+                          : [
+                              'Konfirmasi titik koordinat & elevasi pemasangan',
+                              'Persetujuan jalur instalasi pipa & kabel lapangan',
+                              'Keputusan penyesuaian gambar kerja lapangan',
+                            ]
+                        ).map((tpl) => {
+                          const selected = reqTitle === tpl;
+                          return (
+                            <button
+                              key={tpl}
+                              type="button"
+                              onClick={() => setReqTitle(selected ? '' : tpl)}
+                              className={`rounded-xl border px-3.5 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                                selected
+                                  ? 'border-purple-600 bg-purple-600 text-white'
+                                  : 'border-slate-300 bg-slate-50 text-slate-700 hover:border-purple-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              }`}
+                            >
+                              {tpl}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="mb-1.5 block text-sm font-bold text-slate-800 dark:text-slate-200">
+                        Uraian Permohonan Utama *
+                      </label>
+                      <input
+                        type="text"
+                        value={reqTitle}
+                        onChange={(e) => setReqTitle(e.target.value)}
+                        placeholder="Contoh: Pengiriman material jatah klien / Persetujuan jalur instalasi..."
+                        className="w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-3 text-base font-semibold text-slate-900 focus:border-purple-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-sm font-bold text-slate-800 dark:text-slate-200">
+                        Jumlah / Spesifikasi / Lokasi Kerja (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={reqSpec}
+                        onChange={(e) => setReqSpec(e.target.value)}
+                        placeholder="Contoh: 20 batang di Area Kantor UDU..."
+                        className="w-full rounded-2xl border-2 border-slate-200 bg-white px-4 py-3 text-base text-slate-900 focus:border-purple-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {clientReqQaStep === 3 && (
+                <div className="space-y-5">
+                  <div>
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Kapan dukungan tersebut dibutuhkan di lapangan?
+                    </h4>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                      Pilih target waktu cepat atau tentukan tanggal spesifik.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    {[
+                      { label: 'Hari Ini', offset: 0 },
+                      { label: 'Besok (H+1)', offset: 1 },
+                      { label: '3 Hari Lagi', offset: 3 },
+                    ].map((opt) => {
+                      const d = new Date();
+                      d.setDate(d.getDate() + opt.offset);
+                      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                      const active = reqTargetDate === iso;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setReqTargetDate(iso)}
+                          className={`rounded-2xl border-2 p-3.5 text-center transition-all cursor-pointer ${
+                            active
+                              ? 'border-purple-600 bg-purple-50 text-purple-900 dark:border-purple-400 dark:bg-purple-950/50 dark:text-purple-100'
+                              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          <div className="text-base font-extrabold">{opt.label}</div>
+                          <div className="font-mono text-xs text-slate-500 mt-0.5">{iso}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-slate-200">
+                        Tanggal Pengajuan (Tautan Laporan Harian)
+                      </label>
+                      <input
+                        type="date"
+                        value={reqDate}
+                        onChange={(e) => setReqDate(e.target.value)}
+                        className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-slate-200">
+                        Target Tanggal Dibutuhkan
+                      </label>
+                      <input
+                        type="date"
+                        value={reqTargetDate}
+                        onChange={(e) => setReqTargetDate(e.target.value)}
+                        className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {reqCategory === 'PEMINJAMAN_ALAT' && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 dark:border-amber-900/50 dark:bg-amber-950/20">
+                      <label className="block text-sm font-bold text-amber-900 dark:text-amber-200">
+                        Rencana Tanggal Pengembalian Alat ke {clientLabel}
+                      </label>
+                      <input
+                        type="date"
+                        value={reqReturnDate}
+                        onChange={(e) => setReqReturnDate(e.target.value)}
+                        className="mt-2 w-full rounded-xl border border-amber-300 bg-white px-3.5 py-2.5 text-base font-semibold sm:w-72 dark:border-amber-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {clientReqQaStep === 4 && (
+                <div className="space-y-5">
+                  <div>
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Apakah permohonan dukungan ini siap dikirimkan ke {clientLabel}?
+                    </h4>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                      Permohonan langsung tercatat dua arah di Laporan Harian ({reqDate}) dan Dasbor {clientLabel}.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border-2 border-purple-200 bg-purple-50/50 p-5 space-y-3 dark:border-purple-800 dark:bg-purple-950/20">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-purple-600 px-3 py-1 text-xs font-extrabold text-white">
+                        {CLIENT_REQUEST_CATEGORY_LABEL[reqCategory]}
+                      </span>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                          reqPriority === 'MENDESAK'
+                            ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                        }`}
+                      >
+                        Prioritas: {reqPriority === 'MENDESAK' ? 'Mendesak' : 'Normal'}
+                      </span>
+                    </div>
+                    <div className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      {reqCategory === 'IZIN_KERJA_PTW' ? `[${reqPtwType}] ` : ''}
+                      {reqTitle || '—'}
+                    </div>
+                    {reqSpec && <div className="text-sm text-slate-700 dark:text-slate-300">Rincian: {reqSpec}</div>}
+                    <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+                      Tanggal Pengajuan: {reqDate} · Target Dibutuhkan: {reqTargetDate || '-'}
+                      {reqCategory === 'PEMINJAMAN_ALAT' && reqReturnDate ? ` · Rencana Kembali: ${reqReturnDate}` : ''}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() =>
+                  clientReqQaStep === 1
+                    ? setShowNewClientReqForm(false)
+                    : setClientReqQaStep((s) => (s - 1) as 1 | 2 | 3 | 4)
+                }
+                className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>{clientReqQaStep === 1 ? 'Tidak, Tutup' : 'Kembali'}</span>
+              </button>
+
+              {clientReqQaStep < 4 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (clientReqQaStep === 2 && !reqTitle.trim()) {
+                      showToast('err', 'Pilih saran atau isi uraian permohonan terlebih dahulu.');
+                      return;
+                    }
+                    setClientReqQaStep((s) => (s + 1) as 1 | 2 | 3 | 4);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-purple-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-purple-700 cursor-pointer"
+                >
+                  <span>Lanjut</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyId === 'new-client-req'}
+                  onClick={(e) => void handleSubmitStandaloneClientReq(e as unknown as React.FormEvent)}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{busyId === 'new-client-req' ? 'Mengirim...' : `Ya, Kirim Permohonan`}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* KARTU Q/A BESAR: CATAT KEJADIAN HUJAN MANUAL (3 KARTU INTERAKTIF) */}
+      {showRainQaModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-5 backdrop-blur-xs">
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-sky-50/70 px-6 py-4 dark:border-slate-800 dark:bg-sky-950/30">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-600 text-white shadow-sm">
+                  <CloudRain className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      Catat Kendala Cuaca &amp; Hujan
+                    </h3>
+                    <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800 dark:bg-sky-900/60 dark:text-sky-200">
+                      {formatRoleLabel(activeRole)}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Kartu {rainQaStep} dari 3 — Otomatis masuk ke Laporan Harian sesuai tanggal kejadian
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRainQaModal(false)}
+                className="rounded-2xl p-2 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 px-6 pt-4">
+              {([1, 2, 3] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setRainQaStep(s)}
+                  className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                    s <= rainQaStep ? 'bg-sky-600 dark:bg-sky-400' : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {rainQaStep === 1 && (
+                <div className="space-y-5">
+                  <div>
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Kondisi cuaca apa yang terjadi dan bagaimana dampaknya?
+                    </h4>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                      Pilih kondisi cuaca dan dampaknya pada kegiatan kerja lapangan.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {(
+                      [
+                        { id: 'HUJAN_DERAS' as DailyWeatherCondition, label: 'Hujan Deras', desc: 'Intensitas tinggi di area proyek' },
+                        { id: 'HUJAN_RINGAN' as DailyWeatherCondition, label: 'Hujan Ringan / Gerimis', desc: 'Intensitas ringan atau sedang' },
+                        { id: 'ANGIN_KENCANG' as DailyWeatherCondition, label: 'Angin Kencang', desc: 'Angin berisiko pada area terbuka' },
+                      ] as const
+                    ).map((c) => {
+                      const active = rainCondition === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setRainCondition(c.id)}
+                          className={`rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-sky-600 bg-sky-50 shadow-sm dark:border-sky-400 dark:bg-sky-950/40'
+                              : 'border-slate-200 bg-white hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900'
+                          }`}
+                        >
+                          <div className="text-base font-extrabold text-slate-900 dark:text-white">{c.label}</div>
+                          <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">{c.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                      Dampak terhadap pekerjaan lapangan:
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {(
+                        [
+                          { id: 'HENTI_KERJA' as DailyWeatherImpact, label: 'Henti Kerja Sementara', sub: 'Durasi otomatis tercatat sebagai jam henti cuaca' },
+                          { id: 'NORMAL' as DailyWeatherImpact, label: 'Pekerjaan Tetap Berjalan', sub: 'Pekerjaan dalam ruangan atau terlindung tetap lanjut' },
+                        ] as const
+                      ).map((imp) => {
+                        const active = rainImpact === imp.id;
+                        return (
+                          <button
+                            key={imp.id}
+                            type="button"
+                            onClick={() => setRainImpact(imp.id)}
+                            className={`rounded-2xl border-2 p-4 text-left transition-all cursor-pointer ${
+                              active
+                                ? imp.id === 'HENTI_KERJA'
+                                  ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40'
+                                  : 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40'
+                                : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                            }`}
+                          >
+                            <div className="text-base font-extrabold text-slate-900 dark:text-white">{imp.label}</div>
+                            <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">{imp.sub}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {rainQaStep === 2 && (
+                <div className="space-y-5">
+                  <div>
+                    <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      Kapan hujan tersebut berlangsung dan apa kondisi areanya?
+                    </h4>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                      Klik rentang jam cepat atau sesuaikan jam mulai dan selesai.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { label: 'Pagi (07:00 – 09:00)', s: '07:00', e: '09:00' },
+                      { label: 'Menjelang Siang (10:00 – 12:00)', s: '10:00', e: '12:00' },
+                      { label: 'Siang (13:00 – 15:00)', s: '13:00', e: '15:00' },
+                      { label: 'Sore (15:30 – 17:00)', s: '15:30', e: '17:00' },
+                    ].map((slot) => {
+                      const active = rainStart === slot.s && rainEnd === slot.e;
+                      return (
+                        <button
+                          key={slot.label}
+                          type="button"
+                          onClick={() => {
+                            setRainStart(slot.s);
+                            setRainEnd(slot.e);
+                          }}
+                          className={`rounded-xl border-2 px-3.5 py-2 text-sm font-bold transition-all cursor-pointer ${
+                            active
+                              ? 'border-sky-600 bg-sky-600 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {slot.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">Tanggal Kejadian</label>
+                      <input
+                        type="date"
+                        value={rainFormDate}
+                        onChange={(e) => setRainFormDate(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">Jam Mulai</label>
+                      <input
+                        type="time"
+                        value={rainStart}
+                        onChange={(e) => setRainStart(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">Jam Reda / Selesai</label>
+                      <input
+                        type="time"
+                        value={rainEnd}
+                        onChange={(e) => setRainEnd(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                      Catatan Kondisi Lapangan (Bisa Toggle Lebih dari Satu):
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        'Area galian / tapak kerja tergenang air',
+                        'Akses jalan proyek licin',
+                        'Peralatan listrik & pengelasan diamankan',
+                        'Pengecoran / pekerjaan luar ditunda sementara',
+                      ].map((chip) => {
+                        const selected = rainSelectedNotes.includes(chip);
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() =>
+                              setRainSelectedNotes((prev) =>
+                                prev.includes(chip) ? prev.filter((x) => x !== chip) : [...prev, chip]
+                              )
+                            }
+                            className={`rounded-xl border-2 px-3.5 py-2 text-sm font-bold transition-all cursor-pointer ${
+                              selected
+                                ? 'border-sky-600 bg-sky-50 text-sky-900 dark:border-sky-400 dark:bg-sky-950/60 dark:text-sky-100'
+                                : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            {selected ? '✓ ' : '+ '}
+                            {chip}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => setRainShowCustomNote((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border-2 px-3.5 py-2 text-sm font-bold cursor-pointer ${
+                          rainShowCustomNote
+                            ? 'border-indigo-600 bg-indigo-50 text-indigo-900 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-100'
+                            : 'border-dashed border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <PenLine className="h-4 w-4" />
+                        <span>Catatan Lainnya</span>
+                      </button>
+                    </div>
+                    {rainShowCustomNote && (
+                      <input
+                        type="text"
+                        value={rainNote}
+                        onChange={(e) => setRainNote(e.target.value)}
+                        placeholder="Tulis keterangan tambahan kondisi area..."
+                        className="mt-2 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-3 text-base dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {rainQaStep === 3 && (
+                <div className="space-y-4">
+                  <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    Apakah catatan kejadian cuaca ini sudah benar?
+                  </h4>
+                  <div className="rounded-2xl border-2 border-sky-200 bg-sky-50/60 p-5 space-y-2 dark:border-sky-800 dark:bg-sky-950/30">
+                    <div className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      {WEATHER_CONDITION_LABEL[rainCondition]} · {rainFormDate} ({rainStart} – {rainEnd})
+                    </div>
+                    <div className="text-sm font-bold text-sky-800 dark:text-sky-200">
+                      Dampak: {rainImpact === 'HENTI_KERJA' ? 'Henti Kerja Sementara' : 'Pekerjaan Tetap Berjalan'}
+                    </div>
+                    {[...rainSelectedNotes, ...(rainShowCustomNote && rainNote.trim() ? [rainNote.trim()] : [])].length > 0 && (
+                      <div className="text-sm text-slate-700 dark:text-slate-300">
+                        Catatan: {[...rainSelectedNotes, ...(rainShowCustomNote && rainNote.trim() ? [rainNote.trim()] : [])].join('; ')}
+                      </div>
+                    )}
+                    <p className="pt-1 text-xs text-slate-600 dark:text-slate-400">
+                      Otomatis disinkronkan ke Laporan Harian tanggal {rainFormDate} dan perhitungan cuaca Kurva &ldquo;S&rdquo;.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() =>
+                  rainQaStep === 1 ? setShowRainQaModal(false) : setRainQaStep((s) => (s - 1) as 1 | 2 | 3)
+                }
+                className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>{rainQaStep === 1 ? 'Tidak, Tutup' : 'Kembali'}</span>
+              </button>
+              {rainQaStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={() => setRainQaStep((s) => (s + 1) as 1 | 2 | 3)}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-sky-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-sky-700 cursor-pointer"
+                >
+                  <span>Lanjut</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyId === 'rain-manual'}
+                  onClick={async () => {
+                    const finalNote = [
+                      ...rainSelectedNotes,
+                      ...(rainShowCustomNote && rainNote.trim() ? [rainNote.trim()] : []),
+                    ].join('; ');
+                    setBusyId('rain-manual');
+                    const res = await addManualWeatherLog({
+                      log_date: rainFormDate,
+                      start_time: rainStart,
+                      end_time: rainEnd,
+                      kondisi: rainCondition,
+                      dampak: rainImpact,
+                      catatan: finalNote,
+                    });
+                    setBusyId(null);
+                    if (res.success) {
+                      setRainNote('');
+                      setRainSelectedNotes([]);
+                      setShowRainQaModal(false);
+                    }
+                    showToast(res.success ? 'ok' : 'err', res.message);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{busyId === 'rain-manual' ? 'Menyimpan...' : 'Ya, Simpan Catatan Cuaca'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* KARTU Q/A BESAR: PEMBATALAN LAPORAN HARIAN ATAU TANGGAPAN PERMOHONAN KLIEN (2 KARTU INTERAKTIF) */}
+      {actionDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 sm:p-5 backdrop-blur-xs">
+          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div
+              className={`flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800 ${
+                actionDialog.kind === 'VOID'
+                  ? 'bg-rose-50/70 dark:bg-rose-950/30'
+                  : 'bg-purple-50/70 dark:bg-purple-950/30'
+              }`}
+            >
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                    {actionDialog.kind === 'VOID'
+                      ? `Batalkan Laporan ${actionDialog.report.report_no}`
+                      : `Tanggapan Permohonan: ${actionDialog.label}`}
+                  </h3>
+                  <span className="rounded-full bg-slate-900/10 px-2.5 py-0.5 text-xs font-bold text-slate-800 dark:bg-white/10 dark:text-slate-200">
+                    {formatRoleLabel(activeRole)}
+                  </span>
+                </div>
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                  Kartu {actionDialog.step} dari 2 —{' '}
+                  {actionDialog.step === 1 ? 'Pilih Alasan / Tanggapan (Toggle)' : 'Konfirmasi Akhir Ya / Tidak'}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setActionDialog(null)}
-                className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="rounded-2xl p-2 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800"
               >
-                Batal
+                <X className="h-5 w-5" />
               </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 px-6 pt-4">
+              {([1, 2] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setActionDialog({ ...actionDialog, step: s })}
+                  className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                    s <= actionDialog.step
+                      ? actionDialog.kind === 'VOID'
+                        ? 'bg-rose-600'
+                        : 'bg-purple-600'
+                      : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {actionDialog.step === 1 ? (
+                <div className="space-y-4">
+                  <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    {actionDialog.kind === 'VOID'
+                      ? 'Mengapa laporan harian ini perlu dibatalkan?'
+                      : `Apa catatan tanggapan untuk permohonan ini?`}
+                  </h4>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    {actionDialog.kind === 'VOID'
+                      ? 'Klik satu atau lebih alasan di bawah. Laporan tetap tersimpan di arsip audit tanpa merusak riwayat.'
+                      : `Klik pilihan tanggapan cepat di bawah (bisa digabung) atau tambahkan catatan khusus.`}
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {(actionDialog.kind === 'VOID'
+                      ? [
+                          'Tercatat ganda pada tanggal yang sama',
+                          'Salah tanggal atau salah lokasi laporan',
+                          'Digantikan oleh laporan revisi baru',
+                          'Koreksi hasil pemeriksaan atasan',
+                        ]
+                      : CLIENT_COMMENT_QUICK_TEMPLATES
+                    ).map((preset) => {
+                      const selected = actionDialog.selectedPresets.includes(preset);
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            const next = selected
+                              ? actionDialog.selectedPresets.filter((x) => x !== preset)
+                              : [...actionDialog.selectedPresets, preset];
+                            setActionDialog({ ...actionDialog, selectedPresets: next });
+                          }}
+                          className={`rounded-2xl border-2 p-3.5 text-left text-sm font-bold transition-all cursor-pointer ${
+                            selected
+                              ? actionDialog.kind === 'VOID'
+                                ? 'border-rose-600 bg-rose-50 text-rose-950 dark:border-rose-400 dark:bg-rose-950/50 dark:text-rose-100'
+                                : 'border-purple-600 bg-purple-50 text-purple-950 dark:border-purple-400 dark:bg-purple-950/50 dark:text-purple-100'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {selected ? '✓ ' : '+ '}
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setActionDialog({ ...actionDialog, showCustom: !actionDialog.showCustom })}
+                    className={`inline-flex items-center gap-2 rounded-xl border-2 px-4 py-2.5 text-sm font-bold cursor-pointer ${
+                      actionDialog.showCustom
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-900 dark:border-indigo-400 dark:bg-indigo-950/40 dark:text-indigo-100'
+                        : 'border-dashed border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <PenLine className="h-4 w-4" />
+                    <span>{actionDialog.showCustom ? 'Sembunyikan Ketik Manual' : 'Tambahkan Kalimat Sendiri'}</span>
+                  </button>
+
+                  {actionDialog.showCustom && (
+                    <textarea
+                      rows={3}
+                      autoFocus
+                      value={actionDialog.input}
+                      onChange={(e) => setActionDialog({ ...actionDialog, input: e.target.value })}
+                      placeholder="Tulis keterangan tambahan di sini..."
+                      className="w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-3 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    {actionDialog.kind === 'VOID'
+                      ? `Yakin membatalkan Laporan ${actionDialog.report.report_no}?`
+                      : `Yakin menyimpan status "${actionDialog.label}"?`}
+                  </h4>
+                  <div
+                    className={`rounded-2xl border-2 p-5 space-y-2 ${
+                      actionDialog.kind === 'VOID'
+                        ? 'border-rose-200 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30'
+                        : 'border-purple-200 bg-purple-50/70 dark:border-purple-800 dark:bg-purple-950/30'
+                    }`}
+                  >
+                    <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                      Catatan / Alasan Tercatat:
+                    </div>
+                    <p className="text-base font-semibold text-slate-900 dark:text-white">
+                      {composeActionDialogText(actionDialog) || '(Tanpa catatan tambahan)'}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-900">
               <button
                 type="button"
-                onClick={handleConfirmActionDialog}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold text-white ${
-                  actionDialog.kind === 'VOID'
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-blue-600 hover:bg-blue-700'
-                }`}
+                onClick={() =>
+                  actionDialog.step === 1
+                    ? setActionDialog(null)
+                    : setActionDialog({ ...actionDialog, step: 1 })
+                }
+                className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
               >
-                {actionDialog.kind === 'VOID' ? 'Batalkan Laporan' : 'Simpan Status'}
+                <ArrowLeft className="h-4 w-4" />
+                <span>{actionDialog.step === 1 ? 'Tidak, Tutup' : 'Kembali'}</span>
               </button>
+
+              {actionDialog.step === 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (actionDialog.kind === 'VOID' && !composeActionDialogText(actionDialog)) {
+                      showToast('err', 'Pilih minimal satu alasan pembatalan.');
+                      return;
+                    }
+                    setActionDialog({ ...actionDialog, step: 2 });
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-2xl px-6 py-3 text-sm font-extrabold text-white shadow-md cursor-pointer ${
+                    actionDialog.kind === 'VOID'
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-purple-600 hover:bg-purple-700'
+                  }`}
+                >
+                  <span>Lanjut Konfirmasi</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmActionDialog()}
+                  className={`inline-flex items-center gap-2 rounded-2xl px-6 py-3 text-sm font-extrabold text-white shadow-md cursor-pointer ${
+                    actionDialog.kind === 'VOID'
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{actionDialog.kind === 'VOID' ? 'Ya, Batalkan Laporan' : 'Ya, Simpan Status'}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
