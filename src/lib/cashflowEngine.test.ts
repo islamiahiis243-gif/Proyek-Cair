@@ -20,6 +20,8 @@ import {
   isCashRowExcluded,
   isClientSuppliedStockMutation,
   isStockMutationPaidViaCash,
+  planCashCancellationDomino,
+  planCashReplacementDomino,
   planKasbonSettlement,
   resolveCashEvalContext,
   resolveStockApprovalTargetTab,
@@ -1693,4 +1695,126 @@ test('findUnreconciledStockReceipts prevents stale lower total_nota_fisik from u
   const queue = findUnreconciledStockReceipts(stockMutations, [receipt], [], 'PT IMK');
   assert.equal(queue.length, 1);
   assert.equal(queue[0].totalAmountRp, 4_684_000);
+});
+
+test('planCashCancellationDomino returns warehouse receipt to unpaid queue and cascades/reopens Panjar LPJ accurately', () => {
+  // 1. Pembatalan pembayaran nota gudang mengembalikan nota ke BELANJA_BARANG
+  const paidWarehouseTx = makeCash({
+    id: 'c-wh-1',
+    jenis: 'KELUAR',
+    jumlah_rp: 4_684_000,
+    kategori_keperluan: 'Material',
+    receipt_id: 'rc-4086',
+    source_module: 'MUTASI_BARANG',
+  });
+  const whDomino = planCashCancellationDomino(paidWarehouseTx, [paidWarehouseTx]);
+  assert.equal(whDomino.receiptIdToDowngrade, 'rc-4086');
+  assert.deepEqual(whDomino.childIdsToCancel, []);
+
+  // 2. Pembatalan Panjar Induk ikut membatalkan baris Pengembalian Panjar anak agar tidak ada saldo kas fiktif
+  const parentPanjar = makeCash({
+    id: 'p-induk',
+    jenis: 'KELUAR',
+    jumlah_rp: 5_000_000,
+    kategori_keperluan: 'Panjar / Kasbon',
+    is_kasbon: true,
+    status_kasbon: 'LUNAS',
+    nominal_lpj: 4_200_000,
+    lpj_kategori_riil: 'Upah & Konsumsi',
+  });
+  const childReturn = makeCash({
+    id: 'c-kembali',
+    jenis: 'MASUK',
+    jumlah_rp: 800_000,
+    kategori_keperluan: 'Pengembalian Panjar',
+    kasbon_induk_id: 'p-induk',
+  });
+  const parentDomino = planCashCancellationDomino(parentPanjar, [parentPanjar, childReturn]);
+  assert.deepEqual(parentDomino.childIdsToCancel, ['c-kembali']);
+
+  // 3. Pembatalan baris Pengembalian Panjar anak membuka kembali status Panjar Induk menjadi SEBAGIAN
+  const childDomino = planCashCancellationDomino(childReturn, [parentPanjar, childReturn]);
+  assert.deepEqual(childDomino.reopenedParentKasbon, {
+    id: 'p-induk',
+    status_kasbon: 'SEBAGIAN',
+    nominal_lpj: 4_200_000,
+  });
+});
+
+test('planCashReplacementDomino preserves date, updates store/flow, recalculates Panjar status, and downgrades unlinked warehouse receipt', () => {
+  const oldWarehouseTx = makeCash({
+    id: 'c-old-wh',
+    jenis: 'KELUAR',
+    jumlah_rp: 2_500_000,
+    untuk_apa: 'Bayar Nota Semen',
+    kategori_keperluan: 'Material',
+    nama_toko: 'TB Lama',
+    nomor_kuitansi: 'NTA-100',
+    tanggal: '2026-11-18T08:30:00.000Z',
+    receipt_id: 'rc-100',
+    source_module: 'MUTASI_BARANG',
+    status_bukti: 'REKONSILIASI_NOTA',
+  });
+
+  // Lepas tautan nota gudang & ubah nama toko
+  const unlinked = planCashReplacementDomino(
+    oldWarehouseTx,
+    {
+      jenis: 'KELUAR',
+      jumlah_rp: 2_750_000,
+      untuk_apa: 'Belanja Langsung Tunai',
+      kategori_keperluan: 'Material',
+      nama_toko: 'TB Baru Jaya',
+      nomor_kuitansi: 'KWT-200',
+      pic: 'Budi',
+      tanggal: '2026-11-18T08:30:00.000Z',
+    },
+    [oldWarehouseTx],
+    { unlinkWarehouseReceipt: true }
+  );
+
+  assert.equal(unlinked.receiptIdToDowngrade, 'rc-100');
+  assert.equal(unlinked.mergedData.receipt_id, undefined);
+  assert.equal(unlinked.mergedData.source_module, 'KAS_LANGSUNG');
+  assert.equal(unlinked.mergedData.nama_toko, 'TB Baru Jaya');
+  assert.equal(unlinked.mergedData.nomor_kuitansi, 'KWT-200');
+  assert.equal(unlinked.mergedData.tanggal, '2026-11-18T08:30:00.000Z');
+
+  // Revisi nominal Panjar Induk yang semula LUNAS (5jt -> 6jt) otomatis membuka kembali sisa 1jt menjadi SEBAGIAN
+  const settledPanjar = makeCash({
+    id: 'p-5jt',
+    jenis: 'KELUAR',
+    jumlah_rp: 5_000_000,
+    untuk_apa: 'Panjar Mandor',
+    kategori_keperluan: 'Panjar / Kasbon',
+    is_kasbon: true,
+    status_kasbon: 'LUNAS',
+    nominal_lpj: 4_500_000,
+    lpj_kategori_riil: 'Upah & Konsumsi',
+  });
+  const ret500 = makeCash({
+    id: 'ret-500',
+    jenis: 'MASUK',
+    jumlah_rp: 500_000,
+    kategori_keperluan: 'Pengembalian Panjar',
+    kasbon_induk_id: 'p-5jt',
+  });
+
+  const revisedPanjar = planCashReplacementDomino(
+    settledPanjar,
+    {
+      jenis: 'KELUAR',
+      jumlah_rp: 6_000_000,
+      untuk_apa: 'Panjar Mandor (Revisi)',
+      kategori_keperluan: 'Panjar / Kasbon',
+      pic: 'Budi',
+      tanggal: settledPanjar.tanggal,
+    },
+    [settledPanjar, ret500]
+  );
+
+  assert.equal(revisedPanjar.mergedData.is_kasbon, true);
+  assert.equal(revisedPanjar.mergedData.status_kasbon, 'SEBAGIAN');
+  assert.equal(revisedPanjar.mergedData.nominal_lpj, 4_500_000);
+  assert.equal(revisedPanjar.rebindKasbonChildrenFromParentId, 'p-5jt');
 });

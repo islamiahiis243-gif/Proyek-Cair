@@ -284,6 +284,11 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   const [gantiMethod, setGantiMethod] = useState<MetodePembayaran>('TUNAI');
   const [gantiReceiptNo, setGantiReceiptNo] = useState('');
   const [gantiNotes, setGantiNotes] = useState('');
+  const [gantiUrls, setGantiUrls] = useState<string[]>([]);
+  const [gantiUploading, setGantiUploading] = useState(false);
+  const [gantiUnlinkWarehouseReceipt, setGantiUnlinkWarehouseReceipt] = useState(false);
+  const canCorrectCashRow =
+    rolePermissions.canInitiateBatalGanti || rolePermissions.canInstructBatalGanti;
 
   // Modal Lengkapi Bukti (tunggal maupun kolektif)
   const [proofTargets, setProofTargets] = useState<MutasiKas[]>([]);
@@ -702,6 +707,31 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     setGantiMethod(tx.payment_method || 'TUNAI');
     setGantiReceiptNo(tx.nomor_kuitansi || '');
     setGantiNotes(tx.catatan || '');
+    setGantiUrls(tx.lampiran_nota_urls ? [...tx.lampiran_nota_urls] : []);
+    setGantiUnlinkWarehouseReceipt(false);
+  };
+
+  const handleUploadGantiFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
+    setGantiUploading(true);
+    try {
+      const uploaded: string[] = [];
+      for (const file of files.slice(0, Math.max(0, 5 - gantiUrls.length))) {
+        const url = await uploadReceiptFile(
+          file,
+          activeProjectId || tenantBranding.projectId || '',
+          gantiReceiptNo || 'revisi_kas'
+        );
+        uploaded.push(url);
+      }
+      setGantiUrls((prev) => [...prev, ...uploaded].slice(0, 5));
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Gagal mengunggah lampiran bukti revisi.');
+    } finally {
+      setGantiUploading(false);
+      e.target.value = '';
+    }
   };
 
   const handleConfirmGanti = async (e: React.FormEvent) => {
@@ -727,8 +757,10 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           nomor_kuitansi: gantiReceiptNo.trim() || undefined,
           tanggal: preservedIso,
           catatan: gantiNotes.trim() || undefined,
+          lampiran_nota_urls: gantiUrls,
         },
-        gantiReason
+        gantiReason,
+        { unlinkWarehouseReceipt: gantiUnlinkWarehouseReceipt }
       );
       if (res.success) {
         setNoticeMessage(res.message);
@@ -1985,35 +2017,50 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                 </span>
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
-                                {isOpen && cashEvalContext.authority === 'EKSEKUTOR' ? (
-                                  <div className="inline-flex items-center gap-1.5">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {isOpen && cashEvalContext.authority === 'EKSEKUTOR' && (
                                     <button
                                       type="button"
                                       onClick={() => openLpjModal(k)}
-                                      className={`inline-flex items-center justify-center gap-1 min-w-[82px] h-7 min-h-[34px] sm:min-h-0 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer ${getCashActionVariantClass('indigo')}`}
+                                      className={`inline-flex items-center justify-center gap-1 min-w-[76px] h-7 min-h-[34px] sm:min-h-0 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer ${getCashActionVariantClass('indigo')}`}
                                     >
                                       <ClipboardCheck className="w-3 h-3" />
                                       <span>Lunasi</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setDetailTarget(k.kasbonTx)}
-                                      title="Lihat riwayat panjar"
-                                      className="w-7 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
-                                    >
-                                      <Clock className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ) : (
+                                  )}
+                                  {canCorrectCashRow && !isCashRowExcluded(k.kasbonTx) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setBatalTarget(k.kasbonTx);
+                                          setBatalReason('');
+                                        }}
+                                        className="px-2.5 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-rose-200 bg-rose-50 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
+                                        title="Batalkan baris panjar ini (termasuk penyelesaian LPJ terkait bila ada)"
+                                      >
+                                        Batal
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenGanti(k.kasbonTx)}
+                                        className="px-2.5 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-amber-200 bg-amber-50 text-[10px] font-semibold text-amber-700 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300 cursor-pointer"
+                                        title="Ganti/revisi nominal atau keterangan panjar ini"
+                                      >
+                                        Ganti
+                                      </button>
+                                    </>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setDetailTarget(k.kasbonTx)}
-                                    className={`inline-flex items-center justify-center gap-1 min-w-[114px] h-7 min-h-[34px] sm:min-h-0 px-3 rounded-lg text-[11px] font-bold cursor-pointer ${getCashActionVariantClass('neutral')}`}
+                                    title="Lihat rincian & riwayat audit panjar"
+                                    aria-label="Lihat riwayat panjar"
+                                    className="w-7 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
                                   >
-                                    <Clock className="w-3 h-3" />
-                                    <span>Riwayat</span>
+                                    <Clock className="w-3.5 h-3.5" />
                                   </button>
-                                )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -2607,11 +2654,39 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                               {/* 7. Status & Alur (Pil bulat penuh khusus status!) */}
                               <td className="py-3 px-3 text-center whitespace-nowrap">
                                 <div className="flex flex-col items-center gap-1">
-                                  <span
-                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${ev.statusBadgeClass}`}
-                                  >
-                                    {ev.statusLabel}
-                                  </span>
+                                  {ev.stateCode === 'T-7' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (replacementRow) {
+                                          jumpToRow(replacementRow.id);
+                                        } else {
+                                          setDetailTarget(c);
+                                        }
+                                      }}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer active:scale-95 ${ev.statusBadgeClass}`}
+                                      title="Klik untuk melompat ke baris transaksi pengganti"
+                                    >
+                                      <FileEdit className="w-3 h-3" />
+                                      <span>DIGANTI (Dinolkan) ↗</span>
+                                    </button>
+                                  ) : ev.stateCode === 'T-6' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setDetailTarget(c)}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer active:scale-95 ${ev.statusBadgeClass}`}
+                                      title="Klik untuk melihat alasan & rincian pembatalan"
+                                    >
+                                      <Ban className="w-3 h-3" />
+                                      <span>BATAL (Dinolkan)</span>
+                                    </button>
+                                  ) : (
+                                    <span
+                                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${ev.statusBadgeClass}`}
+                                    >
+                                      {ev.statusLabel}
+                                    </span>
+                                  )}
                                   {ev.stateCode === 'T-7' && replacementRow && (
                                     <button
                                       type="button"
@@ -2633,38 +2708,87 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                 </div>
                               </td>
 
-                              {/* 8. Aksi — 1 Smart-Button Fixed-Slot WCAG AA */}
+                              {/* 8. Aksi — Setara Mutasi Barang (Tombol Smart Kontekstual + Batal & Ganti Langsung) */}
                               <td className="py-3 px-3.5 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center justify-end gap-1.5">
-                                  {ev.showSecondaryHistoryIcon ? (
+                                  {!ev.isExcluded ? (
+                                    <>
+                                      {(ev.actionType === 'APPROVE' ||
+                                        ev.actionType === 'LUNASI_PANJAR' ||
+                                        ev.actionType === 'UNGGAH_BUKTI') && (
+                                        <button
+                                          type="button"
+                                          title={ev.actionTooltip}
+                                          disabled={submitting}
+                                          onClick={() => {
+                                            if (ev.actionType === 'APPROVE' && ev.nextWorkflowTarget) {
+                                              void handleRowApproval(c, ev.nextWorkflowTarget);
+                                            } else if (ev.actionType === 'LUNASI_PANJAR' && kasbonItem) {
+                                              openLpjModal(kasbonItem);
+                                            } else if (ev.actionType === 'UNGGAH_BUKTI') {
+                                              openProofModal([c]);
+                                            }
+                                          }}
+                                          className={`inline-flex items-center justify-center gap-1 h-7 min-h-[34px] sm:min-h-0 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 ${getCashActionVariantClass(ev.actionVariant)}`}
+                                        >
+                                          {ev.actionType === 'APPROVE' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                                          {ev.actionType === 'LUNASI_PANJAR' && <ClipboardCheck className="w-3 h-3 shrink-0" />}
+                                          {ev.actionType === 'UNGGAH_BUKTI' && <Paperclip className="w-3 h-3 shrink-0" />}
+                                          <span>{ev.actionLabel}</span>
+                                        </button>
+                                      )}
+
+                                      {canCorrectCashRow && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={submitting}
+                                            onClick={() => {
+                                              setBatalTarget(c);
+                                              setBatalReason('');
+                                            }}
+                                            className="px-2.5 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-rose-200 bg-rose-50 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer disabled:opacity-50"
+                                            title="Batalkan baris kas ini secara langsung (nominal dinolkan)"
+                                          >
+                                            Batal
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={submitting}
+                                            onClick={() => handleOpenGanti(c)}
+                                            className="px-2.5 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-amber-200 bg-amber-50 text-[10px] font-semibold text-amber-700 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300 cursor-pointer disabled:opacity-50"
+                                            title="Ganti baris yang salah input ini dengan baris revisi baru"
+                                          >
+                                            Ganti
+                                          </button>
+                                        </>
+                                      )}
+
+                                      <button
+                                        type="button"
+                                        title="Lihat rincian & jejak audit persetujuan"
+                                        aria-label="Lihat rincian transaksi kas"
+                                        onClick={() => setDetailTarget(c)}
+                                        className="w-7 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Clock className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  ) : ev.actionType === 'LIHAT_PENGGANTI' && replacementRow ? (
                                     <>
                                       <button
                                         type="button"
                                         title={ev.actionTooltip}
-                                        disabled={submitting}
-                                        onClick={() => {
-                                          if (ev.actionType === 'APPROVE' && ev.nextWorkflowTarget) {
-                                            void handleRowApproval(c, ev.nextWorkflowTarget);
-                                          } else if (ev.actionType === 'LUNASI_PANJAR' && kasbonItem) {
-                                            openLpjModal(kasbonItem);
-                                          } else if (ev.actionType === 'UNGGAH_BUKTI') {
-                                            openProofModal([c]);
-                                          } else {
-                                            setDetailTarget(c);
-                                          }
-                                        }}
-                                        className={`inline-flex items-center justify-center gap-1 min-w-[82px] h-7 min-h-[34px] sm:min-h-0 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 ${getCashActionVariantClass(ev.actionVariant)}`}
+                                        onClick={() => jumpToRow(replacementRow.id)}
+                                        className={`inline-flex items-center justify-center gap-1 h-7 min-h-[34px] sm:min-h-0 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${getCashActionVariantClass(ev.actionVariant)}`}
                                       >
-                                        {ev.actionType === 'APPROVE' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-                                        {ev.actionType === 'LUNASI_PANJAR' && <ClipboardCheck className="w-3 h-3 shrink-0" />}
-                                        {ev.actionType === 'UNGGAH_BUKTI' && <Paperclip className="w-3 h-3 shrink-0" />}
-                                        {ev.actionType === 'KOREKSI' && <FileEdit className="w-3 h-3 shrink-0" />}
-                                        <span>{ev.actionLabel}</span>
+                                        <ArrowUpRight className="w-3 h-3 shrink-0" />
+                                        <span>Pengganti</span>
                                       </button>
                                       <button
                                         type="button"
-                                        title="Lihat rincian & jejak audit"
-                                        aria-label="Lihat riwayat transaksi"
+                                        title="Lihat rincian baris lama yang diganti"
+                                        aria-label="Lihat rincian transaksi lama"
                                         onClick={() => setDetailTarget(c)}
                                         className="w-7 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center cursor-pointer"
                                       >
@@ -2674,22 +2798,12 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                   ) : (
                                     <button
                                       type="button"
-                                      title={ev.actionTooltip}
-                                      onClick={() => {
-                                        if (ev.actionType === 'LIHAT_PENGGANTI' && replacementRow) {
-                                          jumpToRow(replacementRow.id);
-                                        } else {
-                                          setDetailTarget(c);
-                                        }
-                                      }}
-                                      className={`inline-flex items-center justify-center gap-1 min-w-[114px] h-7 min-h-[34px] sm:min-h-0 px-3 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${getCashActionVariantClass(ev.actionVariant)}`}
+                                      title="Lihat alasan pembatalan & jejak audit"
+                                      onClick={() => setDetailTarget(c)}
+                                      className="px-2.5 h-7 min-h-[34px] sm:min-h-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
                                     >
-                                      {ev.actionType === 'LIHAT_PENGGANTI' ? (
-                                        <ArrowUpRight className="w-3 h-3 shrink-0" />
-                                      ) : (
-                                        <Clock className="w-3 h-3 shrink-0" />
-                                      )}
-                                      <span>{ev.actionLabel}</span>
+                                      <Clock className="w-3 h-3 shrink-0" />
+                                      <span>Rincian</span>
                                     </button>
                                   )}
                                 </div>
@@ -3525,32 +3639,104 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           MODAL KONFIRMASI BATAL KAS
       ===================================================================== */}
       {batalTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto">
           <form
             onSubmit={handleConfirmBatal}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs"
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4 text-xs my-auto"
           >
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Ban className="h-5 w-5 text-rose-500" /> Batalkan Transaksi Kas
-            </h2>
-            <p className="text-slate-600 dark:text-slate-300 font-medium">
-              Baris kas ini akan ditandai <b>BATAL</b> secara permanen. Riwayat audit tetap terjaga, dan nominal{' '}
-              <b>{formatRupiah(batalTarget.jumlah_rp)}</b> dikeluarkan dari saldo kas.
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Ban className="h-5 w-5 text-rose-500" /> Batalkan Transaksi Kas
+              </h2>
+              <button
+                type="button"
+                onClick={() => setBatalTarget(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    batalTarget.jenis === 'MASUK'
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                  }`}
+                >
+                  Kas {batalTarget.jenis === 'MASUK' ? 'Masuk' : 'Keluar'} · {batalTarget.kategori_keperluan}
+                </span>
+                <span className="font-mono font-extrabold text-slate-900 dark:text-white">
+                  {formatRupiah(batalTarget.jumlah_rp)}
+                </span>
+              </div>
+              <div className="font-bold text-slate-900 dark:text-white">{batalTarget.untuk_apa}</div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                {formatDateTime(batalTarget.tanggal)} · PIC: {batalTarget.pic}
+              </div>
+            </div>
+
+            <p className="text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
+              Baris kas ini akan ditandai <b>BATAL (Dinolkan)</b> secara permanen tanpa menghapus jejak audit, dan nominal{' '}
+              <b>{formatRupiah(batalTarget.jumlah_rp)}</b> otomatis dikeluarkan dari perhitungan saldo kas maupun realisasi biaya.
             </p>
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+
+            {(batalTarget.source_module === 'MUTASI_BARANG' ||
+              batalTarget.is_kasbon ||
+              Boolean(batalTarget.kasbon_induk_id)) && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
+                <div className="font-extrabold">Dampak Sinkronisasi Otomatis:</div>
+                {batalTarget.source_module === 'MUTASI_BARANG' && (
+                  <p>
+                    • Nota belanja gudang terkait akan otomatis dikembalikan ke <b>Antrean Nota Gudang Belum Dibayar</b>.
+                  </p>
+                )}
+                {batalTarget.is_kasbon && (
+                  <p>
+                    • Seluruh baris pengembalian/pelunasan LPJ yang terhubung ke panjar ini juga ikut dibatalkan agar saldo kas tetap akurat.
+                  </p>
+                )}
+                {batalTarget.kasbon_induk_id && (
+                  <p>
+                    • Status penyelesaian pada panjar induk terkait akan otomatis disesuaikan kembali.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block font-bold text-slate-700 dark:text-slate-300">
                 Alasan Pembatalan (minimal 5 karakter) <span className="text-rose-500">*</span>
               </label>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  'Kesalahan input ganda',
+                  'Transaksi batal dilaksanakan',
+                  'Salah nominal / buat ulang',
+                  'Koreksi verifikasi pengawas',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setBatalReason(preset)}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[10px] font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
               <textarea
                 required
-                rows={3}
+                rows={2}
                 value={batalReason}
                 onChange={(e) => setBatalReason(e.target.value)}
                 placeholder="Contoh: Kesalahan input ganda, dibatalkan atas verifikasi pengawas..."
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-3 text-slate-900 dark:text-white"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setBatalTarget(null)}
@@ -3571,7 +3757,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       )}
 
       {/* =====================================================================
-          MODAL GANTI / REVISI KAS (MEMPERTAHANKAN TANGGAL ASLI!)
+          MODAL GANTI / REVISI KAS (MEMPERTAHANKAN TANGGAL ASLI & SINKRON LINTAS MODUL)
       ===================================================================== */}
       {gantiTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto">
@@ -3579,17 +3765,44 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
             onSubmit={handleConfirmGanti}
             className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-3.5 text-xs my-auto"
           >
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <FileEdit className="h-5 w-5 text-amber-500" /> Ganti / Revisi Transaksi Kas
-            </h2>
-            <p className="text-slate-600 dark:text-slate-300">
-              Baris lama ditandai <b>DIGANTI</b> (dinolkan) dan baris revisi baru terbit dengan tetap mempertahankan kronologi tanggal asli kecuali Anda ubah secara sadar.
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <FileEdit className="h-5 w-5 text-amber-500" /> Ganti / Revisi Transaksi Kas
+              </h2>
+              <button
+                type="button"
+                onClick={() => setGantiTarget(null)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              Baris lama ditandai <b>DIGANTI (Dinolkan)</b> dan baris revisi baru terbit otomatis dengan tetap mempertahankan kronologi tanggal asli kecuali Anda ubah.
             </p>
 
-            <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+            <div className="space-y-1.5">
+              <label className="block font-bold text-slate-700 dark:text-slate-300">
                 Alasan Penggantian (minimal 5 karakter) <span className="text-rose-500">*</span>
               </label>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  'Koreksi nominal kuitansi fisik',
+                  'Salah pilih kategori pos biaya',
+                  'Koreksi nama toko / nomor bukti',
+                  'Penyesuaian tanggal transaksi',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setGantiReason(preset)}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-[10px] font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
               <input
                 required
                 type="text"
@@ -3600,7 +3813,47 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {/* Pilihan Arus Dana (Kas Masuk / Kas Keluar) */}
+            <div>
+              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Arus Dana
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['MASUK', 'KELUAR'] as JenisMutasiKas[]).map((j) => {
+                  const active = gantiJenis === j;
+                  return (
+                    <button
+                      key={j}
+                      type="button"
+                      onClick={() => {
+                        setGantiJenis(j);
+                        const allowed: readonly string[] =
+                          j === 'MASUK' ? CASH_IN_CATEGORIES : CASH_OUT_CATEGORIES;
+                        if (!allowed.includes(gantiCategory)) {
+                          setGantiCategory(j === 'MASUK' ? 'Dana Termin Proyek' : 'Material');
+                        }
+                      }}
+                      className={`py-2 px-3 rounded-xl font-bold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        active
+                          ? j === 'MASUK'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {j === 'MASUK' ? (
+                        <ArrowDownLeft className="w-3.5 h-3.5" />
+                      ) : (
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      )}
+                      <span>{j === 'MASUK' ? 'Kas Masuk' : 'Kas Keluar'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Tanggal Transaksi (Asli Dipertahankan)
@@ -3615,20 +3868,20 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
               </div>
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Nominal Baru (Rp)
+                  Nominal Baru (Rp) <span className="text-rose-500">*</span>
                 </label>
                 <CurrencyInput
                   value={gantiAmount}
                   onChange={(val) => setGantiAmount(val || 0)}
                   required
-                  inputClassName="px-3 py-2 text-xs"
+                  inputClassName="px-3 py-2 text-xs font-bold"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Kategori</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Kategori Pos</label>
                 <select
                   value={gantiCategory}
                   onChange={(e) => setGantiCategory(e.target.value as KategoriMutasiKas)}
@@ -3657,9 +3910,11 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Penanggung Jawab (PIC)</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Penanggung Jawab (PIC) <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="text"
                   required
@@ -3669,7 +3924,17 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Toko / No. Kuitansi</label>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Nama Toko / Pihak</label>
+                <input
+                  type="text"
+                  value={gantiStore}
+                  onChange={(e) => setGantiStore(e.target.value)}
+                  placeholder="Nama toko / penyedia"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">No. Kuitansi / Bukti</label>
                 <input
                   type="text"
                   value={gantiReceiptNo}
@@ -3681,7 +3946,9 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Uraian Baru</label>
+              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Uraian Keperluan <span className="text-rose-500">*</span>
+              </label>
               <input
                 type="text"
                 required
@@ -3692,26 +3959,79 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Catatan</label>
+              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Catatan Tambahan</label>
               <input
                 type="text"
                 value={gantiNotes}
                 onChange={(e) => setGantiNotes(e.target.value)}
+                placeholder="Catatan opsional..."
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            {/* Lampiran Bukti Kuitansi pada Modal Ganti */}
+            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+              <div>
+                <div className="font-bold text-slate-800 dark:text-slate-200">
+                  Lampiran Bukti Kuitansi: {gantiUrls.length} / 5 Berkas
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Berkas lama dipertahankan otomatis · unggah jika ingin menambah/mengganti
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {gantiUrls.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setGantiUrls([])}
+                    className="px-2 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    Kosongkan
+                  </button>
+                )}
+                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{gantiUploading ? 'Mengunggah...' : '+ Foto / PDF'}</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    multiple
+                    disabled={gantiUploading || gantiUrls.length >= 5}
+                    onChange={handleUploadGantiFiles}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Opsi Lepas Tautan Nota Belanja Gudang bila salah taut nota */}
+            {gantiTarget.receipt_id && gantiTarget.source_module === 'MUTASI_BARANG' && gantiJenis === 'KELUAR' && (
+              <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gantiUnlinkWarehouseReceipt}
+                  onChange={(e) => setGantiUnlinkWarehouseReceipt(e.target.checked)}
+                  className="mt-0.5 rounded border-amber-400 text-amber-600"
+                />
+                <span>
+                  <b>Lepas tautan dari Nota Belanja Gudang</b> (nota{' '}
+                  <span className="font-mono">{gantiTarget.source_entity_no || gantiTarget.nomor_kuitansi || 'Gudang'}</span>{' '}
+                  akan dikembalikan ke antrean belum dibayar).
+                </span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setGantiTarget(null)}
                 className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-bold cursor-pointer"
               >
-                Batal
+                Tutup
               </button>
               <button
                 type="submit"
-                disabled={submitting || gantiReason.trim().length < 5}
+                disabled={submitting || gantiUploading || gantiReason.trim().length < 5 || gantiAmount <= 0}
                 className="rounded-xl bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-700 disabled:opacity-45 cursor-pointer"
               >
                 {submitting ? 'Memproses...' : 'Simpan Transaksi Pengganti'}

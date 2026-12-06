@@ -70,6 +70,7 @@ import {
   ActiveContext
 } from '../lib/supabase';
 import {
+  CashReplacementInputOptions,
   CashSummaryMetrics,
   computeCashSummaryMetrics,
   computeRunningCashBalances,
@@ -79,6 +80,8 @@ import {
   deriveBebanBiayaFromCategory,
   isCashRowExcluded,
   KasbonSettlementInput,
+  planCashCancellationDomino,
+  planCashReplacementDomino,
   planKasbonSettlement,
   resolveCashEvalContext,
   validateSerialWorkflowTransition,
@@ -351,7 +354,12 @@ interface AppContextType {
   addCashMutation: (cash: Omit<MutasiKas, 'id' | 'saldo_setelah'>) => Promise<{ success: boolean; message: string }>;
   reverseCashMutation: (id: string, reason: string) => Promise<{ success: boolean; message: string }>;
   batalCashMutation: (id: string, reason: string) => Promise<{ success: boolean; message: string }>;
-  gantiCashMutation: (id: string, newMutation: Omit<MutasiKas, 'id' | 'saldo_setelah'>, reason: string) => Promise<{ success: boolean; message: string }>;
+  gantiCashMutation: (
+    id: string,
+    newMutation: Omit<MutasiKas, 'id' | 'saldo_setelah'>,
+    reason: string,
+    options?: CashReplacementInputOptions
+  ) => Promise<{ success: boolean; message: string }>;
   advanceCashWorkflow: (id: string, nextStatus: StatusDokumenWorkflow) => Promise<{ success: boolean; message: string }>;
   lengkapiBuktiCashMutation: (
     targetTx: MutasiKas,
@@ -1800,7 +1808,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Batalkan Mutasi Kas (Nominal tidak dihitung di saldo, data tetap ada; turunkan receipt_scope TERPADU bila perlu)
+  // Batalkan Mutasi Kas (Nominal tidak dihitung di saldo, data tetap ada; sinkronkan Nota Gudang & Panjar/LPJ)
   const batalCashMutation = async (id: string, reason: string) => {
     try {
       if (/viewer|pengamat|observer/i.test(activeRole || '') || !canViewFinancials) {
@@ -1809,36 +1817,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!reason || reason.trim().length < 5) throw new Error('Alasan pembatalan minimal 5 karakter.');
       const client = getSupabaseClient();
       const targetTx = cashMutations.find((c) => c.id === id);
+      const domino = planCashCancellationDomino(targetTx, cashMutations);
+      const trimmedReason = reason.trim();
 
       const { error } = await client.from('cash_transactions').update({
         is_batal: true,
         status_dokumen: 'BATAL',
-        alasan_batal_ganti: `Dibatalkan oleh ${user.name} (${activeRole}). Alasan: ${reason.trim()}`
+        alasan_batal_ganti: `Dibatalkan oleh ${user.name} (${activeRole}). Alasan: ${trimmedReason}`
       }).eq('id', id);
 
       if (error) throw error;
 
-      // Jika transaksi ini menautkan nota gudang (TERPADU) dan tidak ada pembayaran kas aktif lain pada nota tsb,
-      // turunkan kembali receipt_scope -> BELANJA_BARANG agar nota kembali muncul di antrean Rekonsiliasi
-      if (targetTx?.receipt_id) {
-        const hasOtherActiveCash = cashMutations.some(
-          (c) => c.id !== id && !isCashRowExcluded(c) && c.receipt_id === targetTx.receipt_id
-        );
-        if (!hasOtherActiveCash) {
-          await downgradeReceiptScopeToBelanjaBarang(targetTx.receipt_id);
-        }
+      // Domino 1: Jika panjar induk dibatalkan, batalkan juga seluruh baris anak LPJ (pengembalian/kurang bayar) agar saldo kas tetap akurat
+      if (domino.childIdsToCancel.length > 0) {
+        await client
+          .from('cash_transactions')
+          .update({
+            is_batal: true,
+            status_dokumen: 'BATAL',
+            alasan_batal_ganti: `Otomatis ikut dibatalkan karena panjar induk #${id.slice(0, 8)} dibatalkan oleh ${user.name} (${activeRole}). Alasan: ${trimmedReason}`,
+          })
+          .in('id', domino.childIdsToCancel);
       }
 
-      await logAuditEvent('BATAL', 'MUTASI_KAS', id, { reason: reason.trim() });
+      // Domino 2: Jika baris anak pengembalian/pelunasan LPJ dibatalkan, sesuaikan kembali status panjar induk
+      if (domino.reopenedParentKasbon) {
+        await client
+          .from('cash_transactions')
+          .update({
+            status_kasbon: domino.reopenedParentKasbon.status_kasbon,
+            nominal_lpj: domino.reopenedParentKasbon.nominal_lpj,
+          })
+          .eq('id', domino.reopenedParentKasbon.id);
+      }
+
+      // Domino 3: Jika transaksi menautkan nota gudang (TERPADU) dan tidak ada kas aktif lain pada nota tsb, kembalikan ke antrean BELANJA_BARANG
+      if (domino.receiptIdToDowngrade) {
+        await downgradeReceiptScopeToBelanjaBarang(domino.receiptIdToDowngrade);
+      }
+
+      await logAuditEvent('BATAL', 'MUTASI_KAS', id, {
+        reason: trimmedReason,
+        cancelled_children: domino.childIdsToCancel,
+        reopened_parent_id: domino.reopenedParentKasbon?.id || null,
+        downgraded_receipt_id: domino.receiptIdToDowngrade,
+      });
       await refreshData();
-      return { success: true, message: 'Transaksi kas berhasil dibatalkan. Saldo kas disesuaikan secara otomatis.' };
+
+      const extraInfo: string[] = [];
+      if (domino.receiptIdToDowngrade) {
+        extraInfo.push('Nota belanja gudang dikembalikan ke antrean belum dibayar.');
+      }
+      if (domino.childIdsToCancel.length > 0) {
+        extraInfo.push(`${domino.childIdsToCancel.length} baris penyelesaian LPJ terkait turut dibatalkan.`);
+      }
+      if (domino.reopenedParentKasbon) {
+        extraInfo.push(`Status panjar induk disesuaikan kembali menjadi ${domino.reopenedParentKasbon.status_kasbon}.`);
+      }
+
+      return {
+        success: true,
+        message: ['Transaksi kas berhasil dibatalkan dan saldo disesuaikan otomatis.', ...extraInfo].join(' '),
+      };
     } catch (e: any) {
       return { success: false, message: e.message || 'Pembatalan transaksi kas gagal.' };
     }
   };
 
-  // Ganti Mutasi Kas (Revisi ke baris baru, pertahankan tanggal asli & salin metadata lengkap)
-  const gantiCashMutation = async (id: string, newMutation: Omit<MutasiKas, 'id' | 'saldo_setelah'>, reason: string) => {
+  // Ganti Mutasi Kas (Revisi ke baris baru, pertahankan tanggal asli & sinkronkan Nota Gudang / Panjar / Album Kuitansi)
+  const gantiCashMutation = async (
+    id: string,
+    newMutation: Omit<MutasiKas, 'id' | 'saldo_setelah'>,
+    reason: string,
+    options?: CashReplacementInputOptions
+  ) => {
     try {
       if (/viewer|pengamat|observer/i.test(activeRole || '') || !canViewFinancials) {
         return { success: false, message: 'Akses ditolak: Anda tidak memiliki wewenang mengganti transaksi kas proyek.' };
@@ -1850,59 +1902,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prId = targetProj?.id || activeProjectId;
 
       const oldRow = cashMutations.find((c) => c.id === id);
-      const categoryChanged =
-        oldRow != null &&
-        (newMutation.kategori_keperluan !== oldRow.kategori_keperluan || newMutation.jenis !== oldRow.jenis);
-      const resolvedBeban: BebanBiaya =
-        newMutation.beban_biaya ||
-        (categoryChanged
-          ? deriveBebanBiayaFromCategory(newMutation.jenis, newMutation.kategori_keperluan)
-          : oldRow?.beban_biaya || deriveBebanBiayaFromCategory(newMutation.jenis, newMutation.kategori_keperluan));
-      const nextIsKasbon =
-        newMutation.is_kasbon !== undefined
-          ? newMutation.is_kasbon
-          : categoryChanged
-          ? newMutation.jenis === 'KELUAR' && newMutation.kategori_keperluan === 'Panjar / Kasbon'
-          : oldRow?.is_kasbon;
-      const nextStatusKasbon: StatusKasbon | undefined =
-        newMutation.status_kasbon !== undefined
-          ? newMutation.status_kasbon
-          : nextIsKasbon
-          ? oldRow?.status_kasbon && oldRow.status_kasbon !== 'TIDAK_BERLAKU'
-            ? oldRow.status_kasbon
-            : 'TERBUKA'
-          : 'TIDAK_BERLAKU';
+      const domino = planCashReplacementDomino(oldRow, newMutation, cashMutations, options);
+      const mergedData = { ...domino.mergedData };
+      const trimmedReason = reason.trim();
 
-      const mergedData: Omit<MutasiKas, 'id' | 'saldo_setelah'> = {
-        ...oldRow,
-        ...newMutation,
-        tanggal: newMutation.tanggal || oldRow?.tanggal || new Date().toISOString(),
-        payment_method: newMutation.payment_method || oldRow?.payment_method || 'TUNAI',
-        beban_biaya: resolvedBeban,
-        nama_toko: newMutation.nama_toko !== undefined ? newMutation.nama_toko : oldRow?.nama_toko,
-        toko_kontak: newMutation.toko_kontak !== undefined ? newMutation.toko_kontak : oldRow?.toko_kontak,
-        tanggal_nota: newMutation.tanggal_nota !== undefined ? newMutation.tanggal_nota : oldRow?.tanggal_nota,
-        total_nota_fisik:
-          newMutation.total_nota_fisik !== undefined ? newMutation.total_nota_fisik : oldRow?.total_nota_fisik,
-        lampiran_nota_urls:
-          newMutation.lampiran_nota_urls !== undefined
-            ? newMutation.lampiran_nota_urls
-            : oldRow?.lampiran_nota_urls || [],
-        receipt_id: newMutation.receipt_id !== undefined ? newMutation.receipt_id : oldRow?.receipt_id,
-        boq_item_id: newMutation.boq_item_id !== undefined ? newMutation.boq_item_id : oldRow?.boq_item_id,
-        is_kasbon: nextIsKasbon,
-        status_kasbon: nextStatusKasbon,
-        kasbon_induk_id:
-          newMutation.kasbon_induk_id !== undefined ? newMutation.kasbon_induk_id : oldRow?.kasbon_induk_id,
-        nominal_lpj: newMutation.nominal_lpj !== undefined ? newMutation.nominal_lpj : oldRow?.nominal_lpj,
-        lpj_kategori_riil:
-          newMutation.lpj_kategori_riil !== undefined ? newMutation.lpj_kategori_riil : oldRow?.lpj_kategori_riil,
-        source_module: newMutation.source_module || oldRow?.source_module || 'KAS_LANGSUNG',
-        source_entity_id:
-          newMutation.source_entity_id !== undefined ? newMutation.source_entity_id : oldRow?.source_entity_id,
-        source_entity_no:
-          newMutation.source_entity_no !== undefined ? newMutation.source_entity_no : oldRow?.source_entity_no,
-      };
+      // Jika ada unggahan foto bukti pada baris pengganti tanpa receipt_id -> daftarkan ke Album Kuitansi Proyek (KAS_OPERASIONAL)
+      const attachedUrls = (mergedData.lampiran_nota_urls || []).filter(Boolean);
+      if (!mergedData.receipt_id && attachedUrls.length > 0 && prId) {
+        const createdRc = await createProjectReceipt(
+          {
+            project_id: prId,
+            reference_no: mergedData.nomor_kuitansi || '',
+            nama_toko: mergedData.nama_toko || '',
+            toko_kontak: mergedData.toko_kontak,
+            tanggal_nota:
+              extractLocalDateFromIso(mergedData.tanggal_nota || mergedData.tanggal) || getLocalDateIso(),
+            total_nota_fisik: mergedData.jumlah_rp,
+            lampiran_nota_urls: attachedUrls,
+            notes: mergedData.catatan || mergedData.untuk_apa,
+            receipt_scope: 'KAS_OPERASIONAL',
+            created_by: user.id || undefined,
+            created_by_name: `${user.name} (${activeRole})`,
+          },
+          mergedData.pic || user.name
+        );
+        if (createdRc?.id) {
+          mergedData.receipt_id = createdRc.id;
+        }
+      }
+
+      if (mergedData.nama_toko && prId) {
+        await saveSupplierStore({
+          nama_toko: mergedData.nama_toko,
+          telepon: mergedData.toko_kontak,
+          project_id: prId,
+        });
+      }
 
       const insertPayload = buildCashInsertRow(wsId, prId, mergedData, id);
 
@@ -1918,22 +1953,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         is_ganti: true,
         status_dokumen: 'DIGANTI',
         referensi_ganti_id: newRow?.id || null,
-        alasan_batal_ganti: `Digantikan oleh baris #${newRow?.id?.slice(0, 8)} oleh ${user.name} (${activeRole}). Alasan: ${reason.trim()}`
+        alasan_batal_ganti: `Digantikan oleh baris #${newRow?.id?.slice(0, 8)} oleh ${user.name} (${activeRole}). Alasan: ${trimmedReason}`
       }).eq('id', id);
 
       if (updateErr) throw updateErr;
 
-      // Jika baris panjar induk diganti, alihkan tautan kasbon_induk_id baris anak ke ID baris baru
-      if (oldRow?.is_kasbon && newRow?.id) {
+      // Domino 1: Jika baris panjar induk diganti & tetap panjar, alihkan kasbon_induk_id baris anak ke ID baris baru
+      if (domino.rebindKasbonChildrenFromParentId && newRow?.id) {
         await client
           .from('cash_transactions')
           .update({ kasbon_induk_id: newRow.id })
-          .eq('kasbon_induk_id', id);
+          .eq('kasbon_induk_id', domino.rebindKasbonChildrenFromParentId);
       }
 
-      await logAuditEvent('GANTI', 'MUTASI_KAS', id, { new_row_id: newRow?.id, reason: reason.trim() });
+      // Domino 2: Jika panjar induk diubah menjadi pengeluaran non-panjar, batalkan baris anak LPJ yatim
+      if (domino.orphanChildIdsToCancel.length > 0) {
+        await client
+          .from('cash_transactions')
+          .update({
+            is_batal: true,
+            status_dokumen: 'BATAL',
+            alasan_batal_ganti: `Otomatis dibatalkan karena panjar induk #${id.slice(0, 8)} direvisi menjadi transaksi non-panjar oleh ${user.name} (${activeRole}).`,
+          })
+          .in('id', domino.orphanChildIdsToCancel);
+      }
+
+      // Domino 3: Sinkronisasi status nota belanja gudang (kembalikan ke antrean bila tautan dilepas, atau naikkan ke TERPADU)
+      if (domino.receiptIdToDowngrade) {
+        await downgradeReceiptScopeToBelanjaBarang(domino.receiptIdToDowngrade);
+      }
+      if (domino.receiptIdToUpgrade) {
+        await upgradeReceiptScopeToTerpadu(domino.receiptIdToUpgrade);
+      }
+
+      await logAuditEvent('GANTI', 'MUTASI_KAS', id, {
+        new_row_id: newRow?.id,
+        reason: trimmedReason,
+        downgraded_receipt_id: domino.receiptIdToDowngrade,
+      });
       await refreshData();
-      return { success: true, message: 'Transaksi kas berhasil diganti dengan baris revisi baru dan nominal lama dinolkan.' };
+
+      const extraNotes: string[] = [];
+      if (domino.receiptIdToDowngrade) {
+        extraNotes.push('Nota gudang sebelumnya dikembalikan ke antrean belum dibayar.');
+      }
+
+      return {
+        success: true,
+        message: [
+          'Transaksi kas berhasil diganti dengan baris revisi baru dan nominal lama dinolkan.',
+          ...extraNotes,
+        ].join(' '),
+      };
     } catch (e: any) {
       return { success: false, message: e.message || 'Penggantian transaksi kas gagal.' };
     }

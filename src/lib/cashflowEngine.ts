@@ -2451,3 +2451,321 @@ export function buildCashMutationPayloadFromWizard(
     source_entity_no: answers.source_entity_no || answers.linked_stock_receipt?.receiptNo || undefined,
   };
 }
+
+export interface CashCancellationDominoPlan {
+  /** ID nota gudang (project_receipts) yang harus diturunkan kembali ke BELANJA_BARANG agar masuk antrean belum bayar */
+  receiptIdToDowngrade: string | null;
+  /** Daftar ID baris anak LPJ/pengembalian/kekurangan panjar yang wajib ikut dibatalkan bila induk panjar dibatalkan */
+  childIdsToCancel: string[];
+  /** Pembaruan status panjar induk bila baris anak (pengembalian / top-up LPJ) dibatalkan */
+  reopenedParentKasbon: {
+    id: string;
+    status_kasbon: StatusKasbon;
+    nominal_lpj: number;
+  } | null;
+}
+
+/**
+ * Hitung efek domino lintas modul saat sebuah transaksi kas dibatalkan (BATAL):
+ * 1. Mengembalikan nota belanja gudang ke antrean belum bayar bila tidak ada kas aktif lain yang membayar nota tsb.
+ * 2. Membatalkan berantai baris anak LPJ (pengembalian/kurang bayar) bila panjar induk dibatalkan agar tidak ada kas fiktif.
+ * 3. Membuka kembali status panjar induk bila baris pengembalian sisa panjar dibatalkan.
+ */
+export function planCashCancellationDomino(
+  targetTx: MutasiKas | undefined,
+  allCashMutations: MutasiKas[]
+): CashCancellationDominoPlan {
+  if (!targetTx) {
+    return {
+      receiptIdToDowngrade: null,
+      childIdsToCancel: [],
+      reopenedParentKasbon: null,
+    };
+  }
+
+  const activeOthers = (allCashMutations || []).filter(
+    (c) => c.id !== targetTx.id && !isCashRowExcluded(c)
+  );
+
+  // 1. Evaluasi tautan Nota Gudang (TERPADU -> BELANJA_BARANG)
+  let receiptIdToDowngrade: string | null = null;
+  if (targetTx.receipt_id) {
+    const hasOtherActiveCashOnReceipt = activeOthers.some(
+      (c) => c.receipt_id === targetTx.receipt_id
+    );
+    if (!hasOtherActiveCashOnReceipt) {
+      receiptIdToDowngrade = targetTx.receipt_id;
+    }
+  }
+
+  // 2. Evaluasi Panjar Induk -> batalkan seluruh baris anak aktif agar tidak menyisakan Pengembalian Panjar yatim
+  const isParentPanjar =
+    targetTx.is_kasbon === true ||
+    (targetTx.jenis === 'KELUAR' && targetTx.kategori_keperluan === 'Panjar / Kasbon');
+  const childIdsToCancel = isParentPanjar
+    ? activeOthers.filter((c) => c.kasbon_induk_id === targetTx.id).map((c) => c.id)
+    : [];
+
+  // 3. Evaluasi Baris Anak LPJ -> sesuaikan kembali status panjar induk bila pengembalian/pelunasan dibatalkan
+  let reopenedParentKasbon: CashCancellationDominoPlan['reopenedParentKasbon'] = null;
+  if (targetTx.kasbon_induk_id) {
+    const parentTx = activeOthers.find((c) => c.id === targetTx.kasbon_induk_id);
+    if (parentTx) {
+      const parentAmount = Math.max(0, Number(parentTx.jumlah_rp) || 0);
+      const remainingReturnedRp = activeOthers
+        .filter((c) => c.kasbon_induk_id === parentTx.id && c.jenis === 'MASUK')
+        .reduce((sum, c) => sum + (Number(c.jumlah_rp) || 0), 0);
+      const cappedLpj = Math.min(
+        Math.max(0, Number(parentTx.nominal_lpj) || 0),
+        Math.max(0, parentAmount - remainingReturnedRp)
+      );
+      const settledTotal = cappedLpj + remainingReturnedRp;
+      const nextStatus: StatusKasbon =
+        parentAmount > 0 && settledTotal >= parentAmount
+          ? 'LUNAS'
+          : settledTotal > 0
+          ? 'SEBAGIAN'
+          : 'TERBUKA';
+
+      if (nextStatus !== parentTx.status_kasbon || cappedLpj !== (Number(parentTx.nominal_lpj) || 0)) {
+        reopenedParentKasbon = {
+          id: parentTx.id,
+          status_kasbon: nextStatus,
+          nominal_lpj: cappedLpj,
+        };
+      }
+    }
+  }
+
+  return {
+    receiptIdToDowngrade,
+    childIdsToCancel,
+    reopenedParentKasbon,
+  };
+}
+
+export interface CashReplacementInputOptions {
+  unlinkWarehouseReceipt?: boolean;
+}
+
+export interface CashReplacementDominoPlan {
+  mergedData: Omit<MutasiKas, 'id' | 'saldo_setelah'>;
+  receiptIdToDowngrade: string | null;
+  receiptIdToUpgrade: string | null;
+  rebindKasbonChildrenFromParentId: string | null;
+  orphanChildIdsToCancel: string[];
+}
+
+/**
+ * Hitung payload gabungan & efek domino lintas modul saat sebuah transaksi kas diganti (DIGANTI -> baris revisi baru):
+ * - Menjaga tanggal kronologis asli bila tidak diubah.
+ * - Menghitung ulang beban_biaya, status_bukti, status_kasbon, dan tautan Nota Gudang secara konsisten.
+ * - Mengembalikan nota gudang lama ke antrean belum bayar bila tautan nota dilepas atau arus berubah menjadi MASUK.
+ */
+export function planCashReplacementDomino(
+  oldRow: MutasiKas | undefined,
+  newMutation: Omit<MutasiKas, 'id' | 'saldo_setelah'>,
+  allCashMutations: MutasiKas[],
+  options?: CashReplacementInputOptions
+): CashReplacementDominoPlan {
+  const nextJenis = newMutation.jenis || oldRow?.jenis || 'KELUAR';
+  const validCategories: readonly string[] =
+    nextJenis === 'MASUK' ? CASH_IN_CATEGORIES : CASH_OUT_CATEGORIES;
+  const rawCategory = newMutation.kategori_keperluan || oldRow?.kategori_keperluan;
+  const nextCategory: KategoriMutasiKas = (
+    rawCategory && validCategories.includes(rawCategory)
+      ? rawCategory
+      : nextJenis === 'MASUK'
+      ? 'Dana Termin Proyek'
+      : 'Material'
+  ) as KategoriMutasiKas;
+
+  const nextAmount = Math.round(Number(newMutation.jumlah_rp ?? oldRow?.jumlah_rp) || 0);
+  if (nextAmount <= 0) {
+    throw new Error('Nominal transaksi pengganti wajib lebih besar dari Rp 0.');
+  }
+
+  const categoryOrTypeChanged =
+    oldRow != null && (nextCategory !== oldRow.kategori_keperluan || nextJenis !== oldRow.jenis);
+
+  const resolvedBeban: BebanBiaya =
+    newMutation.beban_biaya ||
+    (categoryOrTypeChanged
+      ? deriveBebanBiayaFromCategory(nextJenis, nextCategory)
+      : oldRow?.beban_biaya || deriveBebanBiayaFromCategory(nextJenis, nextCategory));
+
+  const unlinkWarehouse =
+    Boolean(options?.unlinkWarehouseReceipt) ||
+    (nextJenis === 'MASUK' && oldRow?.source_module === 'MUTASI_BARANG');
+
+  const nextReceiptId = unlinkWarehouse
+    ? undefined
+    : newMutation.receipt_id !== undefined
+    ? newMutation.receipt_id || undefined
+    : oldRow?.receipt_id;
+
+  const nextSourceModule: ProjectModuleCode = unlinkWarehouse
+    ? 'KAS_LANGSUNG'
+    : newMutation.source_module ||
+      (nextJenis === 'MASUK' && oldRow?.source_module === 'MUTASI_BARANG'
+        ? 'KAS_LANGSUNG'
+        : oldRow?.source_module || 'KAS_LANGSUNG');
+
+  const nextSourceEntityId = unlinkWarehouse
+    ? undefined
+    : newMutation.source_entity_id !== undefined
+    ? newMutation.source_entity_id
+    : oldRow?.source_entity_id;
+
+  const nextSourceEntityNo = unlinkWarehouse
+    ? undefined
+    : newMutation.source_entity_no !== undefined
+    ? newMutation.source_entity_no
+    : oldRow?.source_entity_no;
+
+  const nextUrls =
+    newMutation.lampiran_nota_urls !== undefined
+      ? (newMutation.lampiran_nota_urls || []).filter(Boolean)
+      : (oldRow?.lampiran_nota_urls || []).filter(Boolean);
+
+  const resolvedBukti: StatusBuktiKas =
+    newMutation.status_bukti !== undefined
+      ? newMutation.status_bukti
+      : nextReceiptId && nextSourceModule === 'MUTASI_BARANG'
+      ? 'REKONSILIASI_NOTA'
+      : nextUrls.length > 0
+      ? 'TERLAMPIR'
+      : oldRow?.status_bukti === 'BUKTI_MENYUSUL'
+      ? 'BUKTI_MENYUSUL'
+      : 'TANPA_BUKTI';
+
+  const activeOthers = (allCashMutations || []).filter(
+    (c) => (!oldRow || c.id !== oldRow.id) && !isCashRowExcluded(c)
+  );
+
+  // Evaluasi status panjar & anak LPJ bila baris lama adalah panjar atau berubah kategori
+  const wasParentPanjar =
+    oldRow != null &&
+    (oldRow.is_kasbon === true ||
+      (oldRow.jenis === 'KELUAR' && oldRow.kategori_keperluan === 'Panjar / Kasbon'));
+  const nextIsKasbon =
+    newMutation.is_kasbon !== undefined
+      ? Boolean(newMutation.is_kasbon) && nextJenis === 'KELUAR'
+      : nextJenis === 'KELUAR' && nextCategory === 'Panjar / Kasbon';
+
+  const activeChildren = oldRow
+    ? activeOthers.filter((c) => c.kasbon_induk_id === oldRow.id)
+    : [];
+
+  let nextStatusKasbon: StatusKasbon = 'TIDAK_BERLAKU';
+  let nextNominalLpj = 0;
+  let nextLpjKategoriRiil: CashOutCategory | undefined = undefined;
+  let rebindKasbonChildrenFromParentId: string | null = null;
+  let orphanChildIdsToCancel: string[] = [];
+
+  if (nextIsKasbon) {
+    const activeReturnedRp = activeChildren
+      .filter((c) => c.jenis === 'MASUK')
+      .reduce((s, c) => s + (Number(c.jumlah_rp) || 0), 0);
+    const rawOldLpj =
+      newMutation.nominal_lpj !== undefined
+        ? Number(newMutation.nominal_lpj) || 0
+        : Number(oldRow?.nominal_lpj) || 0;
+    nextNominalLpj = Math.min(Math.max(0, rawOldLpj), Math.max(0, nextAmount - activeReturnedRp));
+    nextLpjKategoriRiil =
+      newMutation.lpj_kategori_riil !== undefined
+        ? (newMutation.lpj_kategori_riil as CashOutCategory | undefined)
+        : nextNominalLpj > 0
+        ? (oldRow?.lpj_kategori_riil as CashOutCategory | undefined)
+        : undefined;
+
+    if (newMutation.status_kasbon && newMutation.status_kasbon !== 'TIDAK_BERLAKU' && nextAmount === oldRow?.jumlah_rp) {
+      nextStatusKasbon = newMutation.status_kasbon;
+    } else {
+      const settled = nextNominalLpj + activeReturnedRp;
+      nextStatusKasbon =
+        settled >= nextAmount && nextAmount > 0
+          ? 'LUNAS'
+          : settled > 0
+          ? 'SEBAGIAN'
+          : 'TERBUKA';
+    }
+
+    if (oldRow && activeChildren.length > 0) {
+      rebindKasbonChildrenFromParentId = oldRow.id;
+    }
+  } else if (wasParentPanjar && activeChildren.length > 0) {
+    // Jika panjar induk diubah menjadi pengeluaran non-panjar, batalkan baris pengembalian/topup LPJ yatim agar tidak double-count
+    orphanChildIdsToCancel = activeChildren.map((c) => c.id);
+  }
+
+  // Evaluasi perubahan tautan Nota Gudang
+  let receiptIdToDowngrade: string | null = null;
+  if (oldRow?.receipt_id && oldRow.receipt_id !== nextReceiptId) {
+    const stillUsed = activeOthers.some((c) => c.receipt_id === oldRow.receipt_id);
+    if (!stillUsed) {
+      receiptIdToDowngrade = oldRow.receipt_id;
+    }
+  }
+
+  const receiptIdToUpgrade: string | null =
+    nextJenis === 'KELUAR' && nextReceiptId && nextSourceModule === 'MUTASI_BARANG'
+      ? nextReceiptId
+      : null;
+
+  const mergedData: Omit<MutasiKas, 'id' | 'saldo_setelah'> = {
+    jenis: nextJenis,
+    jumlah_rp: nextAmount,
+    untuk_apa: (newMutation.untuk_apa ?? oldRow?.untuk_apa ?? '').trim(),
+    kategori_keperluan: nextCategory,
+    beban_biaya: resolvedBeban,
+    pic: (newMutation.pic ?? oldRow?.pic ?? '-').trim(),
+    nomor_kuitansi:
+      newMutation.nomor_kuitansi !== undefined
+        ? newMutation.nomor_kuitansi || undefined
+        : oldRow?.nomor_kuitansi,
+    tanggal: newMutation.tanggal || oldRow?.tanggal || new Date().toISOString(),
+    catatan:
+      newMutation.catatan !== undefined ? newMutation.catatan || undefined : oldRow?.catatan,
+    payment_method: newMutation.payment_method || oldRow?.payment_method || 'TUNAI',
+    status_bukti: resolvedBukti,
+    nama_toko:
+      newMutation.nama_toko !== undefined ? newMutation.nama_toko || undefined : oldRow?.nama_toko,
+    toko_kontak:
+      newMutation.toko_kontak !== undefined
+        ? newMutation.toko_kontak || undefined
+        : oldRow?.toko_kontak,
+    tanggal_nota:
+      newMutation.tanggal_nota !== undefined ? newMutation.tanggal_nota : oldRow?.tanggal_nota,
+    total_nota_fisik:
+      newMutation.total_nota_fisik !== undefined
+        ? newMutation.total_nota_fisik
+        : unlinkWarehouse
+        ? nextAmount
+        : oldRow?.total_nota_fisik,
+    lampiran_nota_urls: nextUrls,
+    receipt_id: nextReceiptId,
+    boq_item_id:
+      newMutation.boq_item_id !== undefined ? newMutation.boq_item_id : oldRow?.boq_item_id,
+    is_kasbon: nextIsKasbon,
+    status_kasbon: nextStatusKasbon,
+    kasbon_induk_id:
+      newMutation.kasbon_induk_id !== undefined
+        ? newMutation.kasbon_induk_id
+        : oldRow?.kasbon_induk_id,
+    nominal_lpj: nextNominalLpj,
+    lpj_kategori_riil: nextLpjKategoriRiil,
+    source_module: nextSourceModule,
+    source_entity_id: nextSourceEntityId,
+    source_entity_no: nextSourceEntityNo,
+  };
+
+  return {
+    mergedData,
+    receiptIdToDowngrade,
+    receiptIdToUpgrade,
+    rebindKasbonChildrenFromParentId,
+    orphanChildIdsToCancel,
+  };
+}
+
