@@ -32,7 +32,6 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatRoleLabel } from '../lib/formatters';
-import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   DailyClientRequestCategory,
   DailyClientRequestStatus,
@@ -2760,11 +2759,6 @@ export const DailyProgressView: React.FC = () => {
           onPromoteNonBoqToAddendum={
             !isViewer && Boolean(canViewFinancials) ? promoteNonBoqToAddendum : undefined
           }
-          onOpenProcurement={
-            ENABLE_PROCUREMENT_MODULE && !isViewer && Boolean(canViewFinancials)
-              ? () => setCurrentView('procurement')
-              : undefined
-          }
           onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
           onOpenCashflow={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('cashflow') : undefined}
           onNotify={showToast}
@@ -2815,11 +2809,6 @@ export const DailyProgressView: React.FC = () => {
             setModalOpen(true);
           }}
           onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
-          onOpenProcurement={
-            ENABLE_PROCUREMENT_MODULE && !isViewer && Boolean(canViewFinancials)
-              ? () => setCurrentView('procurement')
-              : undefined
-          }
           onNotify={showToast}
         />
       )}

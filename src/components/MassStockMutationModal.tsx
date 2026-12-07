@@ -32,6 +32,12 @@ import { CurrencyInput } from './CurrencyInput';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { formatRoleLabel, formatRupiah } from '../lib/formatters';
 import { useApp } from '../context/AppContext';
+import {
+  areEntitiesEquivalent,
+  deduplicateEntities,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import { EntityDuplicateGuardHint } from './EntityDuplicateGuardHint';
 
 export interface MassStockMutationModalProps {
   isOpen: boolean;
@@ -131,34 +137,40 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
   }, [drafts, isIn, asalBarang]);
 
   const suggestedPics = useMemo(() => {
-    const s = new Set<string>();
-    if (defaultPicName?.trim()) s.add(defaultPicName.trim());
-    for (const m of stockMutations || []) {
-      if (m.pic_penerima_penyerah?.trim() && m.pic_penerima_penyerah !== '-') s.add(m.pic_penerima_penyerah.trim());
-    }
-    for (const c of cashMutations || []) {
-      if (c.pic?.trim() && c.pic !== '-') s.add(c.pic.trim());
-    }
-    return Array.from(s).slice(0, 8);
+    return deduplicateEntities(
+      [
+        defaultPicName,
+        ...(stockMutations || []).map((m) => m.pic_penerima_penyerah),
+        ...(cashMutations || []).map((c) => c.pic),
+      ],
+      'person',
+      { limit: 8 }
+    );
   }, [defaultPicName, stockMutations, cashMutations]);
 
   const suggestedStores = useMemo(() => {
-    const s = new Set<string>();
-    for (const m of stockMutations || []) {
-      if (m.source_name?.trim() && !m.source_name.toLowerCase().includes('jatah')) s.add(m.source_name.trim());
-    }
-    return Array.from(s).slice(0, 6);
+    return deduplicateEntities(
+      (stockMutations || [])
+        .map((m) => m.nama_toko || m.source_name)
+        .filter((v) => v && !v.toLowerCase().includes('jatah')),
+      'store',
+      { limit: 8 }
+    );
   }, [stockMutations]);
 
   const suggestedPurposes = useMemo(() => {
-    const s = new Set<string>();
-    for (const it of projectSchedule?.items || []) {
-      if (it.name?.trim()) s.add(`${it.wbs_code} — ${it.name.trim()}`);
-    }
-    for (const m of stockMutations || []) {
-      if (m.jenis === 'KELUAR' && m.tujuan_keperluan?.trim()) s.add(m.tujuan_keperluan.trim());
-    }
-    return Array.from(s).slice(0, 6);
+    return deduplicateEntities(
+      [
+        ...(projectSchedule?.items || []).map((it) =>
+          it.name?.trim() ? `${it.wbs_code} — ${it.name.trim()}` : ''
+        ),
+        ...(stockMutations || [])
+          .filter((m) => m.jenis === 'KELUAR')
+          .map((m) => m.tujuan_keperluan),
+      ],
+      'area',
+      { limit: 6, excludePlaceholders: false }
+    );
   }, [projectSchedule, stockMutations]);
 
   if (!isOpen) return null;
@@ -479,28 +491,41 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                   type="text"
                   value={pic}
                   onChange={(e) => setPic(e.target.value)}
+                  onBlur={() => {
+                    if (pic.trim()) setPic(resolveCanonicalEntity(pic, suggestedPics, 'person').value);
+                  }}
                   placeholder={isIn ? 'Nama petugas gudang...' : 'Nama mandor / tukang...'}
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 {suggestedPics.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {suggestedPics.map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => setPic(pic === p ? '' : p)}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                          pic === p
-                            ? 'border-blue-600 bg-blue-600 text-white'
-                            : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-                        }`}
-                      >
-                        {p}
-                      </button>
-                    ))}
+                    {suggestedPics.map((p) => {
+                      const active = areEntitiesEquivalent(pic, p, 'person');
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setPic(active ? '' : p)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                            active
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
+                <EntityDuplicateGuardHint
+                  value={pic}
+                  existingPool={suggestedPics}
+                  kind="person"
+                  entityNoun="nama petugas"
+                  onSelectCanonical={(canonical) => setPic(canonical)}
+                />
               </div>
 
               <div>
@@ -527,27 +552,44 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                     type="text"
                     value={namaToko}
                     onChange={(e) => setNamaToko(e.target.value)}
+                    onBlur={() => {
+                      if (namaToko.trim()) {
+                        setNamaToko(resolveCanonicalEntity(namaToko, suggestedStores, 'store').value);
+                      }
+                    }}
                     placeholder={asalBarang === 'KLIEN' ? `Gudang ${clientName}` : 'Contoh: TB Sumber Rejeki'}
                     disabled={asalBarang === 'KLIEN'}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
                   />
                   {asalBarang !== 'KLIEN' && suggestedStores.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {suggestedStores.map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setNamaToko(namaToko === st ? '' : st)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                            namaToko === st
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      ))}
+                      {suggestedStores.map((st) => {
+                        const active = areEntitiesEquivalent(namaToko, st, 'store');
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setNamaToko(active ? '' : st)}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                              active
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })}
                     </div>
+                  )}
+                  {asalBarang !== 'KLIEN' && (
+                    <EntityDuplicateGuardHint
+                      value={namaToko}
+                      existingPool={suggestedStores}
+                      kind="store"
+                      entityNoun="nama toko"
+                      onSelectCanonical={(canonical) => setNamaToko(canonical)}
+                    />
                   )}
                 </div>
               ) : (

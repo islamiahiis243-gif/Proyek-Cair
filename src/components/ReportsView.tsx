@@ -1,6 +1,5 @@
 import React, { useState, useMemo, startTransition } from 'react';
 import { useApp } from '../context/AppContext';
-import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   FileText,
   Download,
@@ -46,7 +45,6 @@ import {
 } from '../lib/projectReportEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { formatRoleLabel } from '../lib/formatters';
-import { buildPoModuleContribution } from '../lib/procurementEngine';
 import { DocumentAudiencePov, MutasiKas } from '../types';
 import { ExportSettingsModal, ExportSettingsConfig } from './ExportSettingsModal';
 
@@ -73,7 +71,6 @@ export const ReportsView: React.FC = () => {
     physicalMaterials,
     items,
     cashMutations,
-    purchaseOrders,
     projectReceipts,
     projectSchedule,
     documents,
@@ -144,9 +141,7 @@ export const ReportsView: React.FC = () => {
         projectReceipts,
         documents,
         projectSchedule,
-        externalContributions: ENABLE_PROCUREMENT_MODULE
-          ? [buildPoModuleContribution(purchaseOrders, stockMutations, cashMutations)]
-          : [],
+        externalContributions: [],
         branding: {
           projectName: activeProject?.name || tenantBranding.projectName || 'Proyek Aktif',
           contractorName: tenantBranding.contractorName,
@@ -161,7 +156,6 @@ export const ReportsView: React.FC = () => {
       physicalMaterials,
       stockMutations,
       cashMutations,
-      purchaseOrders,
       projectReceipts,
       projectSchedule,
       documents,

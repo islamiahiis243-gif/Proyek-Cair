@@ -13,6 +13,12 @@ import {
   normalizeReceiptRef,
   normalizeReceiptStoreName,
 } from './cashflowEngine';
+import {
+  deduplicateSupplierStores,
+  formatCanonicalEntityLabel,
+  isNonStoreSystemPlaceholder,
+  normalizeEntityKey,
+} from './entityDeduplication';
 
 /**
  * Fallback aman untuk kolom NOT NULL pada tabel project_receipts
@@ -35,8 +41,10 @@ export function buildSafeReceiptFields(
       ? rawRef
       : `KWT-${y}${m}${d}-${rand4}`;
 
-  const rawStore = (receipt.nama_toko || '').trim();
-  const nama_toko = rawStore || (fallbackPic?.trim() ? `${fallbackPic.trim()} / Kas Lapangan` : 'Kas Lapangan');
+  const rawStore = formatCanonicalEntityLabel(receipt.nama_toko, 'store');
+  const cleanFallbackPic = formatCanonicalEntityLabel(fallbackPic, 'person');
+  const nama_toko =
+    rawStore || (cleanFallbackPic ? `${cleanFallbackPic} / Kas Lapangan` : 'Kas Lapangan');
 
   const rawDate = (receipt.tanggal_nota || '').trim();
   const tanggal_nota = rawDate ? rawDate.slice(0, 10) : todayStr;
@@ -295,7 +303,7 @@ export async function fetchSupplierStores(projectId?: string): Promise<SupplierS
       console.warn('Gagal memuat daftar toko suplier:', error);
       return [];
     }
-    return (data as SupplierStore[]) || [];
+    return deduplicateSupplierStores((data as SupplierStore[]) || []);
   } catch (e) {
     return [];
   }
@@ -303,6 +311,7 @@ export async function fetchSupplierStores(projectId?: string): Promise<SupplierS
 
 /**
  * Simpan Toko / Suplier Baru atau perbarui informasi rekanan jika sudah ada
+ * (Dilengkapi pencegah & penyatu duplikasi kunci baku lintas penulisan huruf besar/titik)
  */
 export async function saveSupplierStore(store: {
   id?: string;
@@ -316,8 +325,12 @@ export async function saveSupplierStore(store: {
   is_active?: boolean;
   project_id?: string;
 }): Promise<SupplierStore | null> {
-  const cleanName = store.nama_toko.trim();
-  if (!cleanName) return null;
+  const rawName = (store.nama_toko || '').trim();
+  if (!rawName || isNonStoreSystemPlaceholder(rawName)) return null;
+
+  const cleanName = formatCanonicalEntityLabel(rawName, 'store');
+  const targetKey = normalizeEntityKey(cleanName, 'store');
+  if (!cleanName || !targetKey) return null;
 
   try {
     const client = getSupabaseClient();
@@ -343,33 +356,60 @@ export async function saveSupplierStore(store: {
       return (data as SupplierStore) || null;
     }
 
-    // AUD-62: Isolasi multi-proyek pada pengecekan duplikasi nama toko
-    let dupQuery = client.from('supplier_stores').select('*').ilike('nama_toko', cleanName);
+    // AUD-62 + Anti-Duplikasi Baku: cek seluruh toko proyek & global berdasarkan kunci normalisasi
+    let dupQuery = client.from('supplier_stores').select('*');
     if (store.project_id) {
-      dupQuery = dupQuery.eq('project_id', store.project_id);
+      dupQuery = dupQuery.or(`project_id.eq.${store.project_id},project_id.is.null`);
+    } else {
+      dupQuery = dupQuery.is('project_id', null);
     }
-    const { data: existing } = await dupQuery.limit(1);
+    const { data: candidates } = await dupQuery;
+    const matched = ((candidates as SupplierStore[]) || []).find(
+      (s) => normalizeEntityKey(s.nama_toko, 'store') === targetKey
+    );
 
-    if (!existing || existing.length === 0) {
-      const { data: inserted, error } = await client
-        .from('supplier_stores')
-        .insert({
-          nama_toko: cleanName,
-          telepon: store.telepon?.trim() || null,
-          alamat: store.alamat?.trim() || null,
-          kategori: store.kategori?.trim() || null,
-          pic_toko: store.pic_toko?.trim() || null,
-          syarat_bayar_default: store.syarat_bayar_default || 'TUNAI_SAAT_TIBA',
-          catatan: store.catatan?.trim() || null,
-          is_active: store.is_active !== false,
-          project_id: store.project_id || null,
-        })
-        .select()
-        .single();
-      if (error) throw error;
-      return (inserted as SupplierStore) || null;
+    if (matched) {
+      // Jika nama lama masih berformat kasar (misal "CV. MENARA MEGAH") atau ada tambahan kontak baru, rapikan ke nama baku
+      const needsPolish =
+        matched.nama_toko !== cleanName ||
+        (!matched.telepon && Boolean(store.telepon?.trim())) ||
+        (!matched.alamat && Boolean(store.alamat?.trim())) ||
+        (!matched.pic_toko && Boolean(store.pic_toko?.trim()));
+
+      if (needsPolish && matched.id) {
+        const { data: updated } = await client
+          .from('supplier_stores')
+          .update({
+            nama_toko: cleanName,
+            telepon: matched.telepon || store.telepon?.trim() || null,
+            alamat: matched.alamat || store.alamat?.trim() || null,
+            pic_toko: matched.pic_toko || store.pic_toko?.trim() || null,
+          })
+          .eq('id', matched.id)
+          .select()
+          .single();
+        if (updated) return updated as SupplierStore;
+      }
+      return { ...matched, nama_toko: cleanName };
     }
-    return existing[0] as SupplierStore;
+
+    const { data: inserted, error } = await client
+      .from('supplier_stores')
+      .insert({
+        nama_toko: cleanName,
+        telepon: store.telepon?.trim() || null,
+        alamat: store.alamat?.trim() || null,
+        kategori: store.kategori?.trim() || null,
+        pic_toko: store.pic_toko?.trim() || null,
+        syarat_bayar_default: store.syarat_bayar_default || 'TUNAI_SAAT_TIBA',
+        catatan: store.catatan?.trim() || null,
+        is_active: store.is_active !== false,
+        project_id: store.project_id || null,
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return (inserted as SupplierStore) || null;
   } catch (err) {
     console.warn('Gagal menyimpan toko suplier baru:', err);
     return null;

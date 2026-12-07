@@ -1,5 +1,11 @@
 import { CurrencyInput } from './CurrencyInput';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
+import {
+  areEntitiesEquivalent,
+  deduplicateEntities,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import { EntityDuplicateGuardHint } from './EntityDuplicateGuardHint';
 import React, { useState, useMemo, useCallback } from 'react';
 import {
   X,
@@ -194,13 +200,13 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
   });
 
   const suggestedAlbumStores = useMemo(() => {
-    const s = new Set<string>();
-    for (const item of albumItems) {
-      if (item.storeName?.trim() && item.storeName !== 'Pemasok Rekanan Proyek') {
-        s.add(item.storeName.trim());
-      }
-    }
-    return Array.from(s).slice(0, 8);
+    return deduplicateEntities(
+      albumItems
+        .map((item) => item.storeName)
+        .filter((v) => v && v !== 'Pemasok Rekanan Proyek'),
+      'store',
+      { limit: 8 }
+    );
   }, [albumItems]);
 
   const composedReplaceReason = useMemo(() => {
@@ -1171,12 +1177,12 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {suggestedAlbumStores.map((st) => {
-                            const active = replaceStoreName === st;
+                            const active = areEntitiesEquivalent(replaceStoreName, st, 'store');
                             return (
                               <button
                                 key={st}
                                 type="button"
-                                onClick={() => setReplaceStoreName(st)}
+                                onClick={() => setReplaceStoreName(active ? '' : st)}
                                 className={`rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer ${
                                   active
                                     ? 'border-amber-600 bg-amber-600 text-white'
@@ -1201,7 +1207,21 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                           required
                           value={replaceStoreName}
                           onChange={(e) => setReplaceStoreName(e.target.value)}
+                          onBlur={() => {
+                            if (replaceStoreName.trim()) {
+                              setReplaceStoreName(
+                                resolveCanonicalEntity(replaceStoreName, suggestedAlbumStores, 'store').value
+                              );
+                            }
+                          }}
                           className="w-full px-4 py-3 text-base font-semibold rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                        />
+                        <EntityDuplicateGuardHint
+                          value={replaceStoreName}
+                          existingPool={suggestedAlbumStores}
+                          kind="store"
+                          entityNoun="nama toko"
+                          onSelectCanonical={(canonical) => setReplaceStoreName(canonical)}
                         />
                       </div>
 

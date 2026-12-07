@@ -1,12 +1,10 @@
 import React, { useState, useEffect, startTransition } from 'react';
 import { useApp } from '../context/AppContext';
 import { formatRoleLabel } from '../lib/formatters';
-import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import {
   LayoutDashboard,
   Boxes,
   WalletCards,
-  ShoppingBag,
   ClipboardCheck,
   KeyRound,
   Building2,
@@ -88,11 +86,9 @@ export const Sidebar: React.FC = () => {
     activeProject,
     outOfStockCount,
     cashSummaryMetrics,
-    procurementSummary,
     cashCriticalAlertCount,
     pendingStockApprovalCount,
     pendingCashApprovalCount,
-    pendingPoApprovalCount,
     pendingDailyProgressApprovalCount,
     dailyProgressKpi,
     user,
@@ -185,17 +181,6 @@ export const Sidebar: React.FC = () => {
         ? { text: `${cashSummaryMetrics.openKasbonCount} Panjar`, tone: 'indigo' as BadgeTone }
         : null;
 
-    const poBadge =
-      procurementSummary.isPoCritical
-        ? { text: 'Jatuh Tempo', tone: 'rose' as BadgeTone }
-        : pendingPoApprovalCount > 0
-        ? { text: `${pendingPoApprovalCount} Antrean`, tone: approvalRoleTone }
-        : procurementSummary.waitingDeliveryCount > 0
-        ? { text: `${procurementSummary.waitingDeliveryCount} Terima`, tone: 'indigo' as BadgeTone }
-        : procurementSummary.needOrderItemsCount > 0 && activeRole === 'Clerk'
-        ? { text: `${procurementSummary.needOrderItemsCount} Pesan`, tone: 'amber' as BadgeTone }
-        : null;
-
     const dailyProgressBadge =
       dailyProgressKpi.urgentClientRequestsCount > 0
         ? { text: `${dailyProgressKpi.urgentClientRequestsCount} Mendesak`, tone: 'rose' as BadgeTone }
@@ -231,17 +216,6 @@ export const Sidebar: React.FC = () => {
               badge: cashBadge?.text || null,
               badgeTone: cashBadge?.tone,
             },
-            ...(ENABLE_PROCUREMENT_MODULE
-              ? [
-                  {
-                    id: 'procurement' as const,
-                    label: 'Pengadaan & PO',
-                    icon: ShoppingBag,
-                    badge: poBadge?.text || null,
-                    badgeTone: poBadge?.tone,
-                  },
-                ]
-              : []),
           ]
         : []),
       { id: 'reports', label: 'Studio Laporan PDF', icon: FileText },

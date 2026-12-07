@@ -93,6 +93,12 @@ import {
   upgradeReceiptScopeToTerpadu,
 } from '../lib/receiptStorage';
 import {
+  deduplicateSupplierStores,
+  formatCanonicalEntityLabel,
+  isNonStoreSystemPlaceholder,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import {
   computeDueDateFromTerms,
   computePoPaymentProgress,
   computePoReceiveProgress,
@@ -762,81 +768,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const client = getSupabaseClient();
-    const [boqRes, sectionsRes, stockRes, cashRes, docsRes, reversalsRes, clientRelRes, receiptsRes, poRes, poItemsRes, storesRes] = await Promise.all([
+    const [boqRes, sectionsRes, stockRes, cashRes, docsRes, reversalsRes, clientRelRes, receiptsRes, storesRes] = await Promise.all([
       client.from('boq_items').select('*').eq('project_id', selectedProject.id).eq('is_active', true).order('source_row'),
       client.from('boq_sections').select('*').eq('project_id', selectedProject.id).eq('is_active', true).order('sort_order'),
       client.from('inventory_transactions').select('*').eq('project_id', selectedProject.id).order('occurred_at', { ascending: true }).order('created_at', { ascending: true }),
       client.from('cash_transactions').select('*').eq('project_id', selectedProject.id).order('occurred_at', { ascending: true }).order('created_at', { ascending: true }),
-      client.from('documents').select('*').eq('project_id', selectedProject.id).in('document_type', ['MUTASI_KAS', 'MUTASI_STOK', 'PO_PENGADAAN', 'GABUNGAN_PROYEK', 'INVENTARIS_LENGKAP']).order('created_at', { ascending: false }),
+      client.from('documents').select('*').eq('project_id', selectedProject.id).in('document_type', ['MUTASI_KAS', 'MUTASI_STOK', 'GABUNGAN_PROYEK', 'INVENTARIS_LENGKAP']).order('created_at', { ascending: false }),
       client.from('inventory_transaction_reversals').select('original_transaction_id').eq('project_id', selectedProject.id),
       client.from('project_client_relationships').select('client_name, relationship_type').eq('project_id', selectedProject.id).order('created_at', { ascending: true }),
       client.from('project_receipts').select('*').eq('project_id', selectedProject.id).order('created_at', { ascending: false }),
-      client.from('purchase_orders').select('*').eq('project_id', selectedProject.id).order('tanggal_po', { ascending: false }).order('created_at', { ascending: false }),
-      client.from('purchase_order_items').select('*').eq('project_id', selectedProject.id).order('sort_order', { ascending: true }),
       client.from('supplier_stores').select('*').or(`project_id.eq.${selectedProject.id},project_id.is.null`).order('nama_toko', { ascending: true })
     ]);
 
     setProjectReceipts(receiptsRes.data || []);
-    setSupplierStores((storesRes.data as SupplierStore[]) || []);
-
-    const poItemsByPoId = new Map<string, PurchaseOrderItem[]>();
-    for (const pi of (poItemsRes.data || []) as any[]) {
-      const mappedItem: PurchaseOrderItem = {
-        id: pi.id,
-        po_id: pi.po_id,
-        project_id: pi.project_id,
-        boq_item_id: pi.boq_item_id || null,
-        nama_barang: pi.nama_barang,
-        satuan: pi.satuan || 'Unit',
-        qty_pesan: Number(pi.qty_pesan) || 0,
-        harga_satuan_po: Number(pi.harga_satuan_po) || 0,
-        harga_pagu_boq: Number(pi.harga_pagu_boq) || 0,
-        subtotal_rp: Number(pi.subtotal_rp) || 0,
-        catatan: pi.catatan || undefined,
-        sort_order: Number(pi.sort_order) || 0,
-        created_at: pi.created_at || undefined,
-      };
-      const arr = poItemsByPoId.get(pi.po_id) || [];
-      arr.push(mappedItem);
-      poItemsByPoId.set(pi.po_id, arr);
-    }
-
-    const mappedPurchaseOrders: PurchaseOrder[] = ((poRes.data || []) as any[]).map((p) => {
-      const isBatalFlag = Boolean(p.is_batal || p.status_dokumen === 'BATAL');
-      const isGantiFlag = Boolean(p.is_ganti || p.status_dokumen === 'DIGANTI');
-      return {
-        id: p.id,
-        workspace_id: p.workspace_id || undefined,
-        project_id: p.project_id,
-        po_no: p.po_no,
-        store_id: p.store_id || null,
-        nama_toko: p.nama_toko,
-        toko_kontak: p.toko_kontak || undefined,
-        tanggal_po: p.tanggal_po || p.created_at,
-        estimasi_tiba: p.estimasi_tiba || null,
-        payment_terms: (p.payment_terms as PoPaymentTerms) || 'TUNAI_SAAT_TIBA',
-        jatuh_tempo_bayar: p.jatuh_tempo_bayar || null,
-        dp_amount_rp: Number(p.dp_amount_rp) || 0,
-        total_amount_rp: Number(p.total_amount_rp) || 0,
-        catatan_toko: p.catatan_toko || undefined,
-        sent_to_store_at: p.sent_to_store_at || null,
-        created_by: p.created_by || undefined,
-        created_by_name: p.created_by_name || undefined,
-        status_dokumen: (p.status_dokumen as StatusDokumenWorkflow) || (isBatalFlag ? 'BATAL' : isGantiFlag ? 'DIGANTI' : 'DITERBITKAN'),
-        diperiksa_oleh: p.diperiksa_oleh || undefined,
-        disetujui_oleh: p.disetujui_oleh || undefined,
-        mengetahui_oleh: p.mengetahui_oleh || undefined,
-        tte_qr_code: p.tte_qr_code || undefined,
-        is_batal: isBatalFlag,
-        is_ganti: isGantiFlag,
-        referensi_ganti_id: p.referensi_ganti_id || undefined,
-        alasan_batal_ganti: p.alasan_batal_ganti || undefined,
-        created_at: p.created_at || undefined,
-        updated_at: p.updated_at || undefined,
-        items: poItemsByPoId.get(p.id) || [],
-      };
-    });
-    setPurchaseOrders(mappedPurchaseOrders);
+    setSupplierStores(deduplicateSupplierStores((storesRes.data as SupplierStore[]) || []));
+    setPurchaseOrders([]);
 
     const mainClientRow =
       (clientRelRes.data || []).find((r: any) => r.relationship_type === 'MAIN_CLIENT') ||
@@ -1469,6 +1415,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const wsId = targetProj?.workspace_id || activeWorkspaceId || (activeContext?.workspaces.find(w => w.type === 'COMPANY')?.id as string);
       const prId = targetProj?.id || activeProjectId;
 
+      const canonicalStorePool = [
+        ...supplierStores.map((s) => s.nama_toko),
+        ...cashMutations.map((c) => c.nama_toko),
+        ...stockMutations.map((m) => m.nama_toko),
+      ];
+      const canonicalPicPool = [
+        user.name,
+        ...cashMutations.map((c) => c.pic),
+        ...stockMutations.map((m) => m.pic_penerima_penyerah),
+      ];
+      const cleanStockPic =
+        resolveCanonicalEntity(data.pic_penerima_penyerah, canonicalPicPool, 'person').value ||
+        data.pic_penerima_penyerah;
+      const cleanStockStore =
+        resolveCanonicalEntity(data.nama_toko || data.source_name, canonicalStorePool, 'store').value ||
+        null;
+      const cleanSourceName =
+        resolveCanonicalEntity(data.source_name || data.nama_toko, canonicalStorePool, 'store').value ||
+        null;
+      const cleanRecipient =
+        resolveCanonicalEntity(data.recipient_name || data.pic_penerima_penyerah, canonicalPicPool, 'person')
+          .value || cleanStockPic;
+
+      if (cleanStockStore && !isNonStoreSystemPlaceholder(cleanStockStore) && prId) {
+        void saveSupplierStore({
+          nama_toko: cleanStockStore,
+          project_id: prId,
+        });
+      }
+
       const { data: insertedRow, error } = await client.from('inventory_transactions').insert({
         idempotency_key: crypto.randomUUID(),
         workspace_id: wsId,
@@ -1480,7 +1456,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         uom: data.satuan,
         occurred_at: data.tanggal,
         reference_no: data.nomor_surat_jalan || data.nomor_nota || null,
-        counterparty: data.pic_penerima_penyerah,
+        counterparty: cleanStockPic,
         notes: data.catatan || null,
         purpose: data.purpose || data.tujuan_keperluan,
         beban_biaya: data.beban_biaya || 'KONTRAKTOR',
@@ -1489,8 +1465,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         non_boq_billing_type: data.non_boq_billing_type || null,
         allocation_group_id: data.allocation_group_id || null,
         destination_name: data.destination_name || null,
-        source_name: data.source_name || data.nama_toko || null,
-        recipient_name: data.recipient_name || data.pic_penerima_penyerah,
+        source_name: cleanSourceName,
+        recipient_name: cleanRecipient,
         owner_type: data.owner_type || 'KONTRAKTOR',
         status_dokumen: 'DITERBITKAN',
         created_by_name: `${user.name} (${activeRole})`,
@@ -1499,7 +1475,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         nama_item_aktual: data.nama_item_aktual || null,
         po_id: data.po_id || null,
         po_item_id: data.po_item_id || null,
-        nama_toko: data.nama_toko || data.source_name || null,
+        nama_toko: cleanStockStore,
         tanggal_nota: data.tanggal_nota || null,
         total_nota_fisik: data.total_nota_fisik != null ? data.total_nota_fisik : null,
         lampiran_nota_urls: Array.isArray(data.lampiran_nota_urls) ? data.lampiran_nota_urls : [],
@@ -1582,6 +1558,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const oldRow = stockMutations.find(m => m.id === id);
 
+      const canonicalStorePool = [
+        ...supplierStores.map((s) => s.nama_toko),
+        ...cashMutations.map((c) => c.nama_toko),
+        ...stockMutations.map((m) => m.nama_toko),
+      ];
+      const canonicalPicPool = [
+        user.name,
+        ...cashMutations.map((c) => c.pic),
+        ...stockMutations.map((m) => m.pic_penerima_penyerah),
+      ];
+      const cleanGantiPic =
+        resolveCanonicalEntity(newMutation.pic_penerima_penyerah, canonicalPicPool, 'person').value ||
+        newMutation.pic_penerima_penyerah;
+      const rawGantiSource =
+        newMutation.source_name || newMutation.nama_toko || oldRow?.source_name || oldRow?.nama_toko || null;
+      const rawGantiStore = newMutation.nama_toko || oldRow?.nama_toko || null;
+      const cleanGantiSource = resolveCanonicalEntity(rawGantiSource, canonicalStorePool, 'store').value || null;
+      const cleanGantiStore = resolveCanonicalEntity(rawGantiStore, canonicalStorePool, 'store').value || null;
+      const cleanGantiRecipient =
+        resolveCanonicalEntity(
+          newMutation.recipient_name || newMutation.pic_penerima_penyerah,
+          canonicalPicPool,
+          'person'
+        ).value || cleanGantiPic;
+
       // 1. Masukkan mutasi baru dengan menyalin seluruh metadata PO dan nota lama jika tidak diisi
       const { data: newRow, error: insertErr } = await client.from('inventory_transactions').insert({
         idempotency_key: crypto.randomUUID(),
@@ -1594,7 +1595,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         uom: newMutation.satuan,
         occurred_at: newMutation.tanggal,
         reference_no: newMutation.nomor_surat_jalan || newMutation.nomor_nota || oldRow?.nomor_surat_jalan || oldRow?.nomor_nota || null,
-        counterparty: newMutation.pic_penerima_penyerah,
+        counterparty: cleanGantiPic,
         notes: newMutation.catatan || null,
         purpose: newMutation.purpose || newMutation.tujuan_keperluan,
         beban_biaya: newMutation.beban_biaya || oldRow?.beban_biaya || 'KONTRAKTOR',
@@ -1612,8 +1613,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? newMutation.allocation_group_id
             : oldRow?.allocation_group_id || null,
         destination_name: newMutation.destination_name || null,
-        source_name: newMutation.source_name || newMutation.nama_toko || oldRow?.source_name || oldRow?.nama_toko || null,
-        recipient_name: newMutation.recipient_name || newMutation.pic_penerima_penyerah,
+        source_name: cleanGantiSource,
+        recipient_name: cleanGantiRecipient,
         owner_type: newMutation.owner_type || oldRow?.owner_type || 'KONTRAKTOR',
         status_dokumen: 'DITERBITKAN',
         referensi_ganti_id: id,
@@ -1624,7 +1625,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         po_id: newMutation.po_id || oldRow?.po_id || null,
         po_item_id: newMutation.po_item_id || oldRow?.po_item_id || null,
         receipt_id: newMutation.receipt_id || oldRow?.receipt_id || null,
-        nama_toko: newMutation.nama_toko || oldRow?.nama_toko || null,
+        nama_toko: cleanGantiStore,
         tanggal_nota: newMutation.tanggal_nota || oldRow?.tanggal_nota || null,
         total_nota_fisik: newMutation.total_nota_fisik != null ? newMutation.total_nota_fisik : (oldRow?.total_nota_fisik ?? null),
         lampiran_nota_urls: newMutation.lampiran_nota_urls?.length ? newMutation.lampiran_nota_urls : (oldRow?.lampiran_nota_urls || [])
@@ -1711,6 +1712,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? 'TERLAMPIR'
         : 'TANPA_BUKTI');
 
+    const canonicalStorePool = [
+      ...supplierStores.map((s) => s.nama_toko),
+      ...cashMutations.map((c) => c.nama_toko),
+      ...stockMutations.map((m) => m.nama_toko),
+    ];
+    const canonicalPicPool = [
+      user.name,
+      ...cashMutations.map((c) => c.pic),
+      ...stockMutations.map((m) => m.pic_penerima_penyerah),
+    ];
+    const cleanPic =
+      resolveCanonicalEntity(data.pic || user.name, canonicalPicPool, 'person').value ||
+      user.name ||
+      '-';
+    const cleanStore = data.nama_toko
+      ? resolveCanonicalEntity(data.nama_toko, canonicalStorePool, 'store').value || null
+      : null;
+
     return {
       idempotency_key: crypto.randomUUID(),
       workspace_id: wsId,
@@ -1721,14 +1740,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       category: data.kategori_keperluan,
       description: data.untuk_apa,
       reference_no: data.nomor_kuitansi || null,
-      pic: data.pic || user.name || '-',
+      pic: cleanPic,
       notes: data.catatan || null,
       created_by: user.id || null,
       created_by_name: `${user.name} (${activeRole})`,
       payment_method: data.payment_method || 'TUNAI',
       beban_biaya: data.beban_biaya || deriveBebanBiayaFromCategory(data.jenis, data.kategori_keperluan),
       status_bukti: statusBukti,
-      nama_toko: data.nama_toko || null,
+      nama_toko: cleanStore,
       toko_kontak: data.toko_kontak || null,
       tanggal_nota: data.tanggal_nota || null,
       total_nota_fisik: data.total_nota_fisik != null ? Number(data.total_nota_fisik) : null,
@@ -3159,12 +3178,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const tenantBranding: TenantBranding = {
     projectId: activeProjectId || activeProject?.id || '',
     contractorName:
-      activeProject?.company_name ||
-      (activeCompany.id ? activeCompany.name : '') ||
-      'Kontraktor',
+      formatCanonicalEntityLabel(
+        activeProject?.company_name || (activeCompany.id ? activeCompany.name : ''),
+        'company'
+      ) || 'Kontraktor',
     contractorNpwp: activeProject?.company_npwp || activeCompany.npwp || '',
     contractorLogoUrl: activeProject?.company_logo_url || activeCompany.logoUrl || '',
-    clientName: activeClientName || 'Klien',
+    clientName: formatCanonicalEntityLabel(activeClientName, 'company') || 'Klien',
     projectName: activeProject?.name || 'Proyek Aktif',
     projectCode: activeProject?.project_code || '',
     directorName: activeRole === 'CEO/Direktur' && user?.name ? user.name : 'Direktur Utama',

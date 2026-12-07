@@ -25,6 +25,12 @@ import {
 import { useApp } from '../context/AppContext';
 import { formatRoleLabel } from '../lib/formatters';
 import {
+  areEntitiesEquivalent,
+  deduplicateEntities,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import { EntityDuplicateGuardHint } from './EntityDuplicateGuardHint';
+import {
   buildStockMutationPayload,
   buildStockMutationPayloads,
   computeWizardSteps,
@@ -248,15 +254,15 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
   }, [answers.mutationType, answers.physicalMaterial, answers.customItemName, stockMutations]);
 
   const wizardPicSuggestions = useMemo(() => {
-    const s = new Set<string>();
-    if (defaultPicName?.trim()) s.add(defaultPicName.trim());
-    for (const m of stockMutations || []) {
-      if (m.pic_penerima_penyerah?.trim() && m.pic_penerima_penyerah !== '-') s.add(m.pic_penerima_penyerah.trim());
-    }
-    for (const c of cashMutations || []) {
-      if (c.pic?.trim() && c.pic !== '-') s.add(c.pic.trim());
-    }
-    return Array.from(s).slice(0, 6);
+    return deduplicateEntities(
+      [
+        defaultPicName,
+        ...(stockMutations || []).map((m) => m.pic_penerima_penyerah),
+        ...(cashMutations || []).map((c) => c.pic),
+      ],
+      'person',
+      { limit: 6 }
+    );
   }, [defaultPicName, stockMutations, cashMutations]);
 
   if (!isOpen) return null;
@@ -1718,26 +1724,44 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                     type="text"
                     value={answers.pic}
                     onChange={(e) => setAnswers({ ...answers, pic: e.target.value })}
+                    onBlur={() => {
+                      if (answers.pic.trim()) {
+                        setAnswers({
+                          ...answers,
+                          pic: resolveCanonicalEntity(answers.pic, wizardPicSuggestions, 'person').value,
+                        });
+                      }
+                    }}
                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white rounded-xl text-sm font-semibold"
                   />
                   {wizardPicSuggestions.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {wizardPicSuggestions.map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setAnswers({ ...answers, pic: answers.pic === p ? '' : p })}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                            answers.pic === p
-                              ? 'border-blue-600 bg-blue-600 text-white'
-                              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-                          }`}
-                        >
-                          {p}
-                        </button>
-                      ))}
+                      {wizardPicSuggestions.map((p) => {
+                        const active = areEntitiesEquivalent(answers.pic, p, 'person');
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setAnswers({ ...answers, pic: active ? '' : p })}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                              active
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
+                  <EntityDuplicateGuardHint
+                    value={answers.pic}
+                    existingPool={wizardPicSuggestions}
+                    kind="person"
+                    entityNoun="nama petugas"
+                    onSelectCanonical={(canonical) => setAnswers({ ...answers, pic: canonical })}
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">

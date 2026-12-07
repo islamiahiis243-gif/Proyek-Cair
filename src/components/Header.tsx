@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { formatRupiah, formatRoleLabel } from '../lib/formatters';
 import { resolveStockApprovalTargetTab } from '../lib/cashflowEngine';
-import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import { getSupabaseClient } from '../lib/supabase';
 import { ImpersonateRole } from '../types';
 
@@ -32,20 +31,17 @@ export const Header: React.FC = () => {
     toggleTheme,
     currentCashBalance,
     cashSummaryMetrics,
-    procurementSummary,
     cashAccess,
     stockMutations,
     documents,
     pendingStockApprovalCount,
     pendingCashApprovalCount,
-    pendingPoApprovalCount,
     pendingDocumentApprovalCount,
     pendingApprovalCount,
     pendingDailyProgressApprovalCount,
     dailyProgressKpi,
     setCashTargetTab,
     setStockTargetTab,
-    setProcurementTargetTab,
     setDailyProgressTargetTab,
     appMode,
     setAppMode,
@@ -312,22 +308,6 @@ export const Header: React.FC = () => {
                 },
               ]
             : []),
-          ...(ENABLE_PROCUREMENT_MODULE && pendingPoApprovalCount > 0 && activeRole !== 'Viewer/Pengamat'
-            ? [
-                {
-                  id: 'op-po-approval',
-                  title: `${pendingPoApprovalCount} Antrean Persetujuan Surat Pesanan (PO)`,
-                  message: `Menunggu tindakan jabatan ${formatRoleLabel(activeRole)} pada Daftar Surat Pesanan (PO).`,
-                  tone: 'amber' as const,
-                  actionLabel: 'Buka Pengadaan & PO',
-                  onClick: () => {
-                    setProcurementTargetTab('PO_LIST');
-                    setCurrentView('procurement');
-                    setNotifOpen(false);
-                  },
-                },
-              ]
-            : []),
           ...(pendingDocumentApprovalCount > 0 && activeRole !== 'Viewer/Pengamat'
             ? [
                 {
@@ -395,22 +375,6 @@ export const Header: React.FC = () => {
                 },
               ]
             : []),
-          ...(ENABLE_PROCUREMENT_MODULE && activeRole === 'Clerk' && procurementSummary.waitingDeliveryCount > 0
-            ? [
-                {
-                  id: 'op-waiting-delivery',
-                  title: `${procurementSummary.waitingDeliveryCount} Surat Pesanan (PO) Menunggu Barang Tiba`,
-                  message: 'Catat kedatangan & Surat Jalan di Tab Penerimaan Barang.',
-                  tone: 'indigo' as const,
-                  actionLabel: 'Penerimaan Barang',
-                  onClick: () => {
-                    setProcurementTargetTab('DELIVERIES');
-                    setCurrentView('procurement');
-                    setNotifOpen(false);
-                  },
-                },
-              ]
-            : []),
         ]
       : [];
 
@@ -423,8 +387,7 @@ export const Header: React.FC = () => {
         (activeRole === 'Viewer/Pengamat' || dailyProgressKpi.urgentClientRequestsCount > 0)
           ? dailyProgressKpi.openClientRequestsCount
           : 0) +
-        (hasFinancialAccess ? cashSummaryMetrics.unreconciledStockReceiptsCount : 0) +
-        (ENABLE_PROCUREMENT_MODULE && activeRole === 'Clerk' ? procurementSummary.waitingDeliveryCount : 0)
+        (hasFinancialAccess ? cashSummaryMetrics.unreconciledStockReceiptsCount : 0)
       : 0);
 
   return (

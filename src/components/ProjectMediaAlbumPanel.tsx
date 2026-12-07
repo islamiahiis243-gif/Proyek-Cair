@@ -44,6 +44,11 @@ import type {
 } from '../types';
 import { getDirectDailyReportBadge } from '../lib/dailyProgressEngine';
 import {
+  areEntitiesEquivalent,
+  deduplicateEntities,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import {
   CLIENT_FEEDBACK_TAG_META,
   FEELING_ACTIVITY_OPTIONS,
   MEDIA_LIMITS,
@@ -353,36 +358,43 @@ export const ProjectMediaAlbumPanel: React.FC<ProjectMediaAlbumPanelProps> = ({
 
   // Saran rekan untuk fitur "Bersama..." dari riwayat pengunggah, komentar & laporan harian
   const suggestedPeople = useMemo(() => {
-    const names = new Set<string>(['Tim Lapangan', 'Tim Sipil', 'Tim MEP', 'Tim K3 / HSE']);
+    const rawPool: Array<string | undefined> = [
+      'Tim Lapangan',
+      'Tim Sipil',
+      'Tim MEP',
+      'Tim K3 / HSE',
+    ];
     for (const a of assets) {
-      if (a.created_by_name) names.add(a.created_by_name);
-      for (const t of a.tagged_people || []) if (t) names.add(t);
-      for (const c of a.client_notes || []) if (c.author_name) names.add(c.author_name);
+      if (a.created_by_name) rawPool.push(a.created_by_name);
+      for (const t of a.tagged_people || []) if (t) rawPool.push(t);
+      for (const c of a.client_notes || []) if (c.author_name) rawPool.push(c.author_name);
     }
     for (const r of dailyReports) {
-      if (r.created_by_name) names.add(r.created_by_name);
-      if (r.review_meta?.corrected_by_name) names.add(r.review_meta.corrected_by_name);
-      if (r.review_meta?.client_reviewed_by) names.add(r.review_meta.client_reviewed_by);
+      if (r.created_by_name) rawPool.push(r.created_by_name);
+      if (r.review_meta?.corrected_by_name) rawPool.push(r.review_meta.corrected_by_name);
+      if (r.review_meta?.client_reviewed_by) rawPool.push(r.review_meta.client_reviewed_by);
     }
-    return Array.from(names).filter((n) => !taggedPeople.includes(n)).slice(0, 10);
+    return deduplicateEntities(rawPool, 'person')
+      .filter((n) => !taggedPeople.some((tp) => areEntitiesEquivalent(tp, n, 'person')))
+      .slice(0, 10);
   }, [assets, dailyReports, taggedPeople]);
 
   // Saran lokasi kerja dari riwayat aset & laporan harian proyek agar tinggal klik toggle
   const suggestedAreas = useMemo(() => {
-    const areas = new Set<string>();
-    for (const a of assets) {
-      if (a.area_zona?.trim()) areas.add(a.area_zona.trim());
-    }
-    for (const r of dailyReports) {
-      if (r.location?.trim()) areas.add(r.location.trim());
-    }
-    return Array.from(areas).slice(0, 8);
+    return deduplicateEntities(
+      [
+        ...assets.map((a) => a.area_zona),
+        ...dailyReports.map((r) => r.location),
+      ],
+      'area',
+      { limit: 8, excludePlaceholders: false }
+    );
   }, [assets, dailyReports]);
 
   const handleAddTaggedPerson = (rawName: string) => {
-    const clean = rawName.trim().slice(0, 40);
+    const clean = resolveCanonicalEntity(rawName.trim().slice(0, 40), suggestedPeople, 'person').value;
     if (!clean) return;
-    if (!taggedPeople.includes(clean) && taggedPeople.length < 10) {
+    if (!taggedPeople.some((tp) => areEntitiesEquivalent(tp, clean, 'person')) && taggedPeople.length < 10) {
       setTaggedPeople((prev) => [...prev, clean]);
     }
     setTagInput('');

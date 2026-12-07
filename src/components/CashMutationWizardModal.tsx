@@ -50,6 +50,12 @@ import {
 import { buildOccurredAtIso, formatIndonesianDate } from '../lib/stockMutationEngine';
 import { formatRoleLabel, formatRupiah } from '../lib/formatters';
 import { fetchSupplierStores, saveSupplierStore, uploadReceiptFile } from '../lib/receiptStorage';
+import {
+  areEntitiesEquivalent,
+  deduplicateEntities,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import { EntityDuplicateGuardHint } from './EntityDuplicateGuardHint';
 
 interface CashMutationWizardModalProps {
   isOpen: boolean;
@@ -255,33 +261,34 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
   }, [isOpen, submitting, onClose]);
 
   const picSuggestions = useMemo(() => {
-    const set = new Set<string>();
-    if (user.name?.trim()) set.add(user.name.trim());
-    for (const c of cashMutations || []) {
-      if (c.pic && c.pic !== '-' && c.pic.trim().length > 1) set.add(c.pic.trim());
-    }
-    for (const m of stockMutations || []) {
-      if (
-        m.pic_penerima_penyerah &&
-        m.pic_penerima_penyerah !== '-' &&
-        m.pic_penerima_penyerah.trim().length > 1
-      ) {
-        set.add(m.pic_penerima_penyerah.trim());
-      }
-    }
-    return Array.from(set).slice(0, 8);
+    return deduplicateEntities(
+      [
+        user.name,
+        ...(cashMutations || []).map((c) => c.pic),
+        ...(stockMutations || []).map((m) => m.pic_penerima_penyerah),
+      ],
+      'person',
+      { limit: 8 }
+    );
   }, [user.name, cashMutations, stockMutations]);
 
   const storeSuggestions = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of stores) {
-      if (s.nama_toko?.trim()) set.add(s.nama_toko.trim());
-    }
-    for (const c of cashMutations || []) {
-      if (c.nama_toko?.trim()) set.add(c.nama_toko.trim());
-    }
-    return Array.from(set).slice(0, 6);
-  }, [stores, cashMutations]);
+    return deduplicateEntities(
+      [
+        ...stores.map((s) => s.nama_toko),
+        ...(cashMutations || []).map((c) => c.nama_toko),
+        ...(stockMutations || []).map((m) => m.nama_toko),
+      ],
+      'store',
+      {
+        limit: 8,
+        preferredCanonicals: [
+          `Pengadaan Kontraktor (${tenantBranding.contractorName})`,
+          tenantBranding.clientName,
+        ],
+      }
+    );
+  }, [stores, cashMutations, stockMutations, tenantBranding.contractorName, tenantBranding.clientName]);
 
   const boqServiceItems = useMemo<ItemBarang[]>(() => {
     return (items || []).filter((it) => !it.is_stock_item).slice(0, 6);
@@ -468,13 +475,23 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
     setSubmitting(true);
     setStepError(null);
     try {
-      const occurredAtIso = buildOccurredAtIso(answers.tanggal);
-      const payload = buildCashMutationPayloadFromWizard(answers, occurredAtIso);
+      const canonicalPic =
+        resolveCanonicalEntity(answers.pic, picSuggestions, 'person').value || answers.pic.trim();
+      const canonicalStore = answers.nama_toko.trim()
+        ? resolveCanonicalEntity(answers.nama_toko, storeSuggestions, 'store').value
+        : '';
+      const normalizedAnswers = {
+        ...answers,
+        pic: canonicalPic,
+        nama_toko: canonicalStore,
+      };
+      const occurredAtIso = buildOccurredAtIso(normalizedAnswers.tanggal);
+      const payload = buildCashMutationPayloadFromWizard(normalizedAnswers, occurredAtIso);
 
-      if (answers.nama_toko.trim()) {
+      if (canonicalStore) {
         void saveSupplierStore({
-          nama_toko: answers.nama_toko.trim(),
-          telepon: answers.toko_kontak.trim() || undefined,
+          nama_toko: canonicalStore,
+          telepon: normalizedAnswers.toko_kontak.trim() || undefined,
           project_id: activeProjectId || tenantBranding.projectId,
         });
       }
@@ -996,12 +1013,12 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                 {picSuggestions.length > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {picSuggestions.map((name) => {
-                      const active = answers.pic === name;
+                      const active = areEntitiesEquivalent(answers.pic, name, 'person');
                       return (
                         <button
                           key={name}
                           type="button"
-                          onClick={() => setAnswers((p) => ({ ...p, pic: name }))}
+                          onClick={() => setAnswers((p) => ({ ...p, pic: active ? '' : name }))}
                           className={`rounded-xl border px-3.5 py-2 text-sm font-bold cursor-pointer ${
                             active
                               ? 'border-blue-600 bg-blue-600 text-white'
@@ -1018,8 +1035,23 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                   type="text"
                   value={answers.pic}
                   onChange={(e) => setAnswers((p) => ({ ...p, pic: e.target.value }))}
+                  onBlur={() =>
+                    setAnswers((p) => ({
+                      ...p,
+                      pic: p.pic.trim()
+                        ? resolveCanonicalEntity(p.pic, picSuggestions, 'person').value
+                        : p.pic,
+                    }))
+                  }
                   placeholder="Nama staf / mandor..."
                   className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+                <EntityDuplicateGuardHint
+                  value={answers.pic}
+                  existingPool={picSuggestions}
+                  kind="person"
+                  entityNoun="nama PIC"
+                  onSelectCanonical={(canonical) => setAnswers((p) => ({ ...p, pic: canonical }))}
                 />
               </div>
 
@@ -1031,7 +1063,7 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                 {storeSuggestions.length > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {storeSuggestions.map((st) => {
-                      const active = answers.nama_toko === st;
+                      const active = areEntitiesEquivalent(answers.nama_toko, st, 'store');
                       return (
                         <button
                           key={st}
@@ -1055,6 +1087,14 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                     type="text"
                     value={answers.nama_toko}
                     onChange={(e) => setAnswers((p) => ({ ...p, nama_toko: e.target.value }))}
+                    onBlur={() =>
+                      setAnswers((p) => ({
+                        ...p,
+                        nama_toko: p.nama_toko.trim()
+                          ? resolveCanonicalEntity(p.nama_toko, storeSuggestions, 'store').value
+                          : p.nama_toko,
+                      }))
+                    }
                     placeholder="Nama toko / penyedia / pihak..."
                     className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
@@ -1066,6 +1106,13 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                     className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-mono text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
                 </div>
+                <EntityDuplicateGuardHint
+                  value={answers.nama_toko}
+                  existingPool={storeSuggestions}
+                  kind="store"
+                  entityNoun="nama toko / pihak"
+                  onSelectCanonical={(canonical) => setAnswers((p) => ({ ...p, nama_toko: canonical }))}
+                />
               </div>
 
               {/* Pilihan Toggle Status Bukti Kuitansi */}

@@ -42,6 +42,8 @@ import { CurrencyInput } from './CurrencyInput';
 import { QuantityInput } from './QuantityInput';
 import { formatDateTime, formatRoleLabel, formatRupiah } from '../lib/formatters';
 import { buildOccurredAtIso, getTodayLocalDate } from '../lib/stockMutationEngine';
+import { areEntitiesEquivalent, resolveCanonicalEntity } from '../lib/entityDeduplication';
+import { EntityDuplicateGuardHint } from './EntityDuplicateGuardHint';
 
 function toLocalDateInput(isoOrDate: string | undefined): string {
   if (!isoOrDate) return getTodayLocalDate();
@@ -761,12 +763,12 @@ export const CashGantiQaModal: React.FC<CashGantiQaModalProps> = ({
                 {picSuggestions.length > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {picSuggestions.slice(0, 6).map((name) => {
-                      const active = pic === name;
+                      const active = areEntitiesEquivalent(pic, name, 'person');
                       return (
                         <button
                           key={name}
                           type="button"
-                          onClick={() => setPic(name)}
+                          onClick={() => setPic(active ? '' : name)}
                           className={`rounded-xl border px-3.5 py-2 text-sm font-bold cursor-pointer transition-all ${
                             active
                               ? 'border-amber-500 bg-amber-600 text-white'
@@ -783,8 +785,18 @@ export const CashGantiQaModal: React.FC<CashGantiQaModalProps> = ({
                   type="text"
                   value={pic}
                   onChange={(e) => setPic(e.target.value)}
+                  onBlur={() => {
+                    if (pic.trim()) setPic(resolveCanonicalEntity(pic, picSuggestions, 'person').value);
+                  }}
                   placeholder="Nama PIC penyerah / penerima dana"
                   className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+                <EntityDuplicateGuardHint
+                  value={pic}
+                  existingPool={picSuggestions}
+                  kind="person"
+                  entityNoun="nama PIC"
+                  onSelectCanonical={(canonical) => setPic(canonical)}
                 />
               </div>
 
@@ -795,8 +807,8 @@ export const CashGantiQaModal: React.FC<CashGantiQaModalProps> = ({
                   </div>
                   {storeSuggestions.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {storeSuggestions.slice(0, 4).map((st) => {
-                        const active = storeName === st;
+                      {storeSuggestions.slice(0, 6).map((st) => {
+                        const active = areEntitiesEquivalent(storeName, st, 'store');
                         return (
                           <button
                             key={st}
@@ -818,8 +830,20 @@ export const CashGantiQaModal: React.FC<CashGantiQaModalProps> = ({
                     type="text"
                     value={storeName}
                     onChange={(e) => setStoreName(e.target.value)}
+                    onBlur={() => {
+                      if (storeName.trim()) {
+                        setStoreName(resolveCanonicalEntity(storeName, storeSuggestions, 'store').value);
+                      }
+                    }}
                     placeholder="Nama toko / suplier / pihak"
                     className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                  <EntityDuplicateGuardHint
+                    value={storeName}
+                    existingPool={storeSuggestions}
+                    kind="store"
+                    entityNoun="nama toko / pihak"
+                    onSelectCanonical={(canonical) => setStoreName(canonical)}
                   />
                 </div>
 
@@ -1515,7 +1539,7 @@ export const CashProofQaModal: React.FC<CashProofQaModalProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {storeSuggestions.slice(0, 6).map((st) => {
-                      const active = storeName === st;
+                      const active = areEntitiesEquivalent(storeName, st, 'store');
                       return (
                         <button
                           key={st}
@@ -1540,6 +1564,11 @@ export const CashProofQaModal: React.FC<CashProofQaModalProps> = ({
                   type="text"
                   value={storeName}
                   onChange={(e) => setStoreName(e.target.value)}
+                  onBlur={() => {
+                    if (storeName.trim()) {
+                      setStoreName(resolveCanonicalEntity(storeName, storeSuggestions, 'store').value);
+                    }
+                  }}
                   placeholder="Nama toko / penyedia..."
                   className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3.5 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
@@ -1551,6 +1580,13 @@ export const CashProofQaModal: React.FC<CashProofQaModalProps> = ({
                   className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3.5 text-base font-mono text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
+              <EntityDuplicateGuardHint
+                value={storeName}
+                existingPool={storeSuggestions}
+                kind="store"
+                entityNoun="nama toko / pihak"
+                onSelectCanonical={(canonical) => setStoreName(canonical)}
+              />
             </div>
           )}
         </div>

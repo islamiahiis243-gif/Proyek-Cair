@@ -33,6 +33,12 @@ import { uploadReceiptFile, fetchSupplierStores, saveSupplierStore, buildProject
 import { getSupabaseClient } from '../lib/supabase';
 import { formatDateTime, formatRoleLabel } from '../lib/formatters';
 import { useApp } from '../context/AppContext';
+import {
+  areEntitiesEquivalent,
+  deduplicateEntities,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import { EntityDuplicateGuardHint } from './EntityDuplicateGuardHint';
 
 interface EditableItemRow {
   mutationId: string;
@@ -530,10 +536,14 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   if (!isOpen) return null;
 
   const suggestedStorePills = useMemo(() => {
-    const s = new Set<string>();
-    for (const st of knownStores) if (st.nama_toko?.trim()) s.add(st.nama_toko.trim());
-    for (const al of albumItems) if (al.storeName?.trim()) s.add(al.storeName.trim());
-    return Array.from(s).slice(0, 8);
+    return deduplicateEntities(
+      [
+        ...knownStores.map((st) => st.nama_toko),
+        ...albumItems.map((al) => al.storeName),
+      ],
+      'store',
+      { limit: 8 }
+    );
   }, [knownStores, albumItems]);
 
   return (
@@ -923,14 +933,16 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {suggestedStorePills.map((st) => {
-                      const active = storeName === st;
+                      const active = areEntitiesEquivalent(storeName, st, 'store');
                       return (
                         <button
                           key={st}
                           type="button"
                           onClick={() => {
                             setStoreName(active ? '' : st);
-                            const matched = knownStores.find((k) => k.nama_toko === st);
+                            const matched = knownStores.find((k) =>
+                              areEntitiesEquivalent(k.nama_toko, st, 'store')
+                            );
                             if (!active && matched?.telepon) setStoreContact(matched.telepon);
                           }}
                           className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
@@ -959,8 +971,22 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                     required
                     value={storeName}
                     onChange={(e) => setStoreName(e.target.value)}
-                    placeholder="Contoh: CV. SIAGA MUDA / TB Sumber Rezeki"
+                    onBlur={() => {
+                      if (storeName.trim()) {
+                        setStoreName(
+                          resolveCanonicalEntity(storeName, suggestedStorePills, 'store').value
+                        );
+                      }
+                    }}
+                    placeholder="Contoh: CV Siaga Muda / TB Sumber Rezeki"
                     className="w-full px-3.5 py-2.5 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <EntityDuplicateGuardHint
+                    value={storeName}
+                    existingPool={suggestedStorePills}
+                    kind="store"
+                    entityNoun="nama toko"
+                    onSelectCanonical={(canonical) => setStoreName(canonical)}
                   />
                 </div>
 

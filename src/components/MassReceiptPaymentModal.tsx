@@ -24,6 +24,12 @@ import {
 } from '../lib/massActionEngine';
 import { formatDateTime, formatRoleLabel, formatRupiah } from '../lib/formatters';
 import { useApp } from '../context/AppContext';
+import {
+  areEntitiesEquivalent,
+  deduplicateEntities,
+  resolveCanonicalEntity,
+} from '../lib/entityDeduplication';
+import { EntityDuplicateGuardHint } from './EntityDuplicateGuardHint';
 
 export interface MassReceiptPaymentModalProps {
   isOpen: boolean;
@@ -78,13 +84,15 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
   );
 
   const suggestedCashiers = useMemo(() => {
-    const s = new Set<string>();
-    if (defaultPicName?.trim()) s.add(defaultPicName.trim());
-    for (const c of cashMutations || []) if (c.pic?.trim() && c.pic !== '-') s.add(c.pic.trim());
-    for (const m of stockMutations || []) {
-      if (m.pic_penerima_penyerah?.trim() && m.pic_penerima_penyerah !== '-') s.add(m.pic_penerima_penyerah.trim());
-    }
-    return Array.from(s).slice(0, 6);
+    return deduplicateEntities(
+      [
+        defaultPicName,
+        ...(cashMutations || []).map((c) => c.pic),
+        ...(stockMutations || []).map((m) => m.pic_penerima_penyerah),
+      ],
+      'person',
+      { limit: 6 }
+    );
   }, [defaultPicName, cashMutations, stockMutations]);
 
   if (!isOpen) return null;
@@ -458,28 +466,43 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                     type="text"
                     value={pic}
                     onChange={(e) => setPic(e.target.value)}
+                    onBlur={() => {
+                      if (pic.trim()) {
+                        setPic(resolveCanonicalEntity(pic, suggestedCashiers, 'person').value);
+                      }
+                    }}
                     placeholder="Nama kasir..."
                     required
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   {suggestedCashiers.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {suggestedCashiers.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setPic(pic === c ? '' : c)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                            pic === c
-                              ? 'border-rose-600 bg-rose-600 text-white'
-                              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-                          }`}
-                        >
-                          {c}
-                        </button>
-                      ))}
+                      {suggestedCashiers.map((c) => {
+                        const active = areEntitiesEquivalent(pic, c, 'person');
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setPic(active ? '' : c)}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                              active
+                                ? 'border-rose-600 bg-rose-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                            }`}
+                          >
+                            {c}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
+                  <EntityDuplicateGuardHint
+                    value={pic}
+                    existingPool={suggestedCashiers}
+                    kind="person"
+                    entityNoun="nama kasir"
+                    onSelectCanonical={(canonical) => setPic(canonical)}
+                  />
                 </div>
 
                 <div className="sm:col-span-2">

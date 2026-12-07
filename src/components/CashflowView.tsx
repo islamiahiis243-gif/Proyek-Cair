@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp, CashflowTabKey } from '../context/AppContext';
-import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
+import { deduplicateEntities } from '../lib/entityDeduplication';
 import {
   CashOutCategory,
   DokumenLaporan,
@@ -162,7 +162,6 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     goBack,
     cashTargetTab,
     setCashTargetTab,
-    setProcurementTargetTab,
   } = useApp();
 
   // Proteksi Privasi Multi-POV: Pengamat (Klien) tidak boleh mengakses buku besar kas internal
@@ -704,27 +703,30 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   };
 
   const cashPicSuggestions = useMemo(() => {
-    const set = new Set<string>();
-    if (user.name?.trim()) set.add(user.name.trim());
-    for (const c of cashMutations || []) {
-      if (c.pic && c.pic !== '-' && c.pic.trim().length > 1) set.add(c.pic.trim());
-    }
-    return Array.from(set).slice(0, 8);
+    return deduplicateEntities(
+      [user.name, ...(cashMutations || []).map((c) => c.pic)],
+      'person',
+      { limit: 8 }
+    );
   }, [user.name, cashMutations]);
 
   const cashStoreSuggestions = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of supplierStores || []) {
-      if (s.nama_toko?.trim()) set.add(s.nama_toko.trim());
-    }
-    for (const c of cashMutations || []) {
-      if (c.nama_toko?.trim()) set.add(c.nama_toko.trim());
-    }
-    for (const m of stockMutations || []) {
-      if (m.nama_toko?.trim()) set.add(m.nama_toko.trim());
-    }
-    return Array.from(set).slice(0, 8);
-  }, [supplierStores, cashMutations, stockMutations]);
+    return deduplicateEntities(
+      [
+        ...(supplierStores || []).map((s) => s.nama_toko),
+        ...(cashMutations || []).map((c) => c.nama_toko),
+        ...(stockMutations || []).map((m) => m.nama_toko),
+      ],
+      'store',
+      {
+        limit: 8,
+        preferredCanonicals: [
+          `Pengadaan Kontraktor (${tenantBranding.contractorName})`,
+          tenantBranding.clientName,
+        ],
+      }
+    );
+  }, [supplierStores, cashMutations, stockMutations, tenantBranding.contractorName, tenantBranding.clientName]);
 
   // Buka Modal Ganti Kas (wajib mempertahankan tanggal asli!)
   const handleOpenGanti = (tx: MutasiKas) => {
@@ -2397,24 +2399,6 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                       ✓ Nota Gudang Terpadu
                                     </span>
                                   )}
-                                  {c.source_module === 'PO_PENGADAAN' &&
-                                    (ENABLE_PROCUREMENT_MODULE ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setProcurementTargetTab('PO_LIST');
-                                          setCurrentView('procurement');
-                                        }}
-                                        className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-bold transition-colors cursor-pointer"
-                                        title="Pembayaran tertaut Surat Pesanan (PO) — klik untuk membuka modul Pengadaan & PO"
-                                      >
-                                        PO: {c.source_entity_no || 'PO Toko'}
-                                      </button>
-                                    ) : (
-                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
-                                        Arsip PO: {c.source_entity_no || 'PO Toko'}
-                                      </span>
-                                    ))}
                                   {hasProofFiles && (
                                     <button
                                       type="button"

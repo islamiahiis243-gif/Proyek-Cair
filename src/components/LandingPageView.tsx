@@ -29,7 +29,6 @@ import {
 } from 'lucide-react';
 import { useSmartGesture } from '../hooks/useSmartGesture';
 import { formatRupiah } from '../lib/formatters';
-import { ENABLE_PROCUREMENT_MODULE } from '../lib/featureFlags';
 
 /* =========================================================================
    1. DATA STATIS & HELPER (DI-HOIST KE LUAR KOMPONEN AGAR ZERO ALLOCATION)
@@ -96,22 +95,6 @@ const MODULES: ModuleItem[] = [
       'Repositori foto dan bukti fisik nota toko terpusat per proyek. Mencegah nota fiktif, pembelian ganda, dan mempermudah pelacakan nota menyusul.',
     actionView: 'stock-mutations'
   },
-  ...(ENABLE_PROCUREMENT_MODULE
-    ? [
-        {
-          id: 'po-purchasing',
-          title: 'Pengadaan Material & PO Toko',
-          category: 'Pengadaan / Purchasing',
-          status: 'ACTIVE' as const,
-          badge: 'Aktif & Siap Pakai',
-          icon: ShoppingBag,
-          color: 'purple',
-          description:
-            'Penerbitan Surat Pesanan (PO) ke toko rekanan suplier, rekonsiliasi Surat Jalan penerimaan barang parsial/penuh, penguncian harga satuan grosir, dan tautan pembayaran kas anti tagihan ganda.',
-          actionView: 'procurement' as const
-        }
-      ]
-    : []),
   {
     id: 'daily-progress-report',
     title: 'Laporan Progres Harian',
