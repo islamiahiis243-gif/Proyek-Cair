@@ -9,6 +9,7 @@ import {
   computeSuggestedActualPct,
   evaluateAutoLiveCurve,
   evaluateBoqBaselineDrift,
+  evaluateClientSuppliedReadiness,
   evaluateEarnedValueMetrics,
   evaluateLookAheadMaterialAlerts,
   evaluateOutOfSequenceStatus,
@@ -1086,4 +1087,74 @@ test('Schedule half-step ticks, Higher-Role Correction lock, Client Mitigation &
   };
   assert.equal(evaluateReportCorrectionAccess('Foreman', legacySigned).canEdit, false);
   assert.equal(evaluateReportCorrectionAccess('KTT/Proj. Manager', legacySigned).canEdit, true);
+});
+
+test('Sequential 7-Fase 11-Week CSV format, composite BOQ Reff., phase material split, and Client-Supplied readiness work end-to-end', () => {
+  const SEQUENTIAL_11W_CSV = `"TIME SCHEDULE & KURVA ""S"" RENCANA PELAKSANAAN PEKERJAAN (TRANSFORMASI RIIL BOQ)",,,,,,,,,,,,,,,,,
+"PROYEK: PEMBANGUNAN KANTOR PT. UDU | KONTRAKTOR: CV. MENARA MEGAH | NILAI TOTAL BOQ: RP 720.000.000,12",,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,
+,Nama Proyek:,Pembangunan Kantor PT. UDU (250 m²),,,Kontraktor / Klien:,CV. Menara Megah / PT. IMK,,,,Total Biaya Riil BOQ:,720000000.12,,,,,,
+,Dasar Susunan:,Transformasi Sekuensial Terpadu Riil BOQ (Smooth S-Curve),,,Waktu Pelaksanaan:,11 Minggu (13 Nov 2026 s.d 28 Jan 2027),,,,Total Bobot Fisik:,1,,,,,,
+,,,,,,,,,,,,,,,,,
+No.,BOQ Reff.,Uraian Pekerjaan Sekuensial (Transformasi Riil BOQ),"Jumlah Biaya Riil BOQ","Bobot Kontrak Riil","Durasi (Wk)",JADWAL PELAKSANAAN PEKERJAAN (MINGGU KE-),,,,,,,,,,,"Retensi 30 Hari (29_Jan27-27_Feb27)"
+,,,,,,"M1
+(13-19_Nov26)","M2
+(20-26_Nov26)","M3
+(27-03_Dec26)","M4
+(04-10_Dec26)","M5
+(11-17_Dec26)","M6
+(18-24_Dec26)","M7
+(25-31_Dec26)","M8
+(01-07_Jan27)","M9
+(08-14_Jan27)","M10
+(15-21_Jan27)","M11
+(22-28_Jan27)",
+1,,FASE 1: PEKERJAAN PERSIAPAN & PEMBONGKARAN,,,,,,,,,,,,,,,
+1.1,IV.B.10-11,"Mobilisasi Peralatan, Direksi Keet & Penyiapan APD Safety",360000000,0.5,2,0.25,0.25,-,-,-,-,-,-,-,-,-,-
+,,Subtotal Fase 1: Persiapan & Pembongkaran,360000000,0.5,,0.25,0.25,0,0,0,0,0,0,0,0,0,-
+5,,"FASE 5: INTERIOR RUANGAN, JALUR ELEKTRIKAL & PLAFON",,,,,,,,,,,,,,,
+5.3,III.A + IV.B.3,"Instalasi Cable Ladder, Pipa Conduit & Kabel NYM Atas Plafon",216000000,0.3,2,-,-,-,-,-,-,0.15,0.15,-,-,-,-
+7,,"FASE 7: PERLENGKAPAN AKHIR, ELEKTRIKAL, AKSES LUAR & SERAH TERIMA",,,,,,,,,,,,,,,
+7.2,III.A + IV.B.3,"Pemasangan Armature Lampu Philips TLED, Saklar & Panel Schneider",144000000,0.2,2,-,-,-,-,-,-,-,-,-,0.1,0.1,-
+,,TOTAL BIAYA & BOBOT PROYEK,720000000,1,11 Wks,,,,,,,,,,,,
+Nº,Decscription,Qty,UoM,Rate (Rp),Total (Rp),Remarks
+I,MATERIAL PEKERJAAN SIPIL,250,m2,,1000000,`;
+
+  const parsed = parseScheduleCsv(SEQUENTIAL_11W_CSV);
+  assert.equal(parsed.success, true);
+  assert.ok(parsed.draft);
+  assert.equal(parsed.draft.total_weeks, 11);
+  assert.equal(parsed.draft.start_date, '2026-11-13');
+  assert.equal(parsed.draft.retention_date, '2027-02-27');
+  assert.equal(parsed.draft.contractor_name, 'CV Menara Megah');
+  assert.equal(parsed.draft.items.length, 3); // Subtotal & lampiran BOQ di bawahnya otomatis diabaikan
+  assert.equal(parsed.draft.items[0].weight_pct, 50); // 0.5 otomatis dikonversi ke 50%
+  assert.equal(parsed.draft.items[0].is_time_based, true); // 1.1 Mobilisasi & APD
+  assert.equal(parsed.draft.items[1].is_time_based, false); // 5.3 Fisik + Upah
+
+  // Ekspansi ekspresi komposit & rentang huruf
+  assert.deepEqual(expandWbsCodePrefixes('II.C-D + IV.B.2'), ['II.C', 'II.D', 'IV.B.2']);
+  assert.deepEqual(expandWbsCodePrefixes('IV.B.4, 9'), ['IV.B.4', 'IV.B.9']);
+
+  // Pemisahan cerdas III.A antara 5.3 (Kabel/Ladder/Conduit) vs 7.2 (Lampu/Saklar/Panel)
+  const elecItems: ItemBarang[] = [
+    makeItem({ id: 'e-nym', kode_boq: 'III/A/1', nama_barang: 'Cable NYM 3x2.5MM Supreme' }),
+    makeItem({ id: 'e-ladder', kode_boq: 'III/A/30', nama_barang: 'Cable Ladder Type SLU 200Wx100H' }),
+    makeItem({ id: 'e-lamp', kode_boq: 'III/A/15', nama_barang: 'BN011C 1xTLED L1200 Batten Philips With Lamp' }),
+    makeItem({ id: 'e-mcb', kode_boq: 'III/A/39', nama_barang: 'MCB Domae 1P 6A Scheneider' }),
+    makeItem({ id: 'e-jasa', kode_boq: 'IV/B/3', nama_barang: 'Tenaga Kerja installasi Kelistrikan', is_stock_item: false }),
+    makeItem({ id: 'ac-imk', kode_boq: 'III/B/1', nama_barang: 'AC Split 1PK Sharp', harga_satuan: 0, keterangan: 'By IMK' }),
+  ];
+
+  const matched53 = matchBoqItemsToWbs(parsed.draft.items[1], elecItems);
+  assert.deepEqual(matched53.map((m) => m.id), ['e-nym', 'e-ladder', 'e-jasa']);
+
+  const matched72 = matchBoqItemsToWbs(parsed.draft.items[2], elecItems);
+  assert.deepEqual(matched72.map((m) => m.id), ['e-lamp', 'e-mcb', 'e-jasa']);
+
+  // Kesiapan Jatah Klien Rp 0 (By IMK)
+  const readiness = evaluateClientSuppliedReadiness(elecItems, [], 'PT IMK');
+  assert.equal(readiness.totalStockItems, 1);
+  assert.equal(readiness.pendingStockItems, 1);
+  assert.equal(readiness.overallReadinessPct, 0);
 });

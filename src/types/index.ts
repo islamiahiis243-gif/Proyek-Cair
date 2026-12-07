@@ -565,6 +565,7 @@ export interface DailyClientRequest {
 
 export interface DailyWbsProgressSnapshot {
   wbs_code: string;
+  boq_ref?: string;
   name: string;
   weight_pct: number;
   actual_pct: number; // 0..100
@@ -581,8 +582,9 @@ export interface ProjectScheduleWeek {
 
 export interface ProjectScheduleItem {
   id: string;
-  wbs_code: string; // Mis. 'I.A', 'I.C.1', 'I.D.2.2-5', 'IV.B.1-4'
-  division_code: string; // Mis. 'I. SIPIL', 'II. PLUMBING'
+  wbs_code: string; // Mis. '1.1', '2.3', 'I.A', 'I.C.1', 'I.D.2.2-5'
+  boq_ref?: string; // Referensi BOQ komposit, mis. 'I.B + IV.B.1', 'II.C-D + IV.B.2', 'IV.B.4, 9'
+  division_code: string; // Mis. 'FASE 1: ...', 'I. SIPIL', 'II. PLUMBING'
   name: string;
   budget_rp: number; // Disembunyikan di UI untuk POV Klien/Viewer
   weight_pct: number; // Bobot (%) terhadap 100%

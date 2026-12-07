@@ -21,6 +21,7 @@ import type {
 } from '../types';
 import { isCashRowExcluded } from './cashflowEngine';
 import { extractLocalDateFromIso, getLocalDateIso } from './dailyProgressEngine';
+import { formatCanonicalEntityLabel } from './entityDeduplication';
 import { ENABLE_PROCUREMENT_MODULE } from './featureFlags';
 import { isClientProvidedRemark } from './stockMutationEngine';
 
@@ -186,21 +187,133 @@ function parseNumberLoose(raw: string | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function detectIsTimeBased(wbsCode: string, name: string, division: string): boolean {
-  const combined = `${wbsCode} ${name} ${division}`.toLowerCase();
+function detectIsTimeBased(
+  wbsCode: string,
+  name: string,
+  division: string,
+  boqRef?: string
+): boolean {
+  const refUpper = (boqRef || wbsCode || '').toUpperCase();
+  // Jika menautkan divisi fisik konstruksi (I.*, II.*, III.*) atau pembongkaran fisik (IV.A*),
+  // maka paket pekerjaan bergerak berdasarkan realisasi fisik lapangan/gudang (bukan sekadar hari kalender)
+  if (/(^|[\s+,;&])(I|II|III)[./\s]/.test(refUpper) || /(^|[\s+,;&])IV[./]A\b/.test(refUpper)) {
+    return false;
+  }
+  if (name.toLowerCase().includes('pembongkaran')) return false;
+  const combined = `${wbsCode} ${boqRef || ''} ${name}`.toLowerCase();
   return (
     combined.includes('tenaga kerja') ||
     combined.includes('manpower') ||
     combined.includes('operasional') ||
     combined.includes('makan') ||
-    combined.includes('safety apd') ||
+    combined.includes('konsumsi') ||
+    combined.includes('safety') ||
+    combined.includes('apd') ||
     combined.includes('supervisor') ||
+    combined.includes('pengawasan') ||
     combined.includes('mobilisasi')
   );
 }
 
+const INDONESIAN_MONTH_MAP: Record<string, string> = {
+  jan: '01',
+  januari: '01',
+  feb: '02',
+  februari: '02',
+  mar: '03',
+  maret: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  mei: '05',
+  jun: '06',
+  juni: '06',
+  jul: '07',
+  juli: '07',
+  aug: '08',
+  agu: '08',
+  agustus: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  okt: '10',
+  oktober: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  des: '12',
+  desember: '12',
+};
+
+function parseFlexibleDateToken(raw: string): string | null {
+  const text = (raw || '').trim();
+  if (!text) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+
+  // Format "Start: 13-11-26" atau "13/11/2026"
+  const numMatch = text.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+  if (numMatch && !/[A-Za-z]{3}/.test(text)) {
+    const dd = numMatch[1].padStart(2, '0');
+    const mm = numMatch[2].padStart(2, '0');
+    const yy = numMatch[3].length === 2 ? `20${numMatch[3]}` : numMatch[3];
+    return `${yy}-${mm}-${dd}`;
+  }
+
+  // Format "(13-19_Nov26)" atau "(27-03_Dec26)" -> ambil tanggal awal
+  const rangeMonthMatch = text.match(/(\d{1,2})\s*[-–]\s*(\d{1,2})[\s_-]*([A-Za-z]{3,9})[\s_-]*(\d{2,4})/i);
+  if (rangeMonthMatch) {
+    const d1 = Number(rangeMonthMatch[1]);
+    const d2 = Number(rangeMonthMatch[2]);
+    const monKey = rangeMonthMatch[3].toLowerCase();
+    const endMm = INDONESIAN_MONTH_MAP[monKey] || INDONESIAN_MONTH_MAP[monKey.slice(0, 3)];
+    if (endMm) {
+      let yyNum = Number(rangeMonthMatch[4].length === 2 ? `20${rangeMonthMatch[4]}` : rangeMonthMatch[4]);
+      let startMmNum = Number(endMm);
+      // Jika tanggal awal > tanggal akhir (mis. 27-03_Dec26 = 27 Nov s.d. 03 Des 26), mundurkan 1 bulan
+      if (d1 > d2) {
+        startMmNum -= 1;
+        if (startMmNum <= 0) {
+          startMmNum = 12;
+          yyNum -= 1;
+        }
+      }
+      return `${yyNum}-${String(startMmNum).padStart(2, '0')}-${String(d1).padStart(2, '0')}`;
+    }
+  }
+
+  // Format "(29_Jan27-27_Feb27)" -> ambil tanggal pertama atau terakhir
+  const explicitWordDate = text.match(/(\d{1,2})[\s_-]+([A-Za-z]{3,9})[\s_-]*(\d{2,4})/i);
+  if (explicitWordDate) {
+    const dd = explicitWordDate[1].padStart(2, '0');
+    const monKey = explicitWordDate[2].toLowerCase();
+    const mm = INDONESIAN_MONTH_MAP[monKey] || INDONESIAN_MONTH_MAP[monKey.slice(0, 3)];
+    if (mm) {
+      const yy = explicitWordDate[3].length === 2 ? `20${explicitWordDate[3]}` : explicitWordDate[3];
+      return `${yy}-${mm}-${dd}`;
+    }
+  }
+  return null;
+}
+
+function parseLastFlexibleDateToken(raw: string): string | null {
+  const matches = Array.from(
+    (raw || '').matchAll(/(\d{1,2})[\s_-]+([A-Za-z]{3,9})[\s_-]*(\d{2,4})/gi)
+  );
+  if (matches.length === 0) return null;
+  const last = matches[matches.length - 1];
+  const dd = last[1].padStart(2, '0');
+  const monKey = last[2].toLowerCase();
+  const mm = INDONESIAN_MONTH_MAP[monKey] || INDONESIAN_MONTH_MAP[monKey.slice(0, 3)];
+  if (!mm) return null;
+  const yy = last[3].length === 2 ? `20${last[3]}` : last[3];
+  return `${yy}-${mm}-${dd}`;
+}
+
 /**
- * Mengurai file CSV "TIME SCHEDULE & KURVA S" (mendukung format standar konstruksi Indonesia).
+ * Mengurai file CSV "TIME SCHEDULE & KURVA S" (mendukung format standar konstruksi Indonesia
+ * baik 4-kolom klasik maupun 6-kolom Transformasi Sekuensial Riil BOQ lengkap dengan BOQ Reff.,
+ * Subtotal Fase, dan bobot desimal 0..1 maupun persentase 0..100%).
  */
 export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
   const warnings: string[] = [];
@@ -213,7 +326,7 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
     };
   }
 
-  // 1. Ekstrak metadata proyek dari baris-baris atas
+  // 1. Ekstrak metadata proyek dari baris-baris atas (mendukung tata letak multi-kolom)
   let title = 'Time Schedule & Kurva S';
   let workName = '';
   let location = '';
@@ -223,49 +336,93 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
   let startDateFromMeta = '';
 
   for (let i = 0; i < Math.min(20, rows.length); i++) {
-    const c0 = (rows[i][0] || '').trim();
-    const c1 = (rows[i][1] || '').trim();
-    if (i === 0 && c0) title = c0.replace(/\s+/g, ' ');
-    const low0 = c0.toLowerCase();
-    if (low0 === 'nama pekerjaan' && c1) workName = c1;
-    else if (low0 === 'lokasi pekerjaan' && c1) location = c1;
-    else if (low0 === 'boq ref' && c1) boqRef = c1;
-    else if ((low0 === 'pelaksana konstruksi' || low0 === 'kontraktor') && c1) contractorName = c1;
-    else if ((low0 === 'rev.' || low0 === 'rev' || low0 === 'revisi') && c1) revision = c1;
-    else if (low0 === 'waktu pelaksanaan' && c1) {
-      const m = c1.match(/start\s*:\s*(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/i);
-      if (m) {
-        const dd = m[1].padStart(2, '0');
-        const mm = m[2].padStart(2, '0');
-        const yy = m[3].length === 2 ? `20${m[3]}` : m[3];
-        startDateFromMeta = `${yy}-${mm}-${dd}`;
+    const r = rows[i];
+    if (i === 0 && (r[0] || '').trim()) {
+      title = r[0].trim().replace(/\s+/g, ' ');
+    }
+    for (let c = 0; c < r.length - 1; c++) {
+      const label = (r[c] || '').trim().replace(/:$/, '').toLowerCase();
+      if (!label) continue;
+      // Cari nilai non-kosong terdekat di sebelah kanan
+      let val = '';
+      for (let k = c + 1; k <= Math.min(r.length - 1, c + 3); k++) {
+        if ((r[k] || '').trim()) {
+          val = r[k].trim();
+          break;
+        }
+      }
+      if (!val) continue;
+
+      if ((label === 'nama pekerjaan' || label === 'nama proyek') && !workName) {
+        workName = val;
+      } else if (label === 'lokasi pekerjaan' && !location) {
+        location = val;
+      } else if ((label === 'boq ref' || label === 'dasar susunan') && !boqRef) {
+        boqRef = val;
+      } else if (
+        (label === 'pelaksana konstruksi' ||
+          label === 'kontraktor' ||
+          label === 'kontraktor / klien') &&
+        !contractorName
+      ) {
+        const firstPart = val.split('/')[0]?.trim() || val;
+        contractorName = formatCanonicalEntityLabel(firstPart, 'company') || firstPart;
+      } else if (label === 'rev.' || label === 'rev' || label === 'revisi') {
+        revision = val;
+      } else if (label === 'waktu pelaksanaan' && !startDateFromMeta) {
+        const startExplicit = val.match(/start\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})/i);
+        const parsed = parseFlexibleDateToken(startExplicit ? startExplicit[1] : val);
+        if (parsed) startDateFromMeta = parsed;
       }
     }
   }
 
-  // 2. Temukan baris header minggu (M1, M2, ..., Mn)
+  // 2. Temukan baris header minggu (M1, M2, ..., Mn — termasuk multi-baris "M1\n(13-19_Nov26)")
   let weekHeaderRowIdx = -1;
-  const weekCols: Array<{ colIdx: number; week: number; label: string }> = [];
+  const weekCols: Array<{ colIdx: number; week: number; label: string; headerDate: string | null }> = [];
   let retentionColIdx = -1;
   let retentionDays = 30;
+  let retentionEndDateFromHeader: string | null = null;
 
   for (let i = 0; i < Math.min(25, rows.length); i++) {
     const r = rows[i];
-    const found: Array<{ colIdx: number; week: number; label: string }> = [];
+    const found: Array<{ colIdx: number; week: number; label: string; headerDate: string | null }> = [];
     for (let c = 0; c < r.length; c++) {
-      const cell = (r[c] || '').trim().toUpperCase();
-      const wm = cell.match(/^M(\d+)$/);
+      const rawCell = (r[c] || '').trim();
+      const firstToken = rawCell.split(/[\r\n(\s]+/)[0]?.trim().toUpperCase() || '';
+      const wm = firstToken.match(/^M(\d+)$/);
       if (wm) {
-        found.push({ colIdx: c, week: Number(wm[1]), label: cell });
-      } else if (/^(\d+)_?D$/.test(cell)) {
+        found.push({
+          colIdx: c,
+          week: Number(wm[1]),
+          label: `M${Number(wm[1])}`,
+          headerDate: parseFlexibleDateToken(rawCell),
+        });
+      } else if (/^(\d+)_?D$/i.test(firstToken) || /retensi\s+(\d+)\s*hari/i.test(rawCell)) {
         retentionColIdx = c;
-        const dm = cell.match(/^(\d+)/);
+        const dm = rawCell.match(/(\d+)/);
         if (dm) retentionDays = Number(dm[1]);
+        const retEnd = parseLastFlexibleDateToken(rawCell);
+        if (retEnd) retentionEndDateFromHeader = retEnd;
       }
     }
     if (found.length >= 2) {
       weekHeaderRowIdx = i;
       weekCols.push(...found.sort((a, b) => a.week - b.week));
+      // Cek juga baris tepat di atas weekHeaderRowIdx apabila kolom Retensi berada 1 baris di atasnya
+      if (retentionColIdx === -1 && i > 0) {
+        const prevRow = rows[i - 1];
+        for (let c = 0; c < prevRow.length; c++) {
+          const prevCell = (prevRow[c] || '').trim();
+          if (/retensi/i.test(prevCell)) {
+            retentionColIdx = c;
+            const dm = prevCell.match(/(\d+)/);
+            if (dm) retentionDays = Number(dm[1]);
+            const retEnd = parseLastFlexibleDateToken(prevCell);
+            if (retEnd) retentionEndDateFromHeader = retEnd;
+          }
+        }
+      }
       break;
     }
   }
@@ -278,10 +435,38 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
     };
   }
 
+  // Deteksi posisi kolom sebelum M1 (format 4-kolom klasik vs 6-kolom Transformasi Riil BOQ dengan BOQ Reff.)
+  const firstWeekColIdx = weekCols[0].colIdx;
+  let codeColIdx = 0;
+  let boqRefColIdx = -1;
+  let nameColIdx = 1;
+  let budgetColIdx = 2;
+  let weightColIdx = 3;
+
+  const headerSearchStart = Math.max(0, weekHeaderRowIdx - 2);
+  for (let h = headerSearchStart; h <= weekHeaderRowIdx; h++) {
+    const hr = rows[h];
+    for (let c = 0; c < Math.min(hr.length, firstWeekColIdx); c++) {
+      const hLow = (hr[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!hLow) continue;
+      if (hLow === 'no.' || hLow === 'no' || hLow === 'kode') codeColIdx = c;
+      else if (hLow.includes('boq ref')) boqRefColIdx = c;
+      else if (hLow.includes('uraian')) nameColIdx = c;
+      else if (hLow.includes('biaya') || hLow.includes('nilai')) budgetColIdx = c;
+      else if (hLow.includes('bobot')) weightColIdx = c;
+    }
+  }
+  if (boqRefColIdx === -1 && firstWeekColIdx >= 6) {
+    boqRefColIdx = 1;
+    nameColIdx = 2;
+    budgetColIdx = 3;
+    weightColIdx = 4;
+  }
+
   // 3. Temukan baris TIMELINE untuk tanggal masing-masing minggu & retensi
   let timelineRow: string[] | null = null;
   for (let i = weekHeaderRowIdx + 1; i < rows.length; i++) {
-    const joined = rows[i].slice(0, 4).join(' ').toUpperCase();
+    const joined = rows[i].slice(0, Math.max(4, firstWeekColIdx)).join(' ').toUpperCase();
     if (joined.includes('TIMELINE')) {
       timelineRow = rows[i];
       break;
@@ -289,8 +474,8 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
   }
 
   const weekDates: ProjectScheduleWeek[] = [];
-  let startDate = startDateFromMeta || getLocalDateIso();
-  let retentionDate: string | null = null;
+  let startDate = weekCols[0].headerDate || startDateFromMeta || getLocalDateIso();
+  let retentionDate: string | null = retentionEndDateFromHeader;
 
   for (let idx = 0; idx < weekCols.length; idx++) {
     const wc = weekCols[idx];
@@ -299,7 +484,9 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
     if (idx === 0 && isIso) {
       startDate = rawDate;
     }
-    const resolvedDate = isIso ? rawDate : addDaysToIso(startDate, idx * 7);
+    const resolvedDate = isIso
+      ? rawDate
+      : wc.headerDate || addDaysToIso(startDate, idx * 7);
     weekDates.push({ week: wc.week, label: wc.label, date: resolvedDate });
   }
 
@@ -314,19 +501,31 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
     retentionDate = addDaysToIso(lastWeekEnd, retentionDays);
   }
 
-  // 4. Ekstrak daftar divisi & sub-divisi WBS
+  // 4. Ekstrak daftar divisi/fase & sub-divisi WBS
   const items: ProjectScheduleItem[] = [];
   let currentDivision = 'UMUM';
 
   for (let i = weekHeaderRowIdx + 1; i < rows.length; i++) {
     const r = rows[i];
-    const col0 = (r[0] || '').trim();
-    const col1 = (r[1] || '').trim();
-    const col2 = (r[2] || '').trim();
-    const col3 = (r[3] || '').trim();
+    const colCode = (r[codeColIdx] || '').trim();
+    const colBoqRef = boqRefColIdx >= 0 ? (r[boqRefColIdx] || '').trim() : '';
+    const colName = (r[nameColIdx] || '').trim();
+    const colBudgetRaw = (r[budgetColIdx] || '').trim();
+    const colWeightRaw = (r[weightColIdx] || '').trim();
 
-    const rowUpper = `${col0} ${col1} ${col2} ${col3}`.toUpperCase();
+    const rowUpper = `${colCode} ${colBoqRef} ${colName} ${colBudgetRaw} ${colWeightRaw}`.toUpperCase();
+
+    // Berhenti jika masuk ke tabel lampiran BOQ di bawah Kurva S (mis. "Nº,Decscription,Qty,UoM")
     if (
+      (colCode.toUpperCase() === 'Nº' || colCode.toUpperCase() === 'NO') &&
+      /DESCRIPTION|DECSCRIPTION|URAIAN/i.test(r[1] || '') &&
+      /QTY|VOLUME/i.test(r[2] || '')
+    ) {
+      break;
+    }
+
+    if (
+      rowUpper.includes('SUBTOTAL') ||
       rowUpper.includes('TOTAL BIAYA') ||
       rowUpper.includes('RENCANA PROGRESS') ||
       rowUpper.includes('RENCANA KUMULATIF') ||
@@ -335,18 +534,18 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
       continue;
     }
 
-    if (!col0 && !col1) continue;
+    if (!colCode && !colName) continue;
 
-    const budgetRp = parseNumberLoose(col2);
-    const weightPct = parseNumberLoose(col3);
+    const budgetRp = parseNumberLoose(colBudgetRaw);
+    const weightPct = parseNumberLoose(colWeightRaw);
 
-    // Baris header divisi (mis. "I. SIPIL", "II. PLUMBING", tidak punya uraian/biaya/bobot)
-    if (col0 && !col1 && budgetRp === 0 && weightPct === 0) {
-      currentDivision = col0;
+    // Baris header Fase / Divisi (mis. "1 | | FASE 1: PEKERJAAN PERSIAPAN..." atau "I. SIPIL" tanpa biaya & bobot)
+    if (budgetRp === 0 && weightPct === 0 && !colBoqRef && (colName.toUpperCase().startsWith('FASE ') || (colCode && !colName))) {
+      currentDivision = colName || colCode;
       continue;
     }
 
-    if (!col1) continue;
+    if (!colName) continue;
 
     const weeklyWeights: Record<string, number> = {};
     let startWeek = weekCols[0].week;
@@ -354,9 +553,10 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
     let foundFirst = false;
 
     for (const wc of weekCols) {
-      const val = parseNumberLoose(r[wc.colIdx]);
+      const rawCell = (r[wc.colIdx] || '').trim();
+      const val = rawCell === '-' ? 0 : parseNumberLoose(rawCell);
       if (val > 0) {
-        weeklyWeights[wc.label] = round4(val);
+        weeklyWeights[wc.label] = val;
         if (!foundFirst) {
           startWeek = wc.week;
           foundFirst = true;
@@ -365,26 +565,26 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
       }
     }
 
-    // Jika bobot mingguan kosong tapi bobot total ada, sebar merata
     if (!foundFirst && weightPct > 0) {
-      const perWeek = round4(weightPct / weekCols.length);
+      const perWeek = weightPct / weekCols.length;
       for (const wc of weekCols) {
         weeklyWeights[wc.label] = perWeek;
       }
     }
 
-    const wbsCode = col0 || `WBS-${items.length + 1}`;
+    const wbsCode = colCode || `WBS-${items.length + 1}`;
     items.push({
       id: `wbs-${wbsCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${items.length + 1}`,
       wbs_code: wbsCode,
+      ...(colBoqRef ? { boq_ref: colBoqRef } : {}),
       division_code: currentDivision,
-      name: col1,
+      name: colName,
       budget_rp: Math.round(budgetRp),
-      weight_pct: round4(weightPct),
+      weight_pct: weightPct,
       weekly_weights: weeklyWeights,
       start_week: startWeek,
       end_week: endWeek,
-      is_time_based: detectIsTimeBased(wbsCode, col1, currentDivision),
+      is_time_based: detectIsTimeBased(wbsCode, colName, currentDivision, colBoqRef || undefined),
       actual_pct: 0,
     });
   }
@@ -395,6 +595,19 @@ export function parseScheduleCsv(csvText: string): ParsedScheduleCsvResult {
       error: 'Tidak ada baris uraian pekerjaan yang valid di dalam CSV.',
       warnings,
     };
+  }
+
+  // Konversi otomatis skala desimal 0..1 (total bobot ~ 1.0 dari formula Excel) ke persentase 0..100%
+  const rawWeightSum = items.reduce((sum, it) => sum + it.weight_pct, 0);
+  const weightMultiplier = rawWeightSum > 0.5 && rawWeightSum <= 1.5 ? 100 : 1;
+
+  for (const it of items) {
+    it.weight_pct = round4(it.weight_pct * weightMultiplier);
+    const scaledWeekly: Record<string, number> = {};
+    for (const [wk, val] of Object.entries(it.weekly_weights)) {
+      scaledWeekly[wk] = round4(val * weightMultiplier);
+    }
+    it.weekly_weights = scaledWeekly;
   }
 
   const totalBudgetRp = Math.round(items.reduce((sum, it) => sum + it.budget_rp, 0));
@@ -563,37 +776,164 @@ export function normalizeWbsTokens(rawCode: string): string[] {
   return collapsed;
 }
 
-/**
- * Mengembangkan kode rentang WBS seperti "I.D.2.2-5" menjadi ["I.D.2.2", "I.D.2.3", "I.D.2.4", "I.D.2.5"].
- */
-export function expandWbsCodePrefixes(wbsCode: string): string[] {
-  const clean = wbsCode.trim().toUpperCase();
-  const rangeMatch = clean.match(/^(.+[./])(\d+)-(\d+)$/);
-  if (rangeMatch) {
-    const base = rangeMatch[1];
-    const start = Number(rangeMatch[2]);
-    const end = Number(rangeMatch[3]);
-    if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 25) {
+function expandSingleWbsSegment(segment: string): string[] {
+  const clean = segment.trim().toUpperCase();
+  if (!clean) return [];
+
+  // Rentang angka: "I.D.2.2-5" -> ["I.D.2.2", "I.D.2.3", "I.D.2.4", "I.D.2.5"]
+  const numRange = clean.match(/^(.+[./])(\d+)-(\d+)$/);
+  if (numRange) {
+    const base = numRange[1];
+    const start = Number(numRange[2]);
+    const end = Number(numRange[3]);
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 50) {
       const out: string[] = [];
       for (let i = start; i <= end; i++) out.push(`${base}${i}`);
       return out;
     }
   }
+
+  // Rentang huruf tunggal: "II.C-D" -> ["II.C", "II.D"]
+  const letterRange = clean.match(/^(.+[./])([A-Z])-([A-Z])$/);
+  if (letterRange) {
+    const base = letterRange[1];
+    const startChar = letterRange[2].charCodeAt(0);
+    const endChar = letterRange[3].charCodeAt(0);
+    if (endChar >= startChar && endChar - startChar <= 15) {
+      const out: string[] = [];
+      for (let ch = startChar; ch <= endChar; ch++) {
+        out.push(`${base}${String.fromCharCode(ch)}`);
+      }
+      return out;
+    }
+  }
+
   return [clean];
 }
 
 /**
- * Mencocokkan item BOQ proyek dengan satu kode sub-divisi WBS Kurva "S".
- * Mendukung format kode titik ("I.C.1.01"), garis miring ("I/C/C.1/1"), maupun rentang ("I.D.2.2-5").
+ * Mengembangkan kode WBS / BOQ Reff. tunggal maupun komposit:
+ * - "I.D.2.2-5" -> ["I.D.2.2", "I.D.2.3", "I.D.2.4", "I.D.2.5"]
+ * - "II.C-D + IV.B.2" -> ["II.C", "II.D", "IV.B.2"]
+ * - "IV.B.4, 9" -> ["IV.B.4", "IV.B.9"]
  */
-export function matchBoqItemsToWbs(wbsCode: string, materials: ItemBarang[]): ItemBarang[] {
-  const prefixTokenLists = expandWbsCodePrefixes(wbsCode)
+export function expandWbsCodePrefixes(wbsCode: string): string[] {
+  const raw = (wbsCode || '').trim().toUpperCase();
+  if (!raw) return [];
+
+  const parts = raw
+    .split(/[+,;&]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const expanded: string[] = [];
+  let lastParentPrefix = '';
+
+  for (const part of parts) {
+    let resolvedPart = part;
+    const parentMatch = part.match(/^(.+[./])([^./]+)$/);
+    if (parentMatch) {
+      lastParentPrefix = parentMatch[1];
+    } else if (/^\d+(-\d+)?$/.test(part) && lastParentPrefix) {
+      // Mewarisi prefix induk pada penulisan singkat koma seperti "IV.B.4, 9" -> "IV.B.9"
+      resolvedPart = `${lastParentPrefix}${part}`;
+    }
+
+    for (const item of expandSingleWbsSegment(resolvedPart)) {
+      if (!expanded.includes(item)) expanded.push(item);
+    }
+  }
+
+  return expanded;
+}
+
+const DOOR_FINISHING_ITEM_RE =
+  /\b(engsel|handle|grendel|kaca|hook|cantolan|cat\b|thinner|kwas|kuas|plywood|playwood|kunci|paku\s*1)/i;
+
+const ELECTRICAL_FIXTURE_PANEL_ITEM_RE =
+  /\b(philips|tled|batten|lamp|emergency|exhaust|kipas|socket|switch|saklar|surface\s+mounting|panel|mounting\s+plate|circuit\s+breaker|compac|mcb|rcbo|arrester|busbar|din\s+rail)\b/i;
+
+function filterBoqBySemanticPhase(
+  matched: ItemBarang[],
+  wbsName?: string
+): ItemBarang[] {
+  const lowName = (wbsName || '').trim().toLowerCase();
+  if (!lowName) return matched;
+
+  // 1. Pemisahan Tahap Pintu & Jendela (I.G*): Kusen (Tahap Awal) vs Daun/Kaca/Kunci/Handle (Finishing)
+  const mentionsKusenOnly =
+    lowName.includes('kusen') &&
+    !/\b(daun|kaca|kunci|handle|engsel)\b/.test(lowName);
+  const mentionsDoorLeafFinishingOnly =
+    /\b(daun\s+pintu|daun\s+jendela|kaca|kunci|handle)\b/.test(lowName) &&
+    !lowName.includes('kusen');
+
+  // 2. Pemisahan Tahap Kelistrikan (III.A*): Jalur Kabel/Conduit/Cable Ladder vs Armature Lampu/Saklar/Panel
+  const mentionsRoughInCableOnly =
+    /\b(cable\s+ladder|conduit|kabel\s+nym|jalur\s+elektrikal|atas\s+plafon)\b/.test(lowName) &&
+    !/\b(armature|lampu|saklar|panel|tled)\b/.test(lowName);
+  const mentionsFixturePanelOnly =
+    /\b(armature|lampu|saklar|panel|tled)\b/.test(lowName) &&
+    !/\b(cable\s+ladder|conduit|kabel\s+nym)\b/.test(lowName);
+
+  if (
+    !mentionsKusenOnly &&
+    !mentionsDoorLeafFinishingOnly &&
+    !mentionsRoughInCableOnly &&
+    !mentionsFixturePanelOnly
+  ) {
+    return matched;
+  }
+
+  const filtered = matched.filter((m) => {
+    if (m.is_stock_item === false) return true; // Pos Jasa/Upah selalu dipertahankan
+    const tokens = normalizeWbsTokens(m.kode_boq || '');
+    const topPair = `${tokens[0] || ''}.${tokens[1] || ''}`;
+
+    if (topPair === 'I.G') {
+      const isFinishingMat = DOOR_FINISHING_ITEM_RE.test(m.nama_barang || '');
+      if (mentionsKusenOnly) return !isFinishingMat;
+      if (mentionsDoorLeafFinishingOnly) return isFinishingMat;
+    }
+
+    if (topPair === 'III.A') {
+      const isFixtureMat = ELECTRICAL_FIXTURE_PANEL_ITEM_RE.test(m.nama_barang || '');
+      if (mentionsRoughInCableOnly) return !isFixtureMat;
+      if (mentionsFixturePanelOnly) return isFixtureMat;
+    }
+
+    return true;
+  });
+
+  return filtered.length > 0 ? filtered : matched;
+}
+
+export type WbsMatchTarget =
+  | string
+  | Pick<ProjectScheduleItem, 'wbs_code' | 'boq_ref' | 'name'>;
+
+/**
+ * Mencocokkan item BOQ proyek dengan satu kode/item sub-divisi WBS Kurva "S".
+ * Mendukung format kode titik ("I.C.1.01"), garis miring ("I/C/C.1/1"), rentang ("I.D.2.2-5", "II.C-D"),
+ * ekspresi komposit BOQ Reff. ("I.H.1-5 + IV.B.1", "IV.B.4, 9"), serta pemisahan cerdas material tahap awal vs finishing.
+ */
+export function matchBoqItemsToWbs(
+  wbsCodeOrItem: WbsMatchTarget,
+  materials: ItemBarang[]
+): ItemBarang[] {
+  const rawExpr =
+    typeof wbsCodeOrItem === 'string'
+      ? wbsCodeOrItem
+      : wbsCodeOrItem.boq_ref?.trim() || wbsCodeOrItem.wbs_code;
+  const wbsName = typeof wbsCodeOrItem === 'string' ? undefined : wbsCodeOrItem.name;
+
+  const prefixTokenLists = expandWbsCodePrefixes(rawExpr)
     .map((p) => normalizeWbsTokens(p))
     .filter((toks) => toks.length > 0);
 
   if (prefixTokenLists.length === 0) return [];
 
-  return materials.filter((m) => {
+  const matched = materials.filter((m) => {
     const itemTokens = normalizeWbsTokens(m.kode_boq || '');
     if (itemTokens.length === 0) return false;
     return prefixTokenLists.some((prefix) => {
@@ -604,6 +944,8 @@ export function matchBoqItemsToWbs(wbsCode: string, materials: ItemBarang[]): It
       return true;
     });
   });
+
+  return filterBoqBySemanticPhase(matched, wbsName);
 }
 
 /**
@@ -680,7 +1022,7 @@ export function computeServiceBoqProgressFromSchedule(
   }
 
   const matchedWbs = schedule.items.filter(
-    (wbs) => matchBoqItemsToWbs(wbs.wbs_code, [boqItem]).length > 0
+    (wbs) => matchBoqItemsToWbs(wbs, [boqItem]).length > 0
   );
   if (matchedWbs.length === 0) {
     return { progressPct: existingPct, basisLabel: existingPct > 0 ? 'Realisasi Tercatat' : 'Belum tertaut WBS' };
@@ -692,7 +1034,8 @@ export function computeServiceBoqProgressFromSchedule(
     const w = Math.max(0.01, Number(wbs.budget_rp || wbs.weight_pct || 1));
     const officialActual = Math.max(0, Math.min(100, Number(wbs.actual_pct || 0)));
     const planPct = computeWbsPlannedPctAtDate(wbs, schedule, asOfDate);
-    const effective = Math.max(officialActual, planPct);
+    // WBS fisik+upah bergerak mengikuti capaian fisik nyata; WBS overhead/waktu bergerak mengikuti maks(aktual, rencana)
+    const effective = wbs.is_time_based ? Math.max(officialActual, planPct) : officialActual;
     totalBudgetWeight += w;
     weightedPct += effective * w;
   }
@@ -700,9 +1043,10 @@ export function computeServiceBoqProgressFromSchedule(
   const computedPct = round2(Math.min(100, Math.max(existingPct, weightedPct / totalBudgetWeight)));
   const primary = matchedWbs[0];
   const anyOfficial = matchedWbs.some((w) => Number(w.actual_pct || 0) > 0);
+  const labelCode = matchedWbs.length > 1 ? `${matchedWbs.length} Fase WBS` : primary.wbs_code;
   return {
     progressPct: computedPct,
-    basisLabel: anyOfficial ? `Kurva S (${primary.wbs_code})` : `Otomatis Kurva S Plan (${primary.wbs_code})`,
+    basisLabel: anyOfficial ? `Kurva S (${labelCode})` : primary.is_time_based ? `Otomatis Kurva S Plan (${labelCode})` : `Menunggu Progres Fisik (${labelCode})`,
     wbsCode: primary.wbs_code,
     wbsName: primary.name,
   };
@@ -719,7 +1063,7 @@ export function computeSuggestedActualPct(
   asOfDate: string,
   schedule: Pick<ProjectSchedule, 'start_date' | 'total_weeks' | 'week_dates'>
 ): WbsProgressSuggestion {
-  const matchedBoq = matchBoqItemsToWbs(item.wbs_code, materials);
+  const matchedBoq = matchBoqItemsToWbs(item, materials);
 
   // 1. Sub-divisi berbasis waktu (Tenaga Kerja / Operasional) -> proporsi hari kalender
   if (item.is_time_based) {
@@ -919,6 +1263,7 @@ export function evaluateScheduleProgress(
     const weighted = round4((clampedActual / 100) * Number(it.weight_pct || 0));
     return {
       wbs_code: it.wbs_code,
+      ...(it.boq_ref ? { boq_ref: it.boq_ref } : {}),
       name: it.name,
       weight_pct: round4(Number(it.weight_pct || 0)),
       actual_pct: round2(clampedActual),
@@ -1069,7 +1414,7 @@ export function evaluateLookAheadMaterialAlerts(
     // Cek WBS yang sedang berjalan atau mulai dalam horizon lookAheadWeeks
     if (item.start_week > horizonWeek || item.end_week < currentWeek) continue;
 
-    const matchedBoq = matchBoqItemsToWbs(item.wbs_code, materials).filter(
+    const matchedBoq = matchBoqItemsToWbs(item, materials).filter(
       (m) =>
         m.is_stock_item !== false &&
         !isClientProvidedRemark(m.keterangan, clientName) &&
@@ -1157,14 +1502,14 @@ export interface WbsBoqDrilldownRow {
 }
 
 export function buildWbsBoqDrilldown(
-  wbsCode: string,
+  wbsCodeOrItem: WbsMatchTarget,
   materials: ItemBarang[],
   transactions: MutasiBarang[],
   purchaseOrders: PurchaseOrder[],
   clientName?: string,
   wbsContext?: { actualPct?: number; startWeek?: number; endWeek?: number; currentWeek?: number }
 ): WbsBoqDrilldownRow[] {
-  const matched = matchBoqItemsToWbs(wbsCode, materials);
+  const matched = matchBoqItemsToWbs(wbsCodeOrItem, materials);
   if (matched.length === 0) return [];
 
   const activeTx = transactions.filter(
@@ -1314,7 +1659,7 @@ export function evaluateBoqBaselineDrift(
 
   let matchedWbsCount = 0;
   for (const it of schedule.items) {
-    if (matchBoqItemsToWbs(it.wbs_code, materials).length > 0) matchedWbsCount++;
+    if (matchBoqItemsToWbs(it, materials).length > 0) matchedWbsCount++;
   }
 
   return {
@@ -1338,9 +1683,27 @@ export function recalculateScheduleWeightsFromBoq(
   asOfDate: string = getLocalDateIso()
 ): Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> {
   const matchedMaterialIds = new Set<string>();
-  const existingBudgets = schedule.items.map((it) => {
-    const matched = matchBoqItemsToWbs(it.wbs_code, materials);
+  const matchedByItemIdx = schedule.items.map((it) => {
+    const matched = matchBoqItemsToWbs(it, materials);
     for (const m of matched) matchedMaterialIds.add(m.id);
+    return matched;
+  });
+
+  // Hitung berapa baris WBS yang berbagi satu item BOQ (mis. Jasa Upah IV.B.1 dibagi ke banyak Fase)
+  const shareCountByMatId = new Map<string, number>();
+  for (const list of matchedByItemIdx) {
+    for (const m of list) {
+      shareCountByMatId.set(m.id, (shareCountByMatId.get(m.id) || 0) + 1);
+    }
+  }
+
+  const existingBudgets = schedule.items.map((it, idx) => {
+    const matched = matchedByItemIdx[idx];
+    const hasSharedItems = matched.some((m) => (shareCountByMatId.get(m.id) || 0) > 1);
+    // Jika baris WBS memakai alokasi gabungan/proporsional (seperti + IV.B.1) dan sudah punya budget_rp terkalibrasi, pertahankan!
+    if (hasSharedItems && Number(it.budget_rp || 0) > 0) {
+      return Math.round(Number(it.budget_rp));
+    }
     const matchedSum = Math.round(
       matched.reduce((s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)), 0)
     );
@@ -1880,7 +2243,7 @@ export function computeDailyReportScheduleSyncPreview(
     const weight = Math.max(0, Number(wbs.weight_pct || 0));
     currentCum += (prevActual / 100) * weight;
 
-    const matchedBoq = matchBoqItemsToWbs(wbs.wbs_code, boqItems);
+    const matchedBoq = matchBoqItemsToWbs(wbs, boqItems);
     let proposedFromReport = 0;
 
     if (matchedBoq.length > 0) {
@@ -2000,7 +2363,7 @@ export function buildAutoDailyReportFromSchedule(params: {
 
   const updatedScheduleItems: ProjectScheduleItem[] = schedule.items.map((wbs) => {
     const prevActual = Math.max(0, Math.min(100, Number(wbs.actual_pct || 0)));
-    const matchedBoq = matchBoqItemsToWbs(wbs.wbs_code, boqItems);
+    const matchedBoq = matchBoqItemsToWbs(wbs, boqItems);
     const hasNonStockOnly =
       matchedBoq.length > 0 && matchedBoq.every((b) => b.is_stock_item === false);
     const isServiceOrTimeWbs = Boolean(wbs.is_time_based) || hasNonStockOnly;
@@ -2498,4 +2861,138 @@ export function searchWbsAndBoqForWorkAutocomplete(params: {
     .sort((a, b) => b.score - a.score)
     .slice(0, 8)
     .map((x) => x.item);
+}
+
+export interface ClientSuppliedGroupReadiness {
+  groupKey: string;
+  groupLabel: string;
+  totalItems: number;
+  arrivedItems: number;
+  installedItems: number;
+  pendingItems: number;
+  readinessPct: number;
+  samplePendingNames: string[];
+}
+
+export interface ClientSuppliedReadinessSummary {
+  totalStockItems: number;
+  arrivedStockItems: number;
+  installedStockItems: number;
+  pendingStockItems: number;
+  nonStockServiceCount: number;
+  overallReadinessPct: number;
+  groups: ClientSuppliedGroupReadiness[];
+}
+
+/**
+ * Memantau kesiapan pasokan material & lingkup pekerjaan Jatah Klien Rp 0 (mis. By IMK:
+ * Plafond Akustik I.F, Sanitary II.A, AC Split III.B, Gravel 2/3, Batu Pondasi) sebagai
+ * indikator kesiapan non-bobot tanpa mengganggu 100% bobot kontrak Kurva "S".
+ */
+export function evaluateClientSuppliedReadiness(
+  materials: ItemBarang[],
+  transactions: MutasiBarang[],
+  clientName?: string
+): ClientSuppliedReadinessSummary {
+  const clientItems = (materials || []).filter((m) =>
+    isClientProvidedRemark(m.keterangan, clientName)
+  );
+  if (clientItems.length === 0) {
+    return {
+      totalStockItems: 0,
+      arrivedStockItems: 0,
+      installedStockItems: 0,
+      pendingStockItems: 0,
+      nonStockServiceCount: 0,
+      overallReadinessPct: 100,
+      groups: [],
+    };
+  }
+
+  const activeTx = (transactions || []).filter(
+    (tx) => !EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase())
+  );
+
+  let totalStockItems = 0;
+  let arrivedStockItems = 0;
+  let installedStockItems = 0;
+  let nonStockServiceCount = 0;
+
+  const groupMap = new Map<
+    string,
+    {
+      label: string;
+      total: number;
+      arrived: number;
+      installed: number;
+      pendingNames: string[];
+    }
+  >();
+
+  for (const m of clientItems) {
+    if (m.is_stock_item === false || Number(m.qty_boq || 0) <= 0) {
+      if (m.is_stock_item === false) nonStockServiceCount += 1;
+      continue;
+    }
+
+    totalStockItems += 1;
+    const targetQty = Number(m.qty_boq || 0);
+    const qtyIn = activeTx
+      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'MASUK')
+      .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
+    const qtyOut = activeTx
+      .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR' && !tx.is_non_boq)
+      .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
+
+    const hasArrived = qtyIn >= targetQty * 0.95 || qtyIn > 0;
+    const isInstalled = qtyOut >= targetQty * 0.95 && targetQty > 0;
+
+    if (hasArrived) arrivedStockItems += 1;
+    if (isInstalled) installedStockItems += 1;
+
+    const tokens = normalizeWbsTokens(m.kode_boq || '');
+    const groupKey = tokens.length >= 2 ? `${tokens[0]}.${tokens[1]}` : tokens[0] || 'LAINNYA';
+    const rawCat = (m.kategori || groupKey).split('/').pop()?.trim() || groupKey;
+    const cleanLabel = `${groupKey} · ${rawCat.replace(/^[A-Z0-9.]+\s*-\s*/i, '').trim()}`;
+
+    const grp = groupMap.get(groupKey) || {
+      label: cleanLabel,
+      total: 0,
+      arrived: 0,
+      installed: 0,
+      pendingNames: [],
+    };
+    grp.total += 1;
+    if (hasArrived) grp.arrived += 1;
+    else if (grp.pendingNames.length < 3) grp.pendingNames.push(m.nama_barang);
+    if (isInstalled) grp.installed += 1;
+    groupMap.set(groupKey, grp);
+  }
+
+  const pendingStockItems = Math.max(0, totalStockItems - arrivedStockItems);
+  const overallReadinessPct =
+    totalStockItems > 0 ? round2((arrivedStockItems / totalStockItems) * 100) : 100;
+
+  const groups: ClientSuppliedGroupReadiness[] = Array.from(groupMap.entries()).map(
+    ([groupKey, g]) => ({
+      groupKey,
+      groupLabel: g.label,
+      totalItems: g.total,
+      arrivedItems: g.arrived,
+      installedItems: g.installed,
+      pendingItems: Math.max(0, g.total - g.arrived),
+      readinessPct: g.total > 0 ? round2((g.arrived / g.total) * 100) : 100,
+      samplePendingNames: g.pendingNames,
+    })
+  );
+
+  return {
+    totalStockItems,
+    arrivedStockItems,
+    installedStockItems,
+    pendingStockItems,
+    nonStockServiceCount,
+    overallReadinessPct,
+    groups,
+  };
 }

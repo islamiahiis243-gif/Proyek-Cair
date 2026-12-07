@@ -425,7 +425,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                         Pilih Durasi Cepat Jadwal Proyek (Toggle):
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        {[8, 12, 16, 24].map((wk) => (
+                        {[8, 11, 12, 16, 24].map((wk) => (
                           <button
                             key={wk}
                             type="button"
@@ -562,6 +562,11 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                             <span className="font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300">
                               {it.wbs_code}
                             </span>{' '}
+                            {it.boq_ref && (
+                              <span className="mr-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                BOQ: {it.boq_ref}
+                              </span>
+                            )}
                             <span className="text-slate-800 dark:text-slate-200">{it.name}</span>
                           </td>
                           <td className="px-2 py-2 text-right font-mono font-semibold text-slate-700 dark:text-slate-300">

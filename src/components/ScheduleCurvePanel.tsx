@@ -38,6 +38,7 @@ import {
   computeSuggestedActualPct,
   evaluateAutoLiveCurve,
   evaluateBoqBaselineDrift,
+  evaluateClientSuppliedReadiness,
   evaluateContractorClientMitigation,
   evaluateEarnedValueMetrics,
   evaluateLookAheadMaterialAlerts,
@@ -211,7 +212,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     return count;
   }, [guardrailsById]);
 
-  // 4. Drill-Down Item BOQ-AllItem (Material + Jasa/Upah/Alat) untuk seluruh baris WBS
+  // 4. Drill-Down Item BOQ-AllItem (Material + Jasa/Upah/Alat) untuk seluruh baris WBS (mendukung BOQ Reff. komposit & pemisahan fase)
   const drilldownByWbsId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof buildWbsBoqDrilldown>>();
     if (!effectiveSchedule) return map;
@@ -219,7 +220,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     for (const it of effectiveSchedule.items) {
       map.set(
         it.id,
-        buildWbsBoqDrilldown(it.wbs_code, materials, transactions, purchaseOrders, clientName, {
+        buildWbsBoqDrilldown(it, materials, transactions, purchaseOrders, clientName, {
           actualPct: it.actual_pct,
           startWeek: it.start_week,
           endWeek: it.end_week,
@@ -229,6 +230,13 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     }
     return map;
   }, [effectiveSchedule, evaluation, materials, transactions, purchaseOrders, clientName]);
+
+  // 5. Indikator Kesiapan Material & Lingkup Jatah Klien Rp 0 (Non-Bobot Kontrak, Aman Multi-POV)
+  const clientSuppliedReadiness = useMemo(
+    () => evaluateClientSuppliedReadiness(materials, transactions, clientName),
+    [materials, transactions, clientName]
+  );
+  const [showClientReadinessGroups, setShowClientReadinessGroups] = useState(false);
 
   const expandableWbsIds = useMemo(() => {
     const ids: string[] = [];
@@ -1453,6 +1461,79 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       )}
 
+      {/* Indikator Kesiapan Material & Lingkup Jatah Klien Rp 0 (Non-Bobot Kontrak — Multi-POV) */}
+      {clientSuppliedReadiness.totalStockItems > 0 && (
+        <div className="rounded-2xl border border-teal-200/80 bg-teal-50/60 p-4 dark:border-teal-800/70 dark:bg-teal-950/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <Package className="mt-0.5 h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400" />
+              <div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-teal-950 dark:text-teal-100">
+                  <span>
+                    Kesiapan Material &amp; Lingkup Jatah {clientName || 'Klien'} (Indikator Non-Bobot Kontrak)
+                  </span>
+                  <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-extrabold text-teal-800 dark:bg-teal-900/70 dark:text-teal-200">
+                    {clientSuppliedReadiness.arrivedStockItems}/{clientSuppliedReadiness.totalStockItems} Pos Tiba ({clientSuppliedReadiness.overallReadinessPct.toFixed(0)}%)
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-teal-800/90 dark:text-teal-200/80">
+                  Dipantau terpisah di luar 100% bobot kontrak Kurva &ldquo;S&rdquo;
+                  {clientSuppliedReadiness.nonStockServiceCount > 0
+                    ? ` (termasuk ${clientSuppliedReadiness.nonStockServiceCount} lingkup pekerjaan langsung ${clientName || 'Klien'})`
+                    : ''}
+                  .
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowClientReadinessGroups((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-xl border border-teal-300 bg-white px-3 py-1.5 text-[11px] font-bold text-teal-800 hover:bg-teal-100/70 dark:border-teal-700 dark:bg-slate-900 dark:text-teal-200 cursor-pointer"
+            >
+              {showClientReadinessGroups ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+              <span>{showClientReadinessGroups ? 'Tutup Rincian' : 'Lihat Rincian Divisi'}</span>
+            </button>
+          </div>
+
+          {showClientReadinessGroups && (
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {clientSuppliedReadiness.groups.map((grp) => (
+                <div
+                  key={grp.groupKey}
+                  className="rounded-xl border border-teal-200/70 bg-white/85 p-2.5 text-xs dark:border-teal-800/50 dark:bg-slate-900/75"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 dark:text-white truncate">
+                      {grp.groupLabel}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        grp.arrivedItems >= grp.totalItems
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                          : grp.arrivedItems > 0
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                          : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {grp.arrivedItems}/{grp.totalItems} Tiba
+                    </span>
+                  </div>
+                  {grp.samplePendingNames.length > 0 && (
+                    <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                      Menunggu pasokan: {grp.samplePendingNames.join(', ')}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Matriks Sub-Divisi WBS & Update Progres Hibrida (Opsi A) */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -1515,7 +1596,10 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {localItems.map((it) => {
+              {localItems.map((it, rowIdx) => {
+                const prevDivision = rowIdx > 0 ? localItems[rowIdx - 1]?.division_code : '';
+                const showDivisionHeader =
+                  Boolean(it.division_code?.trim()) && it.division_code !== prevDivision;
                 const sug = suggestionsById.get(it.id);
                 const guardrail = guardrailsById.get(it.id);
                 const wbsDrilldownRows = drilldownByWbsId.get(it.id) || [];
@@ -1543,6 +1627,16 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
 
                 return (
                   <React.Fragment key={it.id}>
+                    {showDivisionHeader && (
+                      <tr className="bg-slate-100/80 dark:bg-slate-800/80">
+                        <td
+                          colSpan={showFinancials ? 5 : 4}
+                          className="px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-wide text-slate-700 dark:text-slate-200"
+                        >
+                          {it.division_code}
+                        </td>
+                      </tr>
+                    )}
                     <tr
                       onClick={() => {
                         if (matchedBoqCount > 0) toggleExpandWbs(it.id);
@@ -1575,6 +1669,14 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                           <span className="font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300">
                             {it.wbs_code}
                           </span>
+                          {it.boq_ref && (
+                            <span
+                              title={`Referensi Pos BOQ: ${it.boq_ref}`}
+                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            >
+                              BOQ: {it.boq_ref}
+                            </span>
+                          )}
                           {isScheduledNow && (
                             <span className="rounded bg-blue-100 px-1.5 py-0.2 text-[9px] font-bold text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
                               Aktif M{evaluation.currentWeek}
