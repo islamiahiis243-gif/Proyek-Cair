@@ -52,6 +52,7 @@ import {
   ProjectScheduleItem,
   ProjectWeatherLog,
   TenantBranding,
+  WarehouseNavigationTarget,
 } from '../types';
 import {
   CLIENT_REQUEST_CATEGORY_LABEL,
@@ -143,7 +144,7 @@ export interface DailyProgressModalProps {
     wbsEstimates?: Record<string, { pct: number; note?: string }>;
   }) => Promise<{ success: boolean; message: string }>;
   onOpenScheduleTab?: () => void;
-  onOpenWarehouse?: () => void;
+  onOpenWarehouse?: (target?: WarehouseNavigationTarget) => void;
   onAutoSyncSchedule?: (
     updatedItems: ProjectScheduleItem[],
     correctionNote?: string
@@ -1567,13 +1568,38 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                                   </span>
                                 )}
                                 {syncInfo && syncInfo.syncedCount === 0 && syncInfo.notYetOutCount > 0 && onOpenWarehouse && (
-                                  <button
-                                    type="button"
-                                    onClick={onOpenWarehouse}
-                                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/25 dark:text-amber-300 cursor-pointer"
-                                  >
-                                    <Package className="h-3 w-3" /> Cek pengeluaran material di Gudang →
-                                  </button>
+                                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenWarehouse({
+                                          tab: 'BOQ_MONITOR',
+                                          wbsCode: wbs?.wbs_code,
+                                          wbsName: wbs?.name || w.uraian_pekerjaan,
+                                          boqRef: wbs?.boq_ref,
+                                          boqItemIds: linkedIds,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md bg-blue-500/15 px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-500/25 dark:text-blue-300 cursor-pointer"
+                                    >
+                                      <Package className="h-3 w-3" /> Pantau Pos BOQ →
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenWarehouse({
+                                          tab: 'WAREHOUSE_SUMMARY',
+                                          wbsCode: wbs?.wbs_code,
+                                          wbsName: wbs?.name || w.uraian_pekerjaan,
+                                          boqRef: wbs?.boq_ref,
+                                          boqItemIds: linkedIds,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-500/25 dark:text-emerald-300 cursor-pointer"
+                                    >
+                                      <Package className="h-3 w-3" /> Rekap Gudang →
+                                    </button>
+                                  </span>
                                 )}
                               </div>
                             </div>

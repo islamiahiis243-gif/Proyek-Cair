@@ -429,6 +429,8 @@ interface AppContextType {
   setCashTargetTab: (tab: CashflowTabKey | null) => void;
   stockTargetTab: string | null;
   setStockTargetTab: (tab: string | null) => void;
+  stockFocusContext: import('../types').StockWarehouseFocusContext | null;
+  setStockFocusContext: (ctx: import('../types').StockWarehouseFocusContext | null) => void;
   procurementTargetTab: ProcurementTabKey | null;
   setProcurementTargetTab: (tab: ProcurementTabKey | null) => void;
   dailyProgressTargetTab: 'REPORTS' | 'SCHEDULE' | 'MEDIA' | 'CLIENT_REQUESTS' | 'WEATHER' | null;
@@ -509,6 +511,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [verifyingDocId, setVerifyingDocId] = useState<string | null>(initialVerifyDoc);
   const [cashTargetTab, setCashTargetTab] = useState<CashflowTabKey | null>(null);
   const [stockTargetTab, setStockTargetTab] = useState<string | null>(null);
+  const [stockFocusContext, setStockFocusContext] = useState<import('../types').StockWarehouseFocusContext | null>(null);
   const [procurementTargetTab, setProcurementTargetTab] = useState<ProcurementTabKey | null>(null);
   const [dailyProgressTargetTab, setDailyProgressTargetTab] = useState<
     'REPORTS' | 'SCHEDULE' | 'MEDIA' | 'CLIENT_REQUESTS' | 'WEATHER' | null
@@ -4604,6 +4607,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCashTargetTab,
         stockTargetTab,
         setStockTargetTab,
+        stockFocusContext,
+        setStockFocusContext,
         procurementTargetTab,
         setProcurementTargetTab,
         dailyProgressTargetTab,

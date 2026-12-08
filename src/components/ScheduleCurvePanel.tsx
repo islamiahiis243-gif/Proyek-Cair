@@ -30,6 +30,7 @@ import type {
   ProjectScheduleItem,
   ProjectWeatherLog,
   PurchaseOrder,
+  WarehouseNavigationTarget,
 } from '../types';
 import {
   addDaysToIso,
@@ -47,6 +48,7 @@ import {
   evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
   extractNonBoqVoItems,
+  matchBoqItemsToWbs,
   NonBoqVoSummaryItem,
   recalculateScheduleWeightsFromBoq,
   stepWbsPctByHalfSchedule,
@@ -91,7 +93,7 @@ interface ScheduleCurvePanelProps {
     autoSyncSchedule?: boolean;
   }) => Promise<{ success: boolean; message: string; boqCode?: string }>;
   onOpenProcurement?: () => void;
-  onOpenWarehouse?: () => void;
+  onOpenWarehouse?: (target?: WarehouseNavigationTarget) => void;
   onOpenCashflow?: () => void;
   onQuickStockAction?: (item: ItemBarang, type: 'MASUK' | 'KELUAR') => void;
   onQuickCashAction?: (purpose: string) => void;
@@ -1450,13 +1452,46 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 Buka Pengadaan / PO
               </button>
             ) : onOpenWarehouse ? (
-              <button
-                type="button"
-                onClick={onOpenWarehouse}
-                className="rounded-xl bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
-              >
-                Buka Mutasi Barang →
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allMissingIds = lookAheadAlerts.flatMap((al) => {
+                      const wbsObj = schedule.items.find((s) => s.wbs_code === al.wbsCode);
+                      return matchBoqItemsToWbs(wbsObj || al.wbsCode, materials)
+                        .filter((m) => m.is_stock_item !== false)
+                        .map((m) => m.id);
+                    });
+                    onOpenWarehouse({
+                      tab: 'BOQ_MONITOR',
+                      boqItemIds: Array.from(new Set(allMissingIds)),
+                      sourceLabel: 'Material Jadwal 2 Minggu Ke Depan',
+                    });
+                  }}
+                  className="rounded-xl bg-blue-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  Pantau Pos BOQ →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allMissingIds = lookAheadAlerts.flatMap((al) => {
+                      const wbsObj = schedule.items.find((s) => s.wbs_code === al.wbsCode);
+                      return matchBoqItemsToWbs(wbsObj || al.wbsCode, materials)
+                        .filter((m) => m.is_stock_item !== false)
+                        .map((m) => m.id);
+                    });
+                    onOpenWarehouse({
+                      tab: 'WAREHOUSE_SUMMARY',
+                      boqItemIds: Array.from(new Set(allMissingIds)),
+                      sourceLabel: 'Material Jadwal 2 Minggu Ke Depan',
+                    });
+                  }}
+                  className="rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  Rekap Gudang →
+                </button>
+              </div>
             ) : null}
           </div>
           <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1477,6 +1512,48 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                   <strong>{al.missingItemCount} material BOQ</strong> belum masuk gudang:{' '}
                   {al.sampleItemNames.join(', ')}
                 </p>
+                {onOpenWarehouse && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const wbsObj = schedule.items.find((s) => s.wbs_code === al.wbsCode);
+                        const ids = matchBoqItemsToWbs(wbsObj || al.wbsCode, materials)
+                          .filter((m) => m.is_stock_item !== false)
+                          .map((m) => m.id);
+                        onOpenWarehouse({
+                          tab: 'BOQ_MONITOR',
+                          wbsCode: al.wbsCode,
+                          wbsName: al.wbsName,
+                          boqRef: wbsObj?.boq_ref,
+                          boqItemIds: ids,
+                        });
+                      }}
+                      className="text-[11px] font-bold text-blue-700 underline hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100 cursor-pointer"
+                    >
+                      Pantau Pos BOQ →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const wbsObj = schedule.items.find((s) => s.wbs_code === al.wbsCode);
+                        const ids = matchBoqItemsToWbs(wbsObj || al.wbsCode, materials)
+                          .filter((m) => m.is_stock_item !== false)
+                          .map((m) => m.id);
+                        onOpenWarehouse({
+                          tab: 'WAREHOUSE_SUMMARY',
+                          wbsCode: al.wbsCode,
+                          wbsName: al.wbsName,
+                          boqRef: wbsObj?.boq_ref,
+                          boqItemIds: ids,
+                        });
+                      }}
+                      className="text-[11px] font-bold text-emerald-700 underline hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-100 cursor-pointer"
+                    >
+                      Rekap Gudang →
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -1808,16 +1885,46 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                             <ShieldAlert className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
                             <span>{guardrail.message}</span>
                             {onOpenWarehouse && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenWarehouse();
-                                }}
-                                className="font-bold underline hover:text-amber-950 dark:hover:text-white"
-                              >
-                                Cek Gudang →
-                              </button>
+                              <span className="inline-flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const ids = matchBoqItemsToWbs(it, materials)
+                                      .filter((m) => m.is_stock_item !== false)
+                                      .map((m) => m.id);
+                                    onOpenWarehouse({
+                                      tab: 'BOQ_MONITOR',
+                                      wbsCode: it.wbs_code,
+                                      wbsName: it.name,
+                                      boqRef: it.boq_ref,
+                                      boqItemIds: ids,
+                                    });
+                                  }}
+                                  className="font-bold underline hover:text-amber-950 dark:hover:text-white cursor-pointer"
+                                >
+                                  Pantau Pos BOQ →
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const ids = matchBoqItemsToWbs(it, materials)
+                                      .filter((m) => m.is_stock_item !== false)
+                                      .map((m) => m.id);
+                                    onOpenWarehouse({
+                                      tab: 'WAREHOUSE_SUMMARY',
+                                      wbsCode: it.wbs_code,
+                                      wbsName: it.name,
+                                      boqRef: it.boq_ref,
+                                      boqItemIds: ids,
+                                    });
+                                  }}
+                                  className="font-bold underline hover:text-amber-950 dark:hover:text-white cursor-pointer"
+                                >
+                                  Rekap Gudang →
+                                </button>
+                              </span>
                             )}
                           </div>
                         )}
@@ -1982,13 +2089,42 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                               {!isClientViewer && (
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {onOpenWarehouse && matCount > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={onOpenWarehouse}
-                                      className="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
-                                    >
-                                      Buka Mutasi Barang →
-                                    </button>
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenWarehouse({
+                                            tab: 'BOQ_MONITOR',
+                                            wbsCode: it.wbs_code,
+                                            wbsName: it.name,
+                                            boqRef: it.boq_ref,
+                                            boqItemIds: wbsDrilldownRows
+                                              .filter((r) => r.is_stock_item)
+                                              .map((r) => r.id),
+                                          })
+                                        }
+                                        className="rounded-lg bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300 cursor-pointer"
+                                      >
+                                        Pantau Pos BOQ →
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenWarehouse({
+                                            tab: 'WAREHOUSE_SUMMARY',
+                                            wbsCode: it.wbs_code,
+                                            wbsName: it.name,
+                                            boqRef: it.boq_ref,
+                                            boqItemIds: wbsDrilldownRows
+                                              .filter((r) => r.is_stock_item)
+                                              .map((r) => r.id),
+                                          })
+                                        }
+                                        className="rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 cursor-pointer"
+                                      >
+                                        Rekap Gudang →
+                                      </button>
+                                    </>
                                   )}
                                   {onOpenProcurement && matCount > 0 && (
                                     <button
@@ -2137,7 +2273,13 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                                     if (foundItem && onQuickStockAction) {
                                                       onQuickStockAction(foundItem, txType);
                                                     } else {
-                                                      onOpenWarehouse?.();
+                                                      onOpenWarehouse?.({
+                                                        tab: 'BOQ_MONITOR',
+                                                        wbsCode: it.wbs_code,
+                                                        wbsName: it.name,
+                                                        boqRef: it.boq_ref,
+                                                        boqItemIds: [row.id],
+                                                      });
                                                     }
                                                   } else if (effectiveActionTarget === 'CASHFLOW') {
                                                     if (onQuickCashAction) {

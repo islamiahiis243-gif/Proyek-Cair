@@ -780,3 +780,20 @@ export interface DailyProgressReport {
   created_at?: string;
   updated_at?: string;
 }
+
+export interface StockWarehouseFocusContext {
+  wbsCode?: string;
+  wbsName?: string;
+  boqRef?: string;
+  boqItemIds: string[];
+  sourceLabel?: string;
+}
+
+export interface WarehouseNavigationTarget {
+  tab?: 'BOQ_MONITOR' | 'WAREHOUSE_SUMMARY';
+  wbsCode?: string;
+  wbsName?: string;
+  boqRef?: string;
+  boqItemIds?: string[];
+  sourceLabel?: string;
+}

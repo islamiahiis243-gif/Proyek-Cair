@@ -167,6 +167,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     refreshData,
     stockTargetTab,
     setStockTargetTab,
+    stockFocusContext,
+    setStockFocusContext,
     setProcurementTargetTab,
   } = useApp();
 
@@ -194,6 +196,10 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     setSelectedMutationIds([]);
     setWarehouseVisibleLimit(50);
   }, [activeProjectId, activeRole]);
+
+  useEffect(() => {
+    setStockFocusContext(null);
+  }, [activeProjectId, setStockFocusContext]);
   const [isReceiptViewerOpen, setIsReceiptViewerOpen] = useState<boolean>(false);
   const [viewerPrimaryMutation, setViewerPrimaryMutation] = useState<MutasiBarang | null>(null);
   const [viewerRelatedMutations, setViewerRelatedMutations] = useState<MutasiBarang[]>([]);
@@ -347,6 +353,25 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       setStockTargetTab(null);
     }
   }, [stockTargetTab, setStockTargetTab]);
+
+  const activeFocusIdSet = useMemo(
+    () =>
+      stockFocusContext?.boqItemIds && stockFocusContext.boqItemIds.length > 0
+        ? new Set(stockFocusContext.boqItemIds)
+        : null,
+    [stockFocusContext]
+  );
+
+  useEffect(() => {
+    if (!stockFocusContext) return;
+    setBoqSearchQuery('');
+    setBoqProviderFilter('ALL');
+    setBoqStatusFilter('ALL');
+    setWarehouseSearchQuery('');
+    setWarehouseFilter('ALL');
+    setCollapsedDivisions(new Set());
+    setCollapsedSubSections(new Set());
+  }, [stockFocusContext]);
 
   // State untuk Tab 1: Rekap Gudang ("Satukan Masuk")
   const [warehouseSearchQuery, setWarehouseSearchQuery] = useState('');
@@ -684,6 +709,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   const groupedBoqData = useMemo(() => {
     const q = deferredBoqSearchQuery.trim().toLowerCase();
     const filtered = items.filter((item) => {
+      if (activeFocusIdSet && !activeFocusIdSet.has(item.id)) return false;
       const isClientItem = isClientProvidedRemark(item.keterangan, tenantBranding.clientName);
       if (deferredBoqProviderFilter === 'KLIEN' && !isClientItem) return false;
       if (deferredBoqProviderFilter === 'KONTRAKTOR' && isClientItem) return false;
@@ -1106,6 +1132,13 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     const list = (physicalMaterials || [])
       .filter((pm) => pm.is_stock_item)
       .filter((pm) => {
+        if (
+          activeFocusIdSet &&
+          !activeFocusIdSet.has(pm.id) &&
+          !pm.budget_lines.some((bl) => activeFocusIdSet.has(bl.id))
+        ) {
+          return false;
+        }
         if (deferredWarehouseFilter === 'HAS_ARRIVED' && pm.total_qty_masuk <= 0) return false;
         if (deferredWarehouseFilter === 'IN_STOCK' && pm.stok_fisik <= 0) return false;
         if (deferredWarehouseFilter === 'NOT_ARRIVED' && pm.total_qty_masuk > 0) return false;
@@ -2372,6 +2405,44 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           ===================================================================== */}
           {activeTab === 'WAREHOUSE_SUMMARY' && (
             <div className="space-y-4">
+              {stockFocusContext && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50/90 dark:border-amber-700/70 dark:bg-amber-950/35 p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xs">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+                      <span className="rounded-md bg-amber-200/80 dark:bg-amber-900/70 px-2 py-0.5 text-[10px] font-mono">
+                        {stockFocusContext.wbsCode ? `Fokus WBS ${stockFocusContext.wbsCode}` : 'Fokus Item Terpilih'}
+                      </span>
+                      {stockFocusContext.boqRef && (
+                        <span className="rounded-md bg-white/80 dark:bg-slate-900/70 px-2 py-0.5 text-[10px] font-mono text-slate-700 dark:text-slate-300 border border-amber-200 dark:border-amber-800/60">
+                          BOQ: {stockFocusContext.boqRef}
+                        </span>
+                      )}
+                      <span>
+                        {stockFocusContext.wbsName || stockFocusContext.sourceLabel || 'Item Material Terkait'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                      Menampilkan <b>{filteredWarehouseMaterials.length}</b> jenis material fisik di Rekap Gudang untuk lingkup ini. Anda dapat berpindah ke Pantau Pos BOQ atau menampilkan semua item.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startTransition(() => setActiveTab('BOQ_MONITOR'))}
+                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Lihat di Pantau Pos BOQ →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStockFocusContext(null)}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Tampilkan Semua Item
+                    </button>
+                  </div>
+                </div>
+              )}
               {/* Penjelasan Singkat Rekap Stok Gudang */}
               <div className="bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
@@ -2728,6 +2799,44 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           ===================================================================== */}
           {activeTab === 'BOQ_MONITOR' && (
             <div className="space-y-4">
+              {stockFocusContext && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50/90 dark:border-amber-700/70 dark:bg-amber-950/35 p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xs">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+                      <span className="rounded-md bg-amber-200/80 dark:bg-amber-900/70 px-2 py-0.5 text-[10px] font-mono">
+                        {stockFocusContext.wbsCode ? `Fokus WBS ${stockFocusContext.wbsCode}` : 'Fokus Item Terpilih'}
+                      </span>
+                      {stockFocusContext.boqRef && (
+                        <span className="rounded-md bg-white/80 dark:bg-slate-900/70 px-2 py-0.5 text-[10px] font-mono text-slate-700 dark:text-slate-300 border border-amber-200 dark:border-amber-800/60">
+                          BOQ: {stockFocusContext.boqRef}
+                        </span>
+                      )}
+                      <span>
+                        {stockFocusContext.wbsName || stockFocusContext.sourceLabel || 'Pos Pekerjaan BOQ Terkait'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                      Menampilkan <b>{visibleBoqItems.length}</b> pos BOQ terkait untuk memudahkan pencatatan keluar/pakai atau cek masuk.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startTransition(() => setActiveTab('WAREHOUSE_SUMMARY'))}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Lihat di Rekap Gudang →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStockFocusContext(null)}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Tampilkan Semua Item
+                    </button>
+                  </div>
+                </div>
+              )}
               {/* Ringkasan Nilai Kontrak Dinamis (Multi-Tenant: Kontraktor & Klien Proyek Aktif) */}
               <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 dark:from-slate-950 dark:via-blue-950/70 dark:to-slate-950 text-white p-4 sm:p-5 rounded-2xl border border-blue-900/40 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-blue-800/40">

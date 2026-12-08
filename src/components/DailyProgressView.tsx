@@ -43,6 +43,7 @@ import {
   JenisMutasiBarang,
   JenisMutasiKas,
   KategoriMutasiKas,
+  WarehouseNavigationTarget,
 } from '../types';
 import {
   CLIENT_COMMENT_QUICK_TEMPLATES,
@@ -127,6 +128,8 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
     rolePermissions,
     dailyProgressTargetTab,
     setDailyProgressTargetTab,
+    setStockTargetTab,
+    setStockFocusContext,
     user,
   } = useApp();
 
@@ -152,6 +155,24 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
   const [reelStripFilter, setReelStripFilter] = useState<'ALL' | 'RESMI' | 'KOORDINASI'>('ALL');
 
   const isViewerEarly = activeRole === 'Viewer/Pengamat';
+
+  const handleOpenWarehouse = (target?: WarehouseNavigationTarget) => {
+    if (target?.tab) {
+      setStockTargetTab(target.tab);
+    }
+    if (target?.boqItemIds && target.boqItemIds.length > 0) {
+      setStockFocusContext({
+        wbsCode: target.wbsCode,
+        wbsName: target.wbsName,
+        boqRef: target.boqRef,
+        boqItemIds: target.boqItemIds,
+        sourceLabel: target.sourceLabel,
+      });
+    } else {
+      setStockFocusContext(null);
+    }
+    setCurrentView('stock-mutations');
+  };
   const allDailyReels = useMemo(
     () =>
       groupMediaIntoDailyReels(projectMediaAssets, dailyProgressReports, projectWeatherLogs, {
@@ -2772,7 +2793,7 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
           onPromoteNonBoqToAddendum={
             !isViewer && Boolean(canViewFinancials) ? promoteNonBoqToAddendum : undefined
           }
-          onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
+          onOpenWarehouse={!isViewer ? handleOpenWarehouse : undefined}
           onOpenCashflow={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('cashflow') : undefined}
           onQuickStockAction={
             !isViewer && onOpenStockModal
@@ -2911,7 +2932,7 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
           }
           onSubmitClientReview={submitClientProgressReview}
           onOpenScheduleTab={() => setActiveTab('SCHEDULE')}
-          onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
+          onOpenWarehouse={!isViewer ? handleOpenWarehouse : undefined}
           onAutoSyncSchedule={canSyncSchedule ? updateScheduleWbsProgress : undefined}
           onSave={saveDailyProgressReport}
         />
