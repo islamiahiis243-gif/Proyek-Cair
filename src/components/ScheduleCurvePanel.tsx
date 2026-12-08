@@ -32,6 +32,7 @@ import type {
   PurchaseOrder,
 } from '../types';
 import {
+  addDaysToIso,
   buildWbsBoqDrilldown,
   buildWbsScheduleStepTicks,
   canRoleEditScheduleItem,
@@ -92,6 +93,8 @@ interface ScheduleCurvePanelProps {
   onOpenProcurement?: () => void;
   onOpenWarehouse?: () => void;
   onOpenCashflow?: () => void;
+  onQuickStockAction?: (item: ItemBarang, type: 'MASUK' | 'KELUAR') => void;
+  onQuickCashAction?: (purpose: string) => void;
   onNotify: (type: 'ok' | 'err', message: string) => void;
 }
 
@@ -121,6 +124,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   onOpenProcurement,
   onOpenWarehouse,
   onOpenCashflow,
+  onQuickStockAction,
+  onQuickCashAction,
   onNotify,
 }) => {
   const [setupOpen, setSetupOpen] = useState(false);
@@ -163,11 +168,18 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     for (const item of effectiveSchedule.items) {
       map.set(
         item.id,
-        computeSuggestedActualPct(item, materials, transactions, todayIso, effectiveSchedule)
+        computeSuggestedActualPct(
+          item,
+          materials,
+          transactions,
+          todayIso,
+          effectiveSchedule,
+          clientName
+        )
       );
     }
     return map;
-  }, [effectiveSchedule, materials, transactions, todayIso]);
+  }, [effectiveSchedule, materials, transactions, todayIso, clientName]);
 
   const lookAheadAlerts = useMemo(() => {
     if (!effectiveSchedule || isClientViewer) return [];
@@ -212,7 +224,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     return count;
   }, [guardrailsById]);
 
-  // 4. Drill-Down Item BOQ-AllItem (Material + Jasa/Upah/Alat) untuk seluruh baris WBS (mendukung BOQ Reff. komposit & pemisahan fase)
+  // 4. Drill-Down Item BOQ-AllItem (Material + Jasa/Upah/Alat) untuk seluruh baris WBS (mendukung BOQ Reff. komposit, pemisahan fase, & porsi alokasi upah)
   const drilldownByWbsId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof buildWbsBoqDrilldown>>();
     if (!effectiveSchedule) return map;
@@ -225,6 +237,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
           startWeek: it.start_week,
           endWeek: it.end_week,
           currentWeek: curWeek,
+          wbsBudgetRp: it.budget_rp,
+          allScheduleItems: effectiveSchedule.items,
         })
       );
     }
@@ -274,8 +288,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
 
   const autoLive = useMemo(() => {
     if (!effectiveSchedule || isClientViewer) return null;
-    return evaluateAutoLiveCurve(effectiveSchedule, materials, transactions, todayIso);
-  }, [effectiveSchedule, isClientViewer, materials, transactions, todayIso]);
+    return evaluateAutoLiveCurve(effectiveSchedule, materials, transactions, todayIso, clientName);
+  }, [effectiveSchedule, isClientViewer, materials, transactions, todayIso, clientName]);
 
   // 6. Detektor "Hijau Semu" (Out-of-Sequence Progress)
   const outOfSequence = useMemo(() => {
@@ -296,7 +310,10 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
       if (!canRoleEditScheduleItem(activeRole, it).canEdit) return it;
       const sug = suggestionsById.get(it.id);
       if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
-      return { ...it, actual_pct: sug.suggestedPct };
+      return {
+        ...it,
+        actual_pct: Math.max(Number(it.actual_pct || 0), sug.suggestedPct),
+      };
     });
     setLocalItems(nextItems);
     setSavingProgress(true);
@@ -384,7 +401,10 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         if (!canRoleEditScheduleItem(activeRole, it).canEdit) return it;
         const sug = suggestionsById.get(it.id);
         if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
-        return { ...it, actual_pct: sug.suggestedPct };
+        return {
+          ...it,
+          actual_pct: Math.max(Number(it.actual_pct || 0), sug.suggestedPct),
+        };
       })
     );
     setHasUnsavedChanges(true);
@@ -430,6 +450,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
           materials={materials}
           projectName={projectName}
           contractorName={contractorName}
+          activeRole={activeRole}
           onSave={async (draft) => {
             const res = await onSaveSchedule(draft);
             onNotify(res.success ? 'ok' : 'err', res.message);
@@ -598,7 +619,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 Total BOQ-AllItem ({formatRupiah(baselineDrift.boqTotalRp)}) berbeda{' '}
                 {baselineDrift.diffRp > 0 ? '+' : ''}
                 {formatRupiah(baselineDrift.diffRp)} ({baselineDrift.diffPct > 0 ? '+' : ''}
-                {baselineDrift.diffPct}%) dari Baseline Kurva "S"
+                {baselineDrift.diffPct}%) dari Acuan Rencana Kurva "S"
               </div>
               <p className="mt-0.5 text-[11px] text-indigo-800/80 dark:text-indigo-300/80">
                 Jika ada perubahan/addendum BOQ, Anda dapat menyelaraskan bobot WBS agar tetap 100% akurat tanpa mengubah realisasi fisik yang sudah tercatat.
@@ -641,7 +662,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             {evaluation.plannedCumPct.toFixed(2)}%
           </div>
           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Target baseline per {todayIso}
+            Target rencana per {todayIso}
           </div>
         </div>
 
@@ -799,14 +820,14 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       )}
 
-      {/* Kartu Earned Value vs Biaya Riil (EV vs AC — Khusus POV Kontraktor berakses finansial) */}
+      {/* Kartu Kendali Nilai Pekerjaan vs Biaya Riil (Khusus POV Kontraktor berakses finansial) */}
       {showFinancials && earnedValue && (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                 <Wallet className="h-4 w-4 text-emerald-500" />
-                Kontrol Nilai Pekerjaan vs Biaya Riil (Earned Value)
+                Kendali Nilai Pekerjaan vs Biaya Riil Proyek
               </span>
               <span
                 className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
@@ -837,7 +858,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
           <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/40 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
               <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                Nilai Pekerjaan Terpasang (EV)
+                Nilai Pekerjaan Terpasang
               </div>
               <div className="mt-0.5 font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-300">
                 {formatRupiah(earnedValue.evRp)}
@@ -849,7 +870,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
 
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/50">
               <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                Kas Keluar Riil Proyek (AC)
+                Kas Keluar Riil Proyek
               </div>
               <div className="mt-0.5 font-mono text-sm font-extrabold text-slate-900 dark:text-white">
                 {formatRupiah(earnedValue.acRp)}
@@ -861,7 +882,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
 
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/50">
               <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                Selisih Biaya & Indeks (CPI)
+                Selisih &amp; Indeks Efisiensi Biaya
               </div>
               <div
                 className={`mt-0.5 font-mono text-sm font-extrabold ${
@@ -874,7 +895,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 {formatRupiah(earnedValue.costVarianceRp)}
               </div>
               <div className="mt-0.5 text-[10px] text-slate-500">
-                CPI: <strong>{earnedValue.cpi !== null ? earnedValue.cpi.toFixed(2) : '—'}</strong> · SPI:{' '}
+                Efisiensi Biaya: <strong>{earnedValue.cpi !== null ? earnedValue.cpi.toFixed(2) : '—'}</strong> · Ketepatan Waktu:{' '}
                 <strong>{earnedValue.spi !== null ? earnedValue.spi.toFixed(2) : '—'}</strong>
               </div>
             </div>
@@ -903,7 +924,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
               <div>
                 <div className="font-bold">
                   {outOfSequence.isFalseGreen
-                    ? 'Peringatan Hijau Semu (Out-of-Sequence Progress)'
+                    ? 'Peringatan Hijau Semu (Urutan Kerja Lompat Fase)'
                     : 'Info Urutan Pekerjaan (Ada Pos Dikerjakan Duluan)'}
                 </div>
                 <p className="mt-0.5 text-[11px] opacity-90">{outOfSequence.bannerMessage}</p>
@@ -953,17 +974,18 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                       hoveredPoint.actualCumPct !== null
                         ? hoveredPoint.actualCumPct - hoveredPoint.plannedCumPct
                         : null;
-                    return `${hoveredPoint.label} (${hoveredPoint.date}): Rencana ${hoveredPoint.plannedCumPct.toFixed(2)}%${
+                    const weekEndIso = addDaysToIso(hoveredPoint.date, 6);
+                    return `${hoveredPoint.label} (${hoveredPoint.date} s.d. ${weekEndIso}): Target Akhir Minggu ${hoveredPoint.plannedCumPct.toFixed(2)}%${
                       hoveredPoint.actualCumPct !== null
                         ? ` · Realisasi ${hoveredPoint.actualCumPct.toFixed(2)}% · Deviasi ${dev !== null && dev >= 0 ? '+' : ''}${dev?.toFixed(2)}%`
                         : ''
                     }${
                       !isClientViewer && hoveredAutoLive !== null
-                        ? ` · Auto-Live Gudang ${hoveredAutoLive.toFixed(2)}%`
+                        ? ` · Pantauan Gudang ${hoveredAutoLive.toFixed(2)}%`
                         : ''
                     }`;
                   })()
-                : 'Arahkan kursor ke titik minggu untuk melihat rincian Rencana, Realisasi, & Deviasi.'}
+                : 'Arahkan kursor ke titik minggu untuk melihat rentang tanggal, target akhir minggu, realisasi, & deviasi.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
@@ -978,13 +1000,13 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             {!isClientViewer && autoLive && (
               <span className="inline-flex items-center gap-1.5 text-purple-600 dark:text-purple-400">
                 <span className="h-0.5 w-4 border-t-2 border-dashed border-purple-500" />
-                Auto-Live Gudang ({autoLive.autoLiveCumPct.toFixed(1)}%)
+                Pantauan Gudang ({autoLive.autoLiveCumPct.toFixed(1)}%)
               </span>
             )}
             {!isClientViewer &&
               canUpdateProgress &&
               autoLive &&
-              Math.abs(autoLive.autoLiveCumPct - evaluation.actualCumPct) >= 0.5 && (
+              autoLive.autoLiveCumPct - evaluation.actualCumPct >= 0.5 && (
                 <button
                   type="button"
                   disabled={savingProgress}
@@ -992,7 +1014,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-purple-700 disabled:opacity-50"
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span>Konfirmasi Auto-Live ke Resmi</span>
+                  <span>Terapkan Pantauan Gudang ke Resmi</span>
                 </button>
               )}
           </div>
@@ -1452,7 +1474,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
-                  <strong>{al.missingItemCount} material BOQ</strong> belum masuk & belum di-PO:{' '}
+                  <strong>{al.missingItemCount} material BOQ</strong> belum masuk gudang:{' '}
                   {al.sampleItemNames.join(', ')}
                 </p>
               </div>
@@ -1462,7 +1484,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
       )}
 
       {/* Indikator Kesiapan Material & Lingkup Jatah Klien Rp 0 (Non-Bobot Kontrak — Multi-POV) */}
-      {clientSuppliedReadiness.totalStockItems > 0 && (
+      {(clientSuppliedReadiness.totalStockItems > 0 ||
+        clientSuppliedReadiness.nonStockServiceCount > 0) && (
         <div className="rounded-2xl border border-teal-200/80 bg-teal-50/60 p-4 dark:border-teal-800/70 dark:bg-teal-950/25">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-start gap-2.5">
@@ -1473,8 +1496,13 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                     Kesiapan Material &amp; Lingkup Jatah {clientName || 'Klien'} (Indikator Non-Bobot Kontrak)
                   </span>
                   <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-extrabold text-teal-800 dark:bg-teal-900/70 dark:text-teal-200">
-                    {clientSuppliedReadiness.arrivedStockItems}/{clientSuppliedReadiness.totalStockItems} Pos Tiba ({clientSuppliedReadiness.overallReadinessPct.toFixed(0)}%)
+                    {clientSuppliedReadiness.arrivedStockItems}/{clientSuppliedReadiness.totalStockItems} Pos Tiba Penuh ({clientSuppliedReadiness.overallReadinessPct.toFixed(0)}%)
                   </span>
+                  {clientSuppliedReadiness.partialStockItems > 0 && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/70 dark:text-amber-200">
+                      {clientSuppliedReadiness.partialStockItems} Pos Tiba Sebagian
+                    </span>
+                  )}
                 </div>
                 <p className="mt-0.5 text-[11px] text-teal-800/90 dark:text-teal-200/80">
                   Dipantau terpisah di luar 100% bobot kontrak Kurva &ldquo;S&rdquo;
@@ -1510,21 +1538,33 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                     <span className="font-bold text-slate-900 dark:text-white truncate">
                       {grp.groupLabel}
                     </span>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        grp.arrivedItems >= grp.totalItems
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-                          : grp.arrivedItems > 0
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
-                          : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {grp.arrivedItems}/{grp.totalItems} Tiba
-                    </span>
+                    {grp.totalItems > 0 ? (
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          grp.arrivedItems >= grp.totalItems
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                            : grp.arrivedItems > 0 || grp.partialItems > 0
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {grp.arrivedItems}/{grp.totalItems} Tiba
+                        {grp.partialItems > 0 ? ` (+${grp.partialItems} Sebagian)` : ''}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200">
+                        {grp.serviceScopeCount} Lingkup Langsung
+                      </span>
+                    )}
                   </div>
                   {grp.samplePendingNames.length > 0 && (
                     <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2">
                       Menunggu pasokan: {grp.samplePendingNames.join(', ')}
+                    </p>
+                  )}
+                  {grp.sampleServiceNames.length > 0 && (
+                    <p className="mt-1 text-[10px] text-indigo-700 dark:text-indigo-300 line-clamp-2">
+                      Dikerjakan {clientName || 'Klien'}: {grp.sampleServiceNames.join(', ')}
                     </p>
                   )}
                 </div>
@@ -1844,9 +1884,9 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                         stepWbsPctByHalfSchedule(it, it.actual_pct || 0, -1)
                                       )
                                     }
-                                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                                   >
-                                    <Minus className="h-3 w-3" />
+                                    <Minus className="h-3.5 w-3.5" />
                                   </button>
                                   <input
                                     type="number"
@@ -1855,7 +1895,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                     step={stepGrid.halfStepPct}
                                     value={it.actual_pct || 0}
                                     onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
-                                    className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                    className="w-18 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                                   />
                                   <button
                                     type="button"
@@ -1866,9 +1906,9 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                         stepWbsPctByHalfSchedule(it, it.actual_pct || 0, 1)
                                       )
                                     }
-                                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-emerald-400/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 cursor-pointer"
                                   >
-                                    <Plus className="h-3 w-3" />
+                                    <Plus className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
                                 <div className="flex items-center gap-1.5 text-[10px]">
@@ -2014,11 +2054,11 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                       !isClientViewer &&
                                       effectiveActionTarget !== 'NONE' &&
                                       (effectiveActionTarget === 'WAREHOUSE'
-                                        ? Boolean(onOpenWarehouse)
+                                        ? Boolean(onQuickStockAction || onOpenWarehouse)
                                         : effectiveActionTarget === 'PROCUREMENT'
                                         ? Boolean(onOpenProcurement)
                                         : effectiveActionTarget === 'CASHFLOW'
-                                        ? showFinancials && Boolean(onOpenCashflow)
+                                        ? showFinancials && Boolean(onQuickCashAction || onOpenCashflow)
                                         : false);
 
                                     return (
@@ -2029,7 +2069,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                         <td className="py-1.5 pr-2">
                                           <div className="flex flex-wrap items-center gap-1.5">
                                             <span
-                                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                                 row.item_kind === 'JASA'
                                                   ? 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300'
                                                   : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
@@ -2043,6 +2083,18 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                             <span className="font-semibold text-slate-900 dark:text-white">
                                               {row.nama_barang}
                                             </span>
+                                            {row.is_shared_allocation && (
+                                              <span
+                                                title={
+                                                  showFinancials && row.full_boq_budget_rp
+                                                    ? `Porsi alokasi fase ini dari total BOQ ${formatRupiah(row.full_boq_budget_rp)}`
+                                                    : 'Porsi alokasi proporsional untuk fase pekerjaan ini'
+                                                }
+                                                className="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-950/50 dark:text-violet-300"
+                                              >
+                                                Porsi Fase Ini
+                                              </span>
+                                            )}
                                           </div>
                                         </td>
                                         <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
@@ -2066,7 +2118,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                         <td className="whitespace-nowrap pl-2 py-1.5 text-right">
                                           <div className="inline-flex items-center gap-1.5">
                                             <span
-                                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${statusBadgeTone}`}
+                                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${statusBadgeTone}`}
                                             >
                                               {row.smart_status_label}
                                             </span>
@@ -2074,14 +2126,28 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() => {
-                                                  if (effectiveActionTarget === 'PROCUREMENT')
+                                                  if (effectiveActionTarget === 'PROCUREMENT') {
                                                     onOpenProcurement?.();
-                                                  else if (effectiveActionTarget === 'WAREHOUSE')
-                                                    onOpenWarehouse?.();
-                                                  else if (effectiveActionTarget === 'CASHFLOW')
-                                                    onOpenCashflow?.();
+                                                  } else if (effectiveActionTarget === 'WAREHOUSE') {
+                                                    const foundItem = materials.find((m) => m.id === row.id);
+                                                    const txType: 'MASUK' | 'KELUAR' =
+                                                      effectiveActionLabel.toLowerCase().includes('keluarkan')
+                                                        ? 'KELUAR'
+                                                        : 'MASUK';
+                                                    if (foundItem && onQuickStockAction) {
+                                                      onQuickStockAction(foundItem, txType);
+                                                    } else {
+                                                      onOpenWarehouse?.();
+                                                    }
+                                                  } else if (effectiveActionTarget === 'CASHFLOW') {
+                                                    if (onQuickCashAction) {
+                                                      onQuickCashAction(`${it.wbs_code} — ${it.name} (${row.nama_barang})`);
+                                                    } else {
+                                                      onOpenCashflow?.();
+                                                    }
+                                                  }
                                                 }}
-                                                className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[9px] font-bold text-white hover:bg-indigo-700"
+                                                className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-indigo-700 cursor-pointer"
                                               >
                                                 {effectiveActionLabel}
                                               </button>
@@ -2125,6 +2191,40 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       </div>
 
+      {/* Bilah Simpan Melayang (Sticky) saat ada perubahan realisasi belum disimpan */}
+      {canUpdateProgress && hasUnsavedChanges && (
+        <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-emerald-500 bg-white/95 px-4 py-3 shadow-xl backdrop-blur-xs dark:bg-slate-900/95">
+          <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+            Perubahan realisasi fisik siap disimpan — Capaian baru:{' '}
+            <span className="font-mono text-emerald-700 dark:text-emerald-300">
+              {evaluation.actualCumPct.toFixed(2)}%
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={savingProgress}
+              onClick={() => {
+                setLocalItems(schedule.items || []);
+                setHasUnsavedChanges(false);
+              }}
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+            >
+              Urungkan
+            </button>
+            <button
+              type="button"
+              disabled={savingProgress}
+              onClick={handleSaveProgress}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="h-4 w-4" />
+              <span>{savingProgress ? 'Menyimpan...' : 'Simpan Realisasi Kurva "S"'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       <ScheduleSetupModal
         isOpen={setupOpen}
         onClose={() => setSetupOpen(false)}
@@ -2132,6 +2232,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         materials={materials}
         projectName={projectName}
         contractorName={contractorName}
+        activeRole={activeRole}
         onSave={async (draft) => {
           const res = await onSaveSchedule(draft);
           onNotify(res.success ? 'ok' : 'err', res.message);

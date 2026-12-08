@@ -172,7 +172,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     items.forEach((it) => {
       if (it.is_stock_item === false) {
         if (projectSchedule) {
-          const svc = computeServiceBoqProgressFromSchedule(it, projectSchedule, getLocalDateIso());
+          const svc = computeServiceBoqProgressFromSchedule(it, projectSchedule, getLocalDateIso(), tenantBranding.clientName);
           if (svc.progressPct >= 99.9) tuntas++;
           else if (svc.progressPct > 0) proses++;
           else belumMasukAtauSerah++;

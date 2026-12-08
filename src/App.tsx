@@ -12,7 +12,7 @@ import { RfinBInputView } from './components/RfinBInputView';
 import { NotificationBanner } from './components/NotificationBanner';
 import { AuthGate } from './components/AuthGate';
 import { LiveVoiceAssistantModal } from './components/LiveVoiceAssistantModal';
-import { ItemBarang, JenisMutasiBarang, JenisMutasiKas } from './types';
+import { ItemBarang, JenisMutasiBarang, JenisMutasiKas, KategoriMutasiKas } from './types';
 
 // Code-splitting Lazy Loading untuk view-view besar demi optimasi INP (Interaction to Next Paint)
 const StockMutationView = lazy(() =>
@@ -60,6 +60,8 @@ const MainApp: React.FC = () => {
   const [preselectedStockType, setPreselectedStockType] = useState<JenisMutasiBarang>('MASUK');
   const [isCashModalOpen, setIsCashModalOpen] = useState(false);
   const [preselectedCashType, setPreselectedCashType] = useState<JenisMutasiKas>('KELUAR');
+  const [preselectedCashCategory, setPreselectedCashCategory] = useState<KategoriMutasiKas | undefined>(undefined);
+  const [preselectedCashPurpose, setPreselectedCashPurpose] = useState<string | undefined>(undefined);
 
   const handleOpenStockModal = (type: JenisMutasiBarang = 'MASUK', item: ItemBarang | null = null) => {
     if (!canWriteStock) return;
@@ -68,9 +70,15 @@ const MainApp: React.FC = () => {
     setIsStockModalOpen(true);
   };
 
-  const handleOpenCashModal = (type: JenisMutasiKas = 'KELUAR') => {
+  const handleOpenCashModal = (
+    type: JenisMutasiKas = 'KELUAR',
+    category?: KategoriMutasiKas,
+    purpose?: string
+  ) => {
     if (!hasFinancialAccess) return;
     setPreselectedCashType(type);
+    setPreselectedCashCategory(category);
+    setPreselectedCashPurpose(purpose);
     setIsCashModalOpen(true);
   };
 
@@ -133,6 +141,8 @@ const MainApp: React.FC = () => {
                     isModalOpen={isCashModalOpen}
                     setIsModalOpen={setIsCashModalOpen}
                     defaultType={preselectedCashType}
+                    defaultCategory={preselectedCashCategory}
+                    defaultPurpose={preselectedCashPurpose}
                   />
                 ) : currentView === 'cashflow' ? (
                   <DashboardView
@@ -140,7 +150,10 @@ const MainApp: React.FC = () => {
                     onOpenCashModal={handleOpenCashModal}
                   />
                 ) : currentView === 'daily-progress' ? (
-                  <DailyProgressView />
+                  <DailyProgressView
+                    onOpenStockModal={canWriteStock ? handleOpenStockModal : undefined}
+                    onOpenCashModal={hasFinancialAccess ? handleOpenCashModal : undefined}
+                  />
                 ) : currentView === 'reports' ? (
                   <ReportsView />
                 ) : currentView === 'settings' ? (
@@ -173,6 +186,8 @@ const MainApp: React.FC = () => {
             isModalOpen={isCashModalOpen}
             setIsModalOpen={setIsCashModalOpen}
             defaultType={preselectedCashType}
+            defaultCategory={preselectedCashCategory}
+            defaultPurpose={preselectedCashPurpose}
             modalOnly
           />
         )}

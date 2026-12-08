@@ -54,6 +54,9 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
   const [totalWeeks, setTotalWeeks] = useState<number>(() => existingSchedule?.total_weeks || 12);
   const [retentionDays, setRetentionDays] = useState<number>(() => existingSchedule?.retention_days ?? 30);
   const [revision, setRevision] = useState(() => existingSchedule?.revision || '01');
+  const [scheduleTitle, setScheduleTitle] = useState(
+    () => existingSchedule?.title || 'Time Schedule & Kurva "S"'
+  );
   const [workName, setWorkName] = useState(() => existingSchedule?.work_name || projectName || '');
   const [location, setLocation] = useState(() => existingSchedule?.location || '');
   const [boqRef, setBoqRef] = useState(() => existingSchedule?.boq_ref || '');
@@ -78,6 +81,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
     setTotalWeeks(existingSchedule?.total_weeks || 12);
     setRetentionDays(existingSchedule?.retention_days ?? 30);
     setRevision(existingSchedule?.revision || '01');
+    setScheduleTitle(existingSchedule?.title || 'Time Schedule & Kurva "S"');
     setWorkName(existingSchedule?.work_name || projectName || '');
     setLocation(existingSchedule?.location || '');
     setBoqRef(existingSchedule?.boq_ref || '');
@@ -135,6 +139,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
         setTotalWeeks(parsed.draft.total_weeks);
         setRetentionDays(parsed.draft.retention_days);
         setRevision(parsed.draft.revision || '01');
+        if (parsed.draft.title) setScheduleTitle(parsed.draft.title);
         if (parsed.draft.work_name) setWorkName(parsed.draft.work_name);
         if (parsed.draft.location) setLocation(parsed.draft.location);
         if (parsed.draft.boq_ref) setBoqRef(parsed.draft.boq_ref);
@@ -198,6 +203,29 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
     }
   };
 
+  const handleChangeTotalWeeks = (rawWeeks: number) => {
+    const safeWeeks = Math.max(1, Math.min(104, Math.round(Number(rawWeeks) || 12)));
+    setTotalWeeks(safeWeeks);
+    setDraftItems((prev) =>
+      prev.map((it) => {
+        if (it.start_week <= safeWeeks && it.end_week <= safeWeeks) return it;
+        const clampedStart = Math.max(1, Math.min(safeWeeks, it.start_week));
+        const clampedEnd = Math.max(clampedStart, Math.min(safeWeeks, it.end_week));
+        return {
+          ...it,
+          start_week: clampedStart,
+          end_week: clampedEnd,
+          weekly_weights: distributeItemWeeklyWeights(
+            it.weight_pct,
+            clampedStart,
+            clampedEnd,
+            safeWeeks
+          ),
+        };
+      })
+    );
+  };
+
   const handleUpdateItemWeeks = (idx: number, field: 'start_week' | 'end_week', val: number) => {
     const safeWeeks = Math.max(1, totalWeeks);
     setDraftItems((prev) =>
@@ -208,6 +236,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
           field === 'end_week'
             ? Math.max(nextStart, Math.min(safeWeeks, val))
             : Math.max(nextStart, it.end_week);
+        if (nextStart === it.start_week && nextEnd === it.end_week) return it;
         return {
           ...it,
           start_week: nextStart,
@@ -233,7 +262,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
     setSaving(true);
     setErrorMsg('');
     const res = await onSave({
-      title: 'Time Schedule & Kurva S',
+      title: scheduleTitle.trim() || 'Time Schedule & Kurva "S"',
       work_name: workName.trim() || projectName || undefined,
       location: location.trim() || undefined,
       boq_ref: boqRef.trim() || undefined,
@@ -422,14 +451,14 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                   <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/60 p-5 dark:border-slate-800 dark:bg-slate-800/30">
                     <div className="space-y-2">
                       <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                        Pilih Durasi Cepat Jadwal Proyek (Toggle):
+                        Pilih Durasi Cepat Jadwal Proyek:
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {[8, 11, 12, 16, 24].map((wk) => (
                           <button
                             key={wk}
                             type="button"
-                            onClick={() => setTotalWeeks(wk)}
+                            onClick={() => handleChangeTotalWeeks(wk)}
                             className={`rounded-xl border-2 px-4 py-2 text-sm font-extrabold transition-all cursor-pointer ${
                               totalWeeks === wk
                                 ? 'border-emerald-600 bg-emerald-600 text-white'
@@ -462,7 +491,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                           min={1}
                           max={104}
                           value={totalWeeks}
-                          onChange={(e) => setTotalWeeks(Math.max(1, Number(e.target.value) || 12))}
+                          onChange={(e) => handleChangeTotalWeeks(Number(e.target.value) || 12)}
                           className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                       </div>
@@ -487,96 +516,124 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
 
             {/* KARTU 2: PENYESUAIAN MINGGU & METADATA */}
             {qaStep === 2 && (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Periksa rentang minggu tiap sub-divisi pekerjaan
+                  <h4 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    Apakah rentang minggu dan dasar hitung tiap paket sudah sesuai?
                   </h4>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Anda dapat menyesuaikan minggu mulai–selesai atau menandai pekerjaan berbasis hari kalender (tenaga kerja/operasional).
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                    Sesuaikan minggu mulai–selesai atau klik tombol dasar hitung untuk beralih antara <strong>Fisik &amp; Gudang</strong> dan <strong>Hari Kalender</strong>.
                   </p>
                 </div>
 
                 {warnings.length > 0 && (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
                     {warnings.map((w, i) => (
                       <div key={i}>• {w}</div>
                     ))}
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                      Tanggal Mulai
-                    </label>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                    />
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      Pilihan Cepat Durasi Jadwal:
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[8, 11, 12, 16, 24].map((wk) => (
+                        <button
+                          key={wk}
+                          type="button"
+                          onClick={() => handleChangeTotalWeeks(wk)}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-extrabold transition-all cursor-pointer ${
+                            totalWeeks === wk
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          {wk} Minggu
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                      Durasi (Minggu)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={104}
-                      value={totalWeeks}
-                      onChange={(e) => setTotalWeeks(Math.max(1, Number(e.target.value) || 12))}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                      Revisi Jadwal
-                    </label>
-                    <input
-                      type="text"
-                      value={revision}
-                      onChange={(e) => setRevision(e.target.value)}
-                      placeholder="01"
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                    />
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Tanggal Mulai
+                      </label>
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => setStartDate(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Durasi (Minggu)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={104}
+                        value={totalWeeks}
+                        onChange={(e) => handleChangeTotalWeeks(Number(e.target.value) || 12)}
+                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Nomor Revisi Jadwal
+                      </label>
+                      <input
+                        type="text"
+                        value={revision}
+                        onChange={(e) => setRevision(e.target.value)}
+                        placeholder="01"
+                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                  <table className="w-full text-left text-xs">
-                    <thead className="sticky top-0 bg-slate-100 text-[11px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                <div className="max-h-80 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="sticky top-0 z-10 bg-slate-100 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                       <tr>
-                        <th className="px-3 py-2">Kode & Uraian</th>
-                        <th className="px-2 py-2 text-right">Bobot</th>
-                        <th className="px-2 py-2 text-center">Mulai</th>
-                        <th className="px-2 py-2 text-center">Selesai</th>
-                        <th className="px-2 py-2 text-center">Berbasis Hari</th>
+                        <th className="px-3.5 py-2.5">Kode &amp; Uraian Paket</th>
+                        <th className="px-2.5 py-2.5 text-right">Bobot</th>
+                        <th className="px-2.5 py-2.5 text-center">Mulai</th>
+                        <th className="px-2.5 py-2.5 text-center">Selesai</th>
+                        <th className="px-3 py-2.5 text-center">Dasar Hitung</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {draftItems.map((it, idx) => (
                         <tr key={it.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="px-3 py-2">
-                            <span className="font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300">
-                              {it.wbs_code}
-                            </span>{' '}
-                            {it.boq_ref && (
-                              <span className="mr-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                BOQ: {it.boq_ref}
+                          <td className="px-3.5 py-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-xs font-extrabold text-blue-700 dark:text-blue-300">
+                                {it.wbs_code}
                               </span>
-                            )}
-                            <span className="text-slate-800 dark:text-slate-200">{it.name}</span>
+                              {it.boq_ref && (
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  BOQ: {it.boq_ref}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200">
+                              {it.name}
+                            </div>
                           </td>
-                          <td className="px-2 py-2 text-right font-mono font-semibold text-slate-700 dark:text-slate-300">
+                          <td className="px-2.5 py-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
                             {it.weight_pct.toFixed(2)}%
                           </td>
-                          <td className="px-2 py-2 text-center">
+                          <td className="px-2 py-2.5 text-center">
                             <select
                               value={it.start_week}
                               onChange={(e) => handleUpdateItemWeeks(idx, 'start_week', Number(e.target.value))}
-                              className="rounded-lg border border-slate-300 bg-white px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
                             >
                               {Array.from({ length: totalWeeks }, (_, w) => (
                                 <option key={w + 1} value={w + 1}>
@@ -585,11 +642,11 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                               ))}
                             </select>
                           </td>
-                          <td className="px-2 py-2 text-center">
+                          <td className="px-2 py-2.5 text-center">
                             <select
                               value={it.end_week}
                               onChange={(e) => handleUpdateItemWeeks(idx, 'end_week', Number(e.target.value))}
-                              className="rounded-lg border border-slate-300 bg-white px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
                             >
                               {Array.from({ length: totalWeeks }, (_, w) => (
                                 <option key={w + 1} value={w + 1} disabled={w + 1 < it.start_week}>
@@ -598,14 +655,18 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                               ))}
                             </select>
                           </td>
-                          <td className="px-2 py-2 text-center">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(it.is_time_based)}
-                              onChange={() => handleToggleTimeBased(idx)}
-                              title="Centang jika progres disarankan dari hari kalender berjalan (mis. tenaga kerja / operasional)"
-                              className="h-3.5 w-3.5 rounded text-blue-600"
-                            />
+                          <td className="px-3 py-2.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleTimeBased(idx)}
+                              className={`inline-flex items-center justify-center rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition-all cursor-pointer ${
+                                it.is_time_based
+                                  ? 'border-indigo-600 bg-indigo-50 text-indigo-800 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-200'
+                                  : 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-200'
+                              }`}
+                            >
+                              {it.is_time_based ? 'Hari Kalender' : 'Fisik & Gudang'}
+                            </button>
                           </td>
                         </tr>
                       ))}

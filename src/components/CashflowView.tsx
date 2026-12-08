@@ -116,6 +116,8 @@ interface CashflowViewProps {
   isModalOpen: boolean;
   setIsModalOpen: (open: boolean) => void;
   defaultType?: JenisMutasiKas;
+  defaultCategory?: KategoriMutasiKas;
+  defaultPurpose?: string;
   modalOnly?: boolean;
 }
 
@@ -125,6 +127,8 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   isModalOpen,
   setIsModalOpen,
   defaultType = 'KELUAR',
+  defaultCategory,
+  defaultPurpose,
   modalOnly = false,
 }) => {
   const {
@@ -179,16 +183,23 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
 
   // State Wizard Kontekstual
   const [wizardType, setWizardType] = useState<JenisMutasiKas>(defaultType);
-  const [wizardPreselectedCategory, setWizardPreselectedCategory] = useState<KategoriMutasiKas | undefined>(undefined);
+  const [wizardPreselectedCategory, setWizardPreselectedCategory] = useState<KategoriMutasiKas | undefined>(defaultCategory);
   const [wizardPreselectedReceipt, setWizardPreselectedReceipt] = useState<UnreconciledStockReceiptItem | null>(null);
   const [wizardPreselectedAmount, setWizardPreselectedAmount] = useState<number | undefined>(undefined);
-  const [wizardPreselectedPurpose, setWizardPreselectedPurpose] = useState<string | undefined>(undefined);
+  const [wizardPreselectedPurpose, setWizardPreselectedPurpose] = useState<string | undefined>(defaultPurpose);
 
   useEffect(() => {
     if (defaultType && !wizardPreselectedReceipt) {
       setWizardType(defaultType);
     }
   }, [defaultType]);
+
+  useEffect(() => {
+    if (isModalOpen && !wizardPreselectedReceipt) {
+      if (defaultCategory !== undefined) setWizardPreselectedCategory(defaultCategory);
+      if (defaultPurpose !== undefined) setWizardPreselectedPurpose(defaultPurpose);
+    }
+  }, [isModalOpen, defaultCategory, defaultPurpose, wizardPreselectedReceipt]);
 
   // Filter & Pencarian Tab 3 (Jurnal Transaksi Kas)
   const [searchQuery, setSearchQuery] = useState('');

@@ -1158,3 +1158,306 @@ I,MATERIAL PEKERJAAN SIPIL,250,m2,,1000000,`;
   assert.equal(readiness.pendingStockItems, 1);
   assert.equal(readiness.overallReadinessPct, 0);
 });
+
+test('Deep Audit Regressions: zero shared-labor cross-contamination, PanelSeT 7.2 split, value-weighted warehouse ratio, proportional drilldown, sequential addendum, and partial client readiness', () => {
+  const sharedSchedule: ProjectSchedule = {
+    id: 'sch-udu-audit',
+    project_id: 'prj-udu',
+    title: 'Time Schedule 11 Minggu',
+    revision: '01',
+    start_date: '2026-11-13',
+    total_weeks: 11,
+    retention_days: 30,
+    total_budget_rp: 200_000_000,
+    week_dates: Array.from({ length: 11 }, (_, i) => ({
+      week: i + 1,
+      label: `M${i + 1}`,
+      date: `2026-11-${String(13 + i).padStart(2, '0')}`,
+    })),
+    items: [
+      {
+        id: 'w-11',
+        wbs_code: '1.1',
+        boq_ref: 'IV.B.10-11',
+        division_code: 'FASE 1',
+        name: 'Mobilisasi & APD',
+        budget_rp: 15_000_000,
+        weight_pct: 7.5,
+        weekly_weights: { M1: 3.75, M2: 3.75 },
+        start_week: 1,
+        end_week: 2,
+        is_time_based: true,
+        actual_pct: 100,
+      },
+      {
+        id: 'w-14',
+        wbs_code: '1.4',
+        boq_ref: 'IV.B.4, 9',
+        division_code: 'FASE 1',
+        name: 'Pengawasan & Konsumsi Crew',
+        budget_rp: 65_000_000,
+        weight_pct: 32.5,
+        weekly_weights: { M1: 32.5 },
+        start_week: 1,
+        end_week: 11,
+        is_time_based: true,
+        actual_pct: 30,
+      },
+      {
+        id: 'w-21',
+        wbs_code: '2.1',
+        boq_ref: 'I.B + IV.B.1',
+        division_code: 'FASE 2',
+        name: 'Pondasi Batu Tapak',
+        budget_rp: 30_000_000, // 10jt material eksklusif + 20jt porsi upah
+        weight_pct: 15,
+        weekly_weights: { M2: 15 },
+        start_week: 2,
+        end_week: 3,
+        is_time_based: false,
+        actual_pct: 100,
+      },
+      {
+        id: 'w-32',
+        wbs_code: '3.2',
+        boq_ref: 'I.H.1-5 + IV.B.1',
+        division_code: 'FASE 3',
+        name: 'Kuda-Kuda Baja TASO',
+        budget_rp: 50_000_000, // 30jt material eksklusif + 20jt porsi upah
+        weight_pct: 25,
+        weekly_weights: { M4: 25 },
+        start_week: 4,
+        end_week: 5,
+        is_time_based: false,
+        actual_pct: 75,
+      },
+      {
+        id: 'w-53',
+        wbs_code: '5.3',
+        boq_ref: 'III.A + IV.B.3',
+        division_code: 'FASE 5',
+        name: 'Kabel NYM & Cable Ladder',
+        budget_rp: 20_000_000,
+        weight_pct: 10,
+        weekly_weights: { M7: 10 },
+        start_week: 7,
+        end_week: 8,
+        is_time_based: false,
+        actual_pct: 0,
+      },
+      {
+        id: 'w-72',
+        wbs_code: '7.2',
+        boq_ref: 'III.A + IV.B.3',
+        division_code: 'FASE 7',
+        name: 'Armature Lampu Philips & Panel Schneider',
+        budget_rp: 20_000_000,
+        weight_pct: 10,
+        weekly_weights: { M10: 10 },
+        start_week: 10,
+        end_week: 11,
+        is_time_based: false,
+        actual_pct: 0,
+      },
+    ],
+  };
+
+  const boqList: ItemBarang[] = [
+    // Jasa murni terkalibrasi: total Master BOQ = 30jt + 50jt = 80jt, dipecah 1.1 (15jt) & 1.4 (65jt)
+    makeItem({ id: 'j-mob', kode_boq: 'IV/B/10', nama_barang: 'Mobilisasi & Demobilisasi', qty_boq: 1, harga_satuan: 30_000_000, is_stock_item: false }),
+    makeItem({ id: 'j-spv', kode_boq: 'IV/B/4', nama_barang: 'Pengawasan Proyek', qty_boq: 1, harga_satuan: 50_000_000, is_stock_item: false }),
+    // Upah lintas fase (shared labor)
+    makeItem({ id: 'j-sipil', kode_boq: 'IV/B/1', nama_barang: 'Tenaga Kerja Sipil', qty_boq: 1, harga_satuan: 40_000_000, is_stock_item: false }),
+    makeItem({ id: 'j-elec', kode_boq: 'IV/B/3', nama_barang: 'Tenaga Kerja Kelistrikan', qty_boq: 1, harga_satuan: 10_000_000, is_stock_item: false }),
+    // Material Fase 2.1 + 1 item Jatah Klien Rp 0 (By IMK)
+    makeItem({ id: 'm-semen-21', kode_boq: 'I/B/1', nama_barang: 'Semen Pondasi', qty_boq: 100, harga_satuan: 100_000 }), // Rp 10jt
+    makeItem({ id: 'm-batu-imk', kode_boq: 'I/B/2', nama_barang: 'Batu Pondasi', qty_boq: 20, harga_satuan: 0, keterangan: 'By IMK' }), // Rp 0 By IMK
+    // Material Fase 3.2: 1 item bernilai besar (Rp 29jt) & 1 baut kecil (Rp 1jt) untuk uji rasio tertimbang Rupiah
+    makeItem({ id: 'm-taso', kode_boq: 'I/H/1', nama_barang: 'Canal C Baja Ringan TASO', qty_boq: 100, harga_satuan: 290_000 }), // Rp 29jt
+    makeItem({ id: 'm-screw', kode_boq: 'I/H/2', nama_barang: 'Self Drilling Screw', qty_boq: 10, harga_satuan: 100_000 }), // Rp 1jt
+    // Material Fase 5.3 vs 7.2 termasuk PanelSeT CRN plain door Scheneider (III/A/36)
+    makeItem({ id: 'e-kabel', kode_boq: 'III/A/1', nama_barang: 'Cable NYM 3x2.5MM Supreme', qty_boq: 10, harga_satuan: 1_500_000 }),
+    makeItem({ id: 'e-panelset', kode_boq: 'III/A/36', nama_barang: 'PanelSeT CRN plain door w/o mountplate H600xW400xD200 IP66 IK10 RAL7035..Scheneider', qty_boq: 1, harga_satuan: 2_500_000 }),
+    makeItem({ id: 'e-lampu', kode_boq: 'III/A/15', nama_barang: 'BN011C 1xTLED L1200 Batten Philips', qty_boq: 10, harga_satuan: 1_250_000 }),
+    // Lingkup jasa langsung Klien Rp 0
+    makeItem({ id: 'j-imk-genset', kode_boq: 'IV/B/5', nama_barang: 'Instalasi Genset Utama', qty_boq: 1, harga_satuan: 0, is_stock_item: false, keterangan: 'By IMK' }),
+  ];
+
+  // 1) PanelSeT (III/A/36) wajib masuk ke WBS 7.2 (bukan 5.3)
+  const m53 = matchBoqItemsToWbs(sharedSchedule.items[4], boqList);
+  const m72 = matchBoqItemsToWbs(sharedSchedule.items[5], boqList);
+  assert.equal(m53.some((b) => b.id === 'e-panelset'), false);
+  assert.equal(m72.some((b) => b.id === 'e-panelset'), true);
+
+  // 2) Rasio gudang tertimbang nilai Rupiah & eksklusi item Rp 0 By IMK:
+  //    - Pada 2.1: Semen (Rp 10jt) keluar 100%, Batu By IMK (Rp 0) keluar 0% -> harus 100% (bukan 50%!)
+  //    - Pada 3.2: Baut kecil (Rp 1jt) keluar 100%, Baja TASO (Rp 29jt) keluar 0% -> harus 3.33% (1/30), bukan 50%!
+  const stockTxs: MutasiBarang[] = [
+    {
+      id: 'tx-21-full',
+      barang_id: 'm-semen-21',
+      nama_barang: 'Semen Pondasi',
+      jenis: 'KELUAR',
+      jumlah: 100,
+      satuan: 'unit',
+      tujuan_keperluan: 'Pondasi',
+      pic_penerima_penyerah: 'Mandor',
+      tanggal: '2026-11-20',
+      stok_sebelum: 100,
+      stok_sesudah: 0,
+      status_dokumen: 'DITERBITKAN',
+    },
+    {
+      id: 'tx-32-screw',
+      barang_id: 'm-screw',
+      nama_barang: 'Self Drilling Screw',
+      jenis: 'KELUAR',
+      jumlah: 10,
+      satuan: 'unit',
+      tujuan_keperluan: 'Atap',
+      pic_penerima_penyerah: 'Mandor',
+      tanggal: '2026-11-25',
+      stok_sebelum: 10,
+      stok_sesudah: 0,
+      status_dokumen: 'DITERBITKAN',
+    },
+    {
+      id: 'tx-imk-partial',
+      barang_id: 'm-batu-imk',
+      nama_barang: 'Batu Pondasi',
+      jenis: 'MASUK',
+      jumlah: 10, // Baru datang 10 dari target 20 (50% < 95% -> Parsial!)
+      satuan: 'unit',
+      tujuan_keperluan: 'Suplai PT IMK',
+      pic_penerima_penyerah: 'Logistik IMK',
+      tanggal: '2026-11-18',
+      stok_sebelum: 0,
+      stok_sesudah: 10,
+      status_dokumen: 'DITERBITKAN',
+    },
+  ];
+
+  const sug21 = computeSuggestedActualPct(sharedSchedule.items[2], boqList, stockTxs, '2026-11-25', sharedSchedule, 'PT IMK');
+  assert.equal(sug21.suggestedPct, 100);
+  assert.equal(evaluateProgressMaterialGuardrail(sharedSchedule.items[2], sug21).hasWarning, false);
+
+  const sug32 = computeSuggestedActualPct(sharedSchedule.items[3], boqList, stockTxs, '2026-11-25', sharedSchedule, 'PT IMK');
+  assert.equal(sug32.suggestedPct, 3.33);
+
+  // 3) Zero Shared-Labor Cross-Contamination pada buildAutoDailyReportFromSchedule -> computeDailyReportScheduleSyncPreview:
+  //    2.1 sudah 100% dan 3.2 sudah 75%, sedangkan 5.3 & 7.2 masih 0%. Upah bersama IV/B/1 TIDAK BOLEH bocor ke fase lain!
+  const autoRep = buildAutoDailyReportFromSchedule({
+    schedule: sharedSchedule,
+    boqItems: boqList,
+    stockMutations: stockTxs,
+    reportDate: '2026-11-25',
+    mode: 'HYBRID_GUDANG_DAN_PLAN',
+  });
+  for (const wi of autoRep.workItems) {
+    const linkedCodes = (wi.boq_links || []).map((l) => l.kode_boq);
+    assert.equal(linkedCodes.includes('IV/B/1'), false);
+    assert.equal(linkedCodes.includes('IV/B/3'), false);
+  }
+
+  // Jika actual_pct jadwal disamakan dengan hasil laporan harian, preview sinkronisasi wajib NULL (0 delta kontaminasi!)
+  const alignedSchedule: ProjectSchedule = {
+    ...sharedSchedule,
+    items: autoRep.updatedScheduleItems,
+  };
+  const syncReport: DailyProgressReport = {
+    id: 'dpr-udu-clean',
+    project_id: 'prj-udu',
+    report_date: '2026-11-25',
+    report_no: 'LPH-UDU-CLEAN',
+    overall_status: 'LANCAR',
+    executive_summary: autoRep.summaryText,
+    work_items: autoRep.workItems,
+    wbs_progress: autoRep.updatedScheduleItems.map((it) => ({
+      wbs_code: it.wbs_code,
+      boq_ref: it.boq_ref,
+      name: it.name,
+      weight_pct: it.weight_pct,
+      actual_pct: it.actual_pct,
+      weighted_pct: Math.round(((it.actual_pct * it.weight_pct) / 100) * 100) / 100,
+    })),
+    manpower_logs: [],
+    equipment_logs: [],
+    issues_logs: [],
+    hse_data: createDefaultHseChecklist(),
+    weather_logs: [],
+    next_day_plan: [],
+    photo_attachments: [],
+    client_requests: [],
+    status_dokumen: 'DITERBITKAN',
+  };
+  assert.equal(computeDailyReportScheduleSyncPreview(syncReport, alignedSchedule, boqList), null);
+
+  // 4) Drilldown proporsional untuk Upah Bersama & Paket Jasa Terkalibrasi:
+  //    - WBS 2.1 (budget 30jt = 10jt Semen + 20jt porsi IV/B/1 dari total 40jt) -> total drilldown tepat Rp 30.000.000!
+  //    - WBS 1.1 (budget 15jt dari pool 80jt) -> drilldown proporsional tepat Rp 15.000.000!
+  const drill21 = buildWbsBoqDrilldown(sharedSchedule.items[2], boqList, stockTxs, [], '2026-11-25', {
+    actualPct: 100,
+    wbsBudgetRp: sharedSchedule.items[2].budget_rp,
+    allScheduleItems: sharedSchedule.items,
+  });
+  const sharedRow21 = drill21.find((r) => r.kode_boq === 'IV/B/1');
+  assert.ok(sharedRow21);
+  assert.equal(sharedRow21.is_shared_allocation, true);
+  assert.equal(sharedRow21.full_boq_budget_rp, 40_000_000);
+  assert.equal(sharedRow21.budget_rp, 20_000_000);
+  assert.equal(drill21.reduce((s, r) => s + r.budget_rp, 0), 30_000_000);
+
+  const drill11 = buildWbsBoqDrilldown(sharedSchedule.items[0], boqList, stockTxs, [], '2026-11-25', {
+    actualPct: 100,
+    wbsBudgetRp: sharedSchedule.items[0].budget_rp,
+    allScheduleItems: sharedSchedule.items,
+  });
+  assert.equal(drill11.reduce((s, r) => s + r.budget_rp, 0), 15_000_000);
+
+  // 5) recalculateScheduleWeightsFromBoq menjaga split 1.1 (15jt) + 1.4 (65jt) & menautkan Addendum sekuensial "3.2/ADD-1" ke WBS 3.2
+  const add32 = makeItem({
+    id: 'm-add-32',
+    kode_boq: '3.2/ADD-1',
+    nama_barang: 'Tambahan Overstek Kuda-Kuda TASO',
+    kategori: 'ADDENDUM PEKERJAAN TAMBAH (VO)',
+    qty_boq: 1,
+    harga_satuan: 10_000_000,
+  });
+  const recalced = recalculateScheduleWeightsFromBoq(sharedSchedule, [...boqList, add32], '2026-11-25');
+  assert.equal(recalced.items.length, sharedSchedule.items.length); // Tidak melahirkan WBS duplikat baru!
+  assert.equal(recalced.items.find((i) => i.wbs_code === '1.1')?.budget_rp, 15_000_000);
+  assert.equal(recalced.items.find((i) => i.wbs_code === '1.4')?.budget_rp, 65_000_000);
+  assert.equal(recalced.items.find((i) => i.wbs_code === '3.2')?.budget_rp, 60_000_000); // 50jt + 10jt Addendum
+
+  // 6) Autocomplete QA&S mengembalikan boqLinks eksklusif pada jadwal sekuensial BOQ Reff. & mencocokkan query boq_ref
+  const autoHitsPhilips = searchWbsAndBoqForWorkAutocomplete({
+    query: 'philips',
+    schedule: sharedSchedule,
+    boqItems: boqList,
+    reportDate: '2026-11-25',
+  });
+  assert.equal(autoHitsPhilips.length, 1);
+  assert.equal(autoHitsPhilips[0].wbsCode, '7.2');
+  assert.ok(autoHitsPhilips[0].boqLinks.length >= 2);
+  assert.equal(autoHitsPhilips[0].boqLinks.some((l) => l.kode_boq === 'IV/B/3'), false);
+
+  const autoHitsRef = searchWbsAndBoqForWorkAutocomplete({
+    query: 'III.A',
+    schedule: sharedSchedule,
+    boqItems: boqList,
+    reportDate: '2026-11-25',
+  });
+  assert.deepEqual(autoHitsRef.map((h) => h.wbsCode).sort(), ['5.3', '7.2']);
+
+  // 7) Kesiapan Jatah Klien membedakan kedatangan Parsial (<95%) vs Penuh (>=95%) & menampilkan label Lingkup Langsung Klien
+  const readinessPartial = evaluateClientSuppliedReadiness(boqList, stockTxs, 'PT IMK');
+  assert.equal(readinessPartial.totalStockItems, 1);
+  assert.equal(readinessPartial.arrivedStockItems, 0);
+  assert.equal(readinessPartial.partialStockItems, 1);
+  assert.equal(readinessPartial.pendingStockItems, 1);
+  assert.equal(readinessPartial.nonStockServiceCount, 1);
+  assert.ok(readinessPartial.groups.some((g) => (g.serviceScopeCount || 0) === 1));
+
+  const clientSvcProg = computeServiceBoqProgressFromSchedule(boqList[boqList.length - 1], sharedSchedule, '2026-11-25', 'PT IMK');
+  assert.equal(clientSvcProg.basisLabel, 'Lingkup Langsung PT IMK');
+});

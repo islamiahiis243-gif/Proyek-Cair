@@ -3714,6 +3714,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         actual_cum_pct: auto.suggestedActualCumPct,
         wbs_progress: auto.updatedScheduleItems.map((it) => ({
           wbs_code: it.wbs_code,
+          ...(it.boq_ref ? { boq_ref: it.boq_ref } : {}),
           name: it.name,
           weight_pct: Number(it.weight_pct || 0),
           actual_pct: Number(it.actual_pct || 0),

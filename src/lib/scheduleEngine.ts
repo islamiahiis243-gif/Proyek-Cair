@@ -851,7 +851,7 @@ const DOOR_FINISHING_ITEM_RE =
   /\b(engsel|handle|grendel|kaca|hook|cantolan|cat\b|thinner|kwas|kuas|plywood|playwood|kunci|paku\s*1)/i;
 
 const ELECTRICAL_FIXTURE_PANEL_ITEM_RE =
-  /\b(philips|tled|batten|lamp|emergency|exhaust|kipas|socket|switch|saklar|surface\s+mounting|panel|mounting\s+plate|circuit\s+breaker|compac|mcb|rcbo|arrester|busbar|din\s+rail)\b/i;
+  /\b(philips|phillips|tled|batten|lamp|emergency|exhaust|kipas|socket|switch|saklar|surface\s+mounting|panel\w*|mounting\s+plate|circuit\s+breaker|compac\w*|mcb|rcbo|arrester|busbar|din\s+rail)\b/i;
 
 function filterBoqBySemanticPhase(
   matched: ItemBarang[],
@@ -926,8 +926,21 @@ export function matchBoqItemsToWbs(
       ? wbsCodeOrItem
       : wbsCodeOrItem.boq_ref?.trim() || wbsCodeOrItem.wbs_code;
   const wbsName = typeof wbsCodeOrItem === 'string' ? undefined : wbsCodeOrItem.name;
+  const explicitWbsCode =
+    typeof wbsCodeOrItem === 'string' ? undefined : wbsCodeOrItem.wbs_code?.trim();
 
-  const prefixTokenLists = expandWbsCodePrefixes(rawExpr)
+  const expandedStrings = expandWbsCodePrefixes(rawExpr);
+  // Dukung juga item Addendum VO yang ditautkan langsung ke kode WBS sekuensial (mis. "3.2/ADD-1")
+  if (
+    explicitWbsCode &&
+    typeof wbsCodeOrItem !== 'string' &&
+    wbsCodeOrItem.boq_ref?.trim() &&
+    explicitWbsCode.toUpperCase() !== wbsCodeOrItem.boq_ref.trim().toUpperCase()
+  ) {
+    expandedStrings.push(`${explicitWbsCode}/ADD`);
+  }
+
+  const prefixTokenLists = expandedStrings
     .map((p) => normalizeWbsTokens(p))
     .filter((toks) => toks.length > 0);
 
@@ -939,7 +952,10 @@ export function matchBoqItemsToWbs(
     return prefixTokenLists.some((prefix) => {
       if (itemTokens.length < prefix.length) return false;
       for (let i = 0; i < prefix.length; i++) {
-        if (itemTokens[i] !== prefix[i]) return false;
+        const pTok = prefix[i];
+        const iTok = itemTokens[i];
+        if (pTok === 'ADD' && iTok.startsWith('ADD')) continue;
+        if (iTok !== pTok) return false;
       }
       return true;
     });
@@ -1014,18 +1030,36 @@ export function computeWbsPlannedPctAtDate(
 export function computeServiceBoqProgressFromSchedule(
   boqItem: ItemBarang,
   schedule: ProjectSchedule | null | undefined,
-  asOfDate: string = getLocalDateIso()
+  asOfDate: string = getLocalDateIso(),
+  clientName?: string
 ): { progressPct: number; basisLabel: string; wbsCode?: string; wbsName?: string } {
   const existingPct = Math.max(0, Math.min(100, Number(boqItem.progress_pemenuhan || 0)));
+  const isClientScope = isClientProvidedRemark(boqItem.keterangan, clientName);
   if (!schedule || !Array.isArray(schedule.items) || schedule.items.length === 0) {
-    return { progressPct: existingPct, basisLabel: existingPct > 0 ? 'Realisasi Tercatat' : 'Belum dimulai' };
+    return {
+      progressPct: existingPct,
+      basisLabel:
+        existingPct > 0
+          ? 'Realisasi Tercatat'
+          : isClientScope
+          ? `Lingkup Langsung ${clientName?.trim() || 'Klien'}`
+          : 'Belum dimulai',
+    };
   }
 
   const matchedWbs = schedule.items.filter(
     (wbs) => matchBoqItemsToWbs(wbs, [boqItem]).length > 0
   );
   if (matchedWbs.length === 0) {
-    return { progressPct: existingPct, basisLabel: existingPct > 0 ? 'Realisasi Tercatat' : 'Belum tertaut WBS' };
+    return {
+      progressPct: existingPct,
+      basisLabel:
+        existingPct > 0
+          ? 'Realisasi Tercatat'
+          : isClientScope
+          ? `Lingkup Langsung ${clientName?.trim() || 'Klien'}`
+          : 'Belum tertaut WBS',
+    };
   }
 
   let totalBudgetWeight = 0;
@@ -1061,7 +1095,8 @@ export function computeSuggestedActualPct(
   materials: ItemBarang[],
   transactions: MutasiBarang[],
   asOfDate: string,
-  schedule: Pick<ProjectSchedule, 'start_date' | 'total_weeks' | 'week_dates'>
+  schedule: Pick<ProjectSchedule, 'start_date' | 'total_weeks' | 'week_dates'>,
+  clientName?: string
 ): WbsProgressSuggestion {
   const matchedBoq = matchBoqItemsToWbs(item, materials);
 
@@ -1085,10 +1120,15 @@ export function computeSuggestedActualPct(
     };
   }
 
-  // 2. Sub-divisi fisik/material -> rasio pemakaian gudang (KELUAR) terhadap BOQ (termasuk fallback pool sejenis)
-  const physicalBoq = matchedBoq.filter(
+  // 2. Sub-divisi fisik/material -> rasio pemakaian gudang (KELUAR) tertimbang nilai BOQ
+  //    Kecualikan item Jatah Klien Rp 0 agar tidak menahan rasio kontraktor atau memicu peringatan palsu
+  const allPhysicalBoq = matchedBoq.filter(
     (m) => m.is_stock_item !== false && Number(m.qty_boq || 0) > 0
   );
+  const contractorPhysicalBoq = allPhysicalBoq.filter(
+    (m) => !(isClientProvidedRemark(m.keterangan, clientName) && Number(m.harga_satuan || 0) <= 0)
+  );
+  const physicalBoq = contractorPhysicalBoq.length > 0 ? contractorPhysicalBoq : allPhysicalBoq;
 
   // Bila WBS hanya berisi pos Jasa/Non-Stok BOQ (tanpa item material gudang), ikuti Kurva S Rencana
   if (physicalBoq.length === 0) {
@@ -1140,12 +1180,20 @@ export function computeSuggestedActualPct(
     }
   }
 
-  let sumOutRatio = 0;
-  let sumInRatio = 0;
+  const itemValues = physicalBoq.map(
+    (m) => Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0))
+  );
+  const totalPhysicalValue = itemValues.reduce((s, v) => s + v, 0);
+
+  let weightedOutRatio = 0;
+  let weightedInRatio = 0;
   let hasAnyOut = false;
   let hasAnyIn = false;
 
-  for (const m of physicalBoq) {
+  for (let idx = 0; idx < physicalBoq.length; idx++) {
+    const m = physicalBoq[idx];
+    const itemShare =
+      totalPhysicalValue > 0 ? itemValues[idx] / totalPhysicalValue : 1 / physicalBoq.length;
     const qtyBoq = Number(m.qty_boq || 0);
     let outQty = directOutByBoqId.get(m.id) || 0;
     if (outQty < qtyBoq) {
@@ -1162,27 +1210,26 @@ export function computeSuggestedActualPct(
       .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
     if (outQty > 0) hasAnyOut = true;
     if (inQty > 0) hasAnyIn = true;
-    sumOutRatio += Math.min(1, outQty / qtyBoq);
-    sumInRatio += Math.min(1, inQty / qtyBoq);
+    weightedOutRatio += Math.min(1, outQty / qtyBoq) * itemShare;
+    weightedInRatio += Math.min(1, inQty / qtyBoq) * itemShare;
   }
 
   if (hasAnyOut) {
-    const pct = round2((sumOutRatio / physicalBoq.length) * 100);
+    const pct = round2(weightedOutRatio * 100);
     return {
       suggestedPct: pct,
       basis: 'GUDANG_KELUAR',
-      explanation: `Saran otomatis: ${pct}% material BOQ (${physicalBoq.length} pos) sudah dipakai dari gudang`,
+      explanation: `Saran otomatis: ${pct}% nilai material BOQ (${physicalBoq.length} pos) sudah dipakai dari gudang`,
       matchedBoqCount: physicalBoq.length,
     };
   }
 
   if (hasAnyIn) {
-    const pctIn = round2((sumInRatio / physicalBoq.length) * 100);
-    // Barang baru masuk gudang (belum dipakai) -> tampilkan info tapi sarankan 0% fisik terpasang atau setengahnya? Lebih akurat 0% dengan catatan barang sudah tiba!
+    const pctIn = round2(weightedInRatio * 100);
     return {
       suggestedPct: 0,
       basis: 'GUDANG_MASUK',
-      explanation: `${pctIn}% material sudah tiba di gudang, namun belum dicatat keluar/dipakai`,
+      explanation: `${pctIn}% nilai material sudah tiba di gudang, namun belum dicatat keluar/dipakai`,
       matchedBoqCount: physicalBoq.length,
     };
   }
@@ -1488,6 +1535,8 @@ export interface WbsBoqDrilldownRow {
   qty_boq: number;
   harga_satuan: number;
   budget_rp: number;
+  full_boq_budget_rp?: number;
+  is_shared_allocation?: boolean;
   is_stock_item: boolean;
   item_kind: 'MATERIAL' | 'JASA';
   is_client_supplied: boolean;
@@ -1501,13 +1550,43 @@ export interface WbsBoqDrilldownRow {
   smart_action_target: 'PROCUREMENT' | 'WAREHOUSE' | 'CASHFLOW' | 'NONE';
 }
 
+function computeScheduleBoqSharingMeta(
+  scheduleItems: ProjectScheduleItem[],
+  materials: ItemBarang[]
+): {
+  shareCountByBoqId: Map<string, number>;
+  sharingWbsBudgetSumByBoqId: Map<string, number>;
+} {
+  const shareCountByBoqId = new Map<string, number>();
+  const sharingWbsBudgetSumByBoqId = new Map<string, number>();
+  for (const wbs of scheduleItems) {
+    const wbsBudget = Math.max(0, Number(wbs.budget_rp || 0));
+    const list = matchBoqItemsToWbs(wbs, materials);
+    for (const m of list) {
+      shareCountByBoqId.set(m.id, (shareCountByBoqId.get(m.id) || 0) + 1);
+      sharingWbsBudgetSumByBoqId.set(
+        m.id,
+        (sharingWbsBudgetSumByBoqId.get(m.id) || 0) + wbsBudget
+      );
+    }
+  }
+  return { shareCountByBoqId, sharingWbsBudgetSumByBoqId };
+}
+
 export function buildWbsBoqDrilldown(
   wbsCodeOrItem: WbsMatchTarget,
   materials: ItemBarang[],
   transactions: MutasiBarang[],
   purchaseOrders: PurchaseOrder[],
   clientName?: string,
-  wbsContext?: { actualPct?: number; startWeek?: number; endWeek?: number; currentWeek?: number }
+  wbsContext?: {
+    actualPct?: number;
+    startWeek?: number;
+    endWeek?: number;
+    currentWeek?: number;
+    wbsBudgetRp?: number;
+    allScheduleItems?: ProjectScheduleItem[];
+  }
 ): WbsBoqDrilldownRow[] {
   const matched = matchBoqItemsToWbs(wbsCodeOrItem, materials);
   if (matched.length === 0) return [];
@@ -1522,13 +1601,82 @@ export function buildWbsBoqDrilldown(
   const wbsActual = Math.max(0, Math.min(100, Number(wbsContext?.actualPct || 0)));
   const wbsStart = Number(wbsContext?.startWeek || 0);
   const curWeek = Number(wbsContext?.currentWeek || 0);
+  const wbsBudgetRp = Math.max(
+    0,
+    Number(
+      wbsContext?.wbsBudgetRp ??
+        (typeof wbsCodeOrItem !== 'string' && 'budget_rp' in wbsCodeOrItem
+          ? (wbsCodeOrItem as ProjectScheduleItem).budget_rp
+          : 0)
+    ) || 0
+  );
 
-  return matched.map((m) => {
-    const qtyBoq = Math.max(0, Number(m.qty_boq || 0));
+  const sharingMeta =
+    wbsContext?.allScheduleItems && wbsContext.allScheduleItems.length > 0
+      ? computeScheduleBoqSharingMeta(wbsContext.allScheduleItems, materials)
+      : null;
+
+  // Hitung porsi alokasi proporsional untuk pos Jasa/Upah bersama (mis. + IV.B.1 / IV.B.2 / IV.B.3)
+  // maupun paket operasional terkalibrasi (mis. 1.1 vs 1.4) agar subtotal drilldown selaras dengan anggaran WBS
+  const rawBudgets = matched.map(
+    (m) => Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0))
+  );
+  const isSharedFlags = matched.map(
+    (m) => m.is_stock_item === false && (sharingMeta?.shareCountByBoqId.get(m.id) || 1) > 1
+  );
+  const hasAnySharedService = isSharedFlags.some(Boolean);
+  const allNonStockService = matched.every((m) => m.is_stock_item === false);
+  const exclusiveSumRp = matched.reduce(
+    (s, _, i) => (isSharedFlags[i] ? s : s + rawBudgets[i]),
+    0
+  );
+  const sharedRawSumRp = matched.reduce(
+    (s, _, i) => (isSharedFlags[i] ? s + rawBudgets[i] : s),
+    0
+  );
+  const totalRawSumRp = exclusiveSumRp + sharedRawSumRp;
+
+  return matched.map((m, idx) => {
+    const rawQtyBoq = Math.max(0, Number(m.qty_boq || 0));
     const hargaSatuan = Math.max(0, Number(m.harga_satuan || 0));
-    const budgetRp = Math.round(qtyBoq * hargaSatuan);
+    const rawBudgetRp = Math.round(rawBudgets[idx]);
     const isStockItem = m.is_stock_item !== false;
     const isClientSupplied = isClientProvidedRemark(m.keterangan, clientName);
+
+    let budgetRp = rawBudgetRp;
+    let qtyBoq = rawQtyBoq;
+    let isSharedAllocation = false;
+
+    if (isSharedFlags[idx] && wbsBudgetRp > 0 && rawBudgetRp > 0) {
+      isSharedAllocation = true;
+      if (wbsBudgetRp > exclusiveSumRp && sharedRawSumRp > 0) {
+        const allocatedPool = wbsBudgetRp - exclusiveSumRp;
+        budgetRp = Math.round(allocatedPool * (rawBudgetRp / sharedRawSumRp));
+      } else {
+        const sharingTotal = sharingMeta?.sharingWbsBudgetSumByBoqId.get(m.id) || 0;
+        const shareCount = sharingMeta?.shareCountByBoqId.get(m.id) || 1;
+        budgetRp =
+          sharingTotal > 0
+            ? Math.round(rawBudgetRp * (wbsBudgetRp / sharingTotal))
+            : Math.round(rawBudgetRp / shareCount);
+      }
+      if (hargaSatuan > 0) {
+        qtyBoq = round2(budgetRp / hargaSatuan);
+      }
+    } else if (
+      !hasAnySharedService &&
+      allNonStockService &&
+      wbsBudgetRp > 0 &&
+      totalRawSumRp > 0 &&
+      Math.abs(totalRawSumRp - wbsBudgetRp) >= 1000
+    ) {
+      // Paket operasional murni dengan alokasi lintas fase terkalibrasi (mis. 1.1 Mobilisasi vs 1.4 Pengawasan/Konsumsi)
+      isSharedAllocation = true;
+      budgetRp = Math.round(wbsBudgetRp * (rawBudgetRp / totalRawSumRp));
+      if (hargaSatuan > 0) {
+        qtyBoq = round2(budgetRp / hargaSatuan);
+      }
+    }
 
     const qtyMasuk = activeTx
       .filter((tx) => tx.barang_id === m.id && tx.jenis === 'MASUK')
@@ -1619,6 +1767,7 @@ export function buildWbsBoqDrilldown(
       qty_boq: qtyBoq,
       harga_satuan: hargaSatuan,
       budget_rp: budgetRp,
+      ...(isSharedAllocation ? { full_boq_budget_rp: rawBudgetRp, is_shared_allocation: true } : {}),
       is_stock_item: isStockItem,
       item_kind: isStockItem ? 'MATERIAL' : 'JASA',
       is_client_supplied: isClientSupplied,
@@ -1697,12 +1846,64 @@ export function recalculateScheduleWeightsFromBoq(
     }
   }
 
+  // Deteksi apakah paket-paket jasa/operasional murni (seperti 1.1 Mobilisasi & 1.4 Pengawasan/Konsumsi)
+  // sudah memiliki alokasi anggaran terkalibrasi yang totalnya sama dengan total pos BOQ jasa murni terkait
+  let pureServiceWbsExistingSum = 0;
+  const pureServiceBoqIds = new Set<string>();
+  schedule.items.forEach((it, idx) => {
+    const list = matchedByItemIdx[idx];
+    if (list.length > 0 && list.every((m) => m.is_stock_item === false && (shareCountByMatId.get(m.id) || 0) === 1)) {
+      pureServiceWbsExistingSum += Math.max(0, Number(it.budget_rp || 0));
+      for (const m of list) pureServiceBoqIds.add(m.id);
+    }
+  });
+  let pureServiceBoqSum = 0;
+  for (const m of materials) {
+    if (pureServiceBoqIds.has(m.id)) {
+      pureServiceBoqSum += Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0));
+    }
+  }
+  const preserveCalibratedPureServiceSplit =
+    pureServiceWbsExistingSum > 0 && Math.abs(pureServiceWbsExistingSum - pureServiceBoqSum) <= 2000;
+
   const existingBudgets = schedule.items.map((it, idx) => {
     const matched = matchedByItemIdx[idx];
     const hasSharedItems = matched.some((m) => (shareCountByMatId.get(m.id) || 0) > 1);
-    // Jika baris WBS memakai alokasi gabungan/proporsional (seperti + IV.B.1) dan sudah punya budget_rp terkalibrasi, pertahankan!
-    if (hasSharedItems && Number(it.budget_rp || 0) > 0) {
-      return Math.round(Number(it.budget_rp));
+    const isPureExclusiveService =
+      matched.length > 0 &&
+      matched.every((m) => m.is_stock_item === false && (shareCountByMatId.get(m.id) || 0) === 1);
+
+    // Hitung nilai Addendum eksplisit yang ditempelkan langsung ke kode WBS sekuensial (mis. "3.2/ADD-1")
+    const wbsAddPrefixTokens =
+      it.boq_ref?.trim() && it.wbs_code?.trim()
+        ? normalizeWbsTokens(`${it.wbs_code.trim()}/ADD`)
+        : [];
+    const explicitWbsAddendumSum =
+      wbsAddPrefixTokens.length >= 2
+        ? Math.round(
+            matched
+              .filter((m) => {
+                const toks = normalizeWbsTokens(m.kode_boq || '');
+                if (toks.length < wbsAddPrefixTokens.length) return false;
+                for (let k = 0; k < wbsAddPrefixTokens.length; k++) {
+                  const pTok = wbsAddPrefixTokens[k];
+                  const iTok = toks[k];
+                  if (pTok === 'ADD' && iTok.startsWith('ADD')) continue;
+                  if (pTok !== iTok) return false;
+                }
+                return true;
+              })
+              .reduce(
+                (s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)),
+                0
+              )
+          )
+        : 0;
+
+    // Pertahankan budget_rp terkalibrasi pada paket berbagi upah (+ IV.B.1/2/3) maupun paket operasional terkalibrasi,
+    // ditambah nilai Addendum baru bila ada
+    if ((hasSharedItems || (isPureExclusiveService && preserveCalibratedPureServiceSplit)) && Number(it.budget_rp || 0) > 0) {
+      return Math.round(Number(it.budget_rp)) + explicitWbsAddendumSum;
     }
     const matchedSum = Math.round(
       matched.reduce((s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)), 0)
@@ -2021,7 +2222,8 @@ export function evaluateAutoLiveCurve(
   schedule: ProjectSchedule,
   materials: ItemBarang[],
   transactions: MutasiBarang[],
-  asOfDate: string = getLocalDateIso()
+  asOfDate: string = getLocalDateIso(),
+  clientName?: string
 ): AutoLiveScheduleSummary {
   const activeTx = (transactions || []).filter(
     (tx) => !EXCLUDED_TX_STATUSES.has(String(tx.status_dokumen || '').toUpperCase())
@@ -2038,7 +2240,7 @@ export function evaluateAutoLiveCurve(
     });
     let total = 0;
     for (const item of schedule.items) {
-      const sug = computeSuggestedActualPct(item, materials, txUntil, cutoffIso, schedule);
+      const sug = computeSuggestedActualPct(item, materials, txUntil, cutoffIso, schedule, clientName);
       const effectivePct =
         sug.basis === 'GUDANG_KELUAR' || sug.basis === 'HARI_KALENDER'
           ? sug.suggestedPct
@@ -2176,13 +2378,38 @@ export interface DailyReportScheduleSyncPreview {
   updatedItems: ProjectScheduleItem[];
 }
 
+function findDirectWbsMatchForDailyWork(
+  work: DailyWorkItem,
+  scheduleItems: ProjectScheduleItem[]
+): ProjectScheduleItem | undefined {
+  const txt = (work.uraian_pekerjaan || '').trim().toLowerCase();
+  const workId = (work.id || '').trim();
+  const singleCode = (work.kode_boq || '').trim().toLowerCase();
+
+  for (const wbs of scheduleItems) {
+    const codeLow = (wbs.wbs_code || '').trim().toLowerCase();
+    if (!codeLow) continue;
+    const autoId = `auto-wbs-${wbs.wbs_code.replace(/[^A-Za-z0-9]/g, '')}`;
+    if (
+      workId === autoId ||
+      txt === codeLow ||
+      txt.startsWith(`${codeLow} `) ||
+      txt.startsWith(`${codeLow}-`) ||
+      singleCode === codeLow
+    ) {
+      return wbs;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Jalur Tambahan Smart-Suggestion (1-Klik Pengawas/Manajer):
  * Menghitung pratinjau sinkronisasi progres pekerjaan dari Laporan Progres Harian
- * yang sudah diperiksa/disetujui (DIPERIKSA / DISETUJUI / MENGETAHUI) ke % Realisasi WBS Kurva "S".
- * - Hanya menaikkan progres (tidak pernah menurunkan actual_pct yang sudah lebih tinggi).
- * - Proporsional terhadap bobot pos BOQ di dalam WBS agar 1 item kecil tidak melompatkan WBS ke 100%.
- * - Mengembalikan null jika laporan belum diperiksa, dibatalkan, tidak ada WBS cocok, atau sudah sinkron.
+ * ke % Realisasi WBS Kurva "S".
+ * - Hanya menaikkan progres (monotonik: tidak pernah menurunkan actual_pct yang sudah lebih tinggi).
+ * - Mengisolasi pos Jasa/Upah bersama (+ IV.B.1, + IV.B.2, + IV.B.3) serta baris payung lintas-fase
+ *   agar progres satu fase tidak pernah bocor/mengontaminasi fase lain yang belum dimulai.
  */
 export function computeDailyReportScheduleSyncPreview(
   report: DailyProgressReport,
@@ -2197,7 +2424,29 @@ export function computeDailyReportScheduleSyncPreview(
   const workItems = report.work_items || [];
   if (workItems.length === 0) return null;
 
-  // Petakan tiap boq_item_id & kode_boq yang dilaporkan ke persentase progres tertingginya
+  // Petakan tiap item BOQ ke daftar WBS yang menaunginya untuk mendeteksi pos bersama (shared labor)
+  const wbsIdsByBoqId = new Map<string, Set<string>>();
+  const wbsIdsByBoqCode = new Map<string, Set<string>>();
+  const matchedBoqByWbsId = new Map<string, ItemBarang[]>();
+
+  for (const wbs of schedule.items) {
+    const list = matchBoqItemsToWbs(wbs, boqItems);
+    matchedBoqByWbsId.set(wbs.id, list);
+    for (const b of list) {
+      const idSet = wbsIdsByBoqId.get(b.id) || new Set<string>();
+      idSet.add(wbs.id);
+      wbsIdsByBoqId.set(b.id, idSet);
+
+      const normCode = (b.kode_boq || '').trim().toUpperCase();
+      if (normCode) {
+        const codeSet = wbsIdsByBoqCode.get(normCode) || new Set<string>();
+        codeSet.add(wbs.id);
+        wbsIdsByBoqCode.set(normCode, codeSet);
+      }
+    }
+  }
+
+  const pctByDirectWbsId = new Map<string, number>();
   const pctByBoqId = new Map<string, number>();
   const pctByBoqCode = new Map<string, number>();
 
@@ -2208,31 +2457,72 @@ export function computeDailyReportScheduleSyncPreview(
     );
     if (workPct <= 0) continue;
 
+    // 1. Jika baris pekerjaan menunjuk langsung ke satu kode WBS jadwal aktif (mis. "3.2 - ..."),
+    //    petakan 1-ke-1 ke WBS tersebut tanpa menyebarkan boq_links ke fase lain
+    const directWbs = findDirectWbsMatchForDailyWork(w, schedule.items);
+    if (directWbs) {
+      pctByDirectWbsId.set(
+        directWbs.id,
+        Math.max(pctByDirectWbsId.get(directWbs.id) || 0, workPct)
+      );
+      continue;
+    }
+
+    // 2. Jalur tautan item BOQ (mis. mutasi keluar gudang atau baris pekerjaan per item BOQ):
+    //    Abaikan baris payung warisan yang merentang >1 WBS berbeda sekaligus agar tidak mencemari fase yang belum mulai
+    const candidateBoqIds: string[] = [];
+    const candidateBoqCodes: string[] = [];
+
     if (Array.isArray(w.boq_links) && w.boq_links.length > 0) {
       for (const link of w.boq_links) {
-        if (link.boq_item_id) {
-          pctByBoqId.set(link.boq_item_id, Math.max(pctByBoqId.get(link.boq_item_id) || 0, workPct));
-        }
+        if (link.boq_item_id) candidateBoqIds.push(link.boq_item_id);
         const normCode = (link.kode_boq || '').trim().toUpperCase();
-        if (normCode) {
-          pctByBoqCode.set(normCode, Math.max(pctByBoqCode.get(normCode) || 0, workPct));
-        }
+        if (normCode) candidateBoqCodes.push(normCode);
       }
     } else {
-      if (w.boq_item_id) {
-        pctByBoqId.set(w.boq_item_id, Math.max(pctByBoqId.get(w.boq_item_id) || 0, workPct));
-      }
+      if (w.boq_item_id) candidateBoqIds.push(w.boq_item_id);
       const rawCodes = (w.kode_boq || '')
         .split(',')
         .map((c) => c.trim().toUpperCase())
         .filter(Boolean);
-      for (const code of rawCodes) {
-        pctByBoqCode.set(code, Math.max(pctByBoqCode.get(code) || 0, workPct));
+      candidateBoqCodes.push(...rawCodes);
+    }
+
+    const touchedExclusiveWbsIds = new Set<string>();
+    for (const bid of candidateBoqIds) {
+      const owners = wbsIdsByBoqId.get(bid);
+      if (owners && owners.size === 1) {
+        owners.forEach((id) => touchedExclusiveWbsIds.add(id));
       }
+    }
+    for (const bcode of candidateBoqCodes) {
+      const owners = wbsIdsByBoqCode.get(bcode);
+      if (owners && owners.size === 1) {
+        owners.forEach((id) => touchedExclusiveWbsIds.add(id));
+      }
+    }
+
+    // Jika 1 baris pekerjaan tunggal menggabungkan item eksklusif dari >1 WBS berbeda (mis. baris lama I.H gabungan 3.2 & 3.3),
+    // lewati propagasi BOQ-nya karena tidak bisa menentukan porsi masing-masing fase secara jujur
+    if (touchedExclusiveWbsIds.size > 1) {
+      continue;
+    }
+
+    for (const bid of candidateBoqIds) {
+      const owners = wbsIdsByBoqId.get(bid);
+      if (owners && owners.size > 1) continue; // Blokir kontaminasi pos upah bersama (+ IV.B.1/2/3)
+      pctByBoqId.set(bid, Math.max(pctByBoqId.get(bid) || 0, workPct));
+    }
+    for (const bcode of candidateBoqCodes) {
+      const owners = wbsIdsByBoqCode.get(bcode);
+      if (owners && owners.size > 1) continue;
+      pctByBoqCode.set(bcode, Math.max(pctByBoqCode.get(bcode) || 0, workPct));
     }
   }
 
-  if (pctByBoqId.size === 0 && pctByBoqCode.size === 0) return null;
+  if (pctByDirectWbsId.size === 0 && pctByBoqId.size === 0 && pctByBoqCode.size === 0) {
+    return null;
+  }
 
   const deltas: DailyReportScheduleSyncItemDelta[] = [];
   let currentCum = 0;
@@ -2243,28 +2533,32 @@ export function computeDailyReportScheduleSyncPreview(
     const weight = Math.max(0, Number(wbs.weight_pct || 0));
     currentCum += (prevActual / 100) * weight;
 
-    const matchedBoq = matchBoqItemsToWbs(wbs, boqItems);
-    let proposedFromReport = 0;
+    let proposedFromReport = pctByDirectWbsId.get(wbs.id) || 0;
+    const allMatchedBoq = matchedBoqByWbsId.get(wbs.id) || [];
+    const exclusiveBoq = allMatchedBoq.filter(
+      (b) => (wbsIdsByBoqId.get(b.id)?.size || 0) <= 1
+    );
 
-    if (matchedBoq.length > 0) {
-      const values = matchedBoq.map((b) => Math.max(0, Number(b.qty_boq || 0) * Number(b.harga_satuan || 0)));
+    if (exclusiveBoq.length > 0 && (pctByBoqId.size > 0 || pctByBoqCode.size > 0)) {
+      const values = exclusiveBoq.map((b) =>
+        Math.max(0, Number(b.qty_boq || 0) * Number(b.harga_satuan || 0))
+      );
       const totalVal = values.reduce((s, v) => s + v, 0);
       let coveredWeightedPct = 0;
 
-      for (let i = 0; i < matchedBoq.length; i++) {
-        const b = matchedBoq[i];
-        const share = totalVal > 0 ? values[i] / totalVal : 1 / matchedBoq.length;
+      for (let i = 0; i < exclusiveBoq.length; i++) {
+        const b = exclusiveBoq[i];
+        const share = totalVal > 0 ? values[i] / totalVal : 1 / exclusiveBoq.length;
         const reportedPct = Math.max(
           pctByBoqId.get(b.id) || 0,
           pctByBoqCode.get((b.kode_boq || '').trim().toUpperCase()) || 0
         );
         coveredWeightedPct += share * reportedPct;
       }
-      proposedFromReport = round2(Math.min(100, coveredWeightedPct));
-    } else {
-      // Fallback pencocokan langsung kode WBS jika WBS belum memiliki sub-item BOQ
+      proposedFromReport = Math.max(proposedFromReport, round2(Math.min(100, coveredWeightedPct)));
+    } else if (allMatchedBoq.length === 0) {
       const directCodePct = pctByBoqCode.get((wbs.wbs_code || '').trim().toUpperCase()) || 0;
-      proposedFromReport = round2(Math.min(100, directCodePct));
+      proposedFromReport = Math.max(proposedFromReport, round2(Math.min(100, directCodePct)));
     }
 
     const nextActual = Math.max(prevActual, proposedFromReport);
@@ -2358,12 +2652,17 @@ export function buildAutoDailyReportFromSchedule(params: {
   });
 
   const evalSummary = evaluateScheduleProgress(schedule, [], [], cleanDate);
+  const sharingMeta = computeScheduleBoqSharingMeta(schedule.items, boqItems);
   const workItems: DailyWorkItem[] = [];
   let suggestedCum = 0;
 
   const updatedScheduleItems: ProjectScheduleItem[] = schedule.items.map((wbs) => {
     const prevActual = Math.max(0, Math.min(100, Number(wbs.actual_pct || 0)));
     const matchedBoq = matchBoqItemsToWbs(wbs, boqItems);
+    const exclusiveBoq = matchedBoq.filter(
+      (b) => (sharingMeta.shareCountByBoqId.get(b.id) || 1) <= 1
+    );
+    const linkableBoq = exclusiveBoq.length > 0 ? exclusiveBoq : matchedBoq;
     const hasNonStockOnly =
       matchedBoq.length > 0 && matchedBoq.every((b) => b.is_stock_item === false);
     const isServiceOrTimeWbs = Boolean(wbs.is_time_based) || hasNonStockOnly;
@@ -2405,7 +2704,7 @@ export function buildAutoDailyReportFromSchedule(params: {
       (proposedPct > 0 && proposedPct < 100);
 
     if (isActiveThisPeriod && (plannedWbsPct > 0 || proposedPct > 0 || hasOutOnReportDate)) {
-      const boqLinks: DailyWorkBoqLink[] = matchedBoq.map((b) => ({
+      const boqLinks: DailyWorkBoqLink[] = linkableBoq.map((b) => ({
         boq_item_id: b.id,
         kode_boq: b.kode_boq || '',
         nama_barang: b.nama_barang,
@@ -2779,10 +3078,15 @@ export function searchWbsAndBoqForWorkAutocomplete(params: {
   const results: Array<{ score: number; item: QaWorkAutocompleteSuggestion }> = [];
 
   if (params.schedule && Array.isArray(params.schedule.items) && params.schedule.items.length > 0) {
+    const sharingMeta = computeScheduleBoqSharingMeta(params.schedule.items, params.boqItems);
     for (const wbs of params.schedule.items) {
-      const matchedBoq = matchBoqItemsToWbs(wbs.wbs_code, params.boqItems);
-      const wbsHaystack = `${wbs.wbs_code} ${wbs.name} ${wbs.division_code || ''}`.toLowerCase();
-      const matchingSubBoqs = matchedBoq.filter((b) => {
+      const matchedBoq = matchBoqItemsToWbs(wbs, params.boqItems);
+      const exclusiveBoq = matchedBoq.filter(
+        (b) => (sharingMeta.shareCountByBoqId.get(b.id) || 1) <= 1
+      );
+      const linkableBoq = exclusiveBoq.length > 0 ? exclusiveBoq : matchedBoq;
+      const wbsHaystack = `${wbs.wbs_code} ${wbs.boq_ref || ''} ${wbs.name} ${wbs.division_code || ''}`.toLowerCase();
+      const matchingSubBoqs = linkableBoq.filter((b) => {
         const bHay = `${b.kode_boq} ${b.nama_barang} ${b.kategori || ''}`.toLowerCase();
         return tokens.every((t) => bHay.includes(t) || wbsHaystack.includes(t));
       });
@@ -2803,7 +3107,7 @@ export function searchWbsAndBoqForWorkAutocomplete(params: {
         Boolean(wbs.is_time_based) ||
         (matchedBoq.length > 0 && matchedBoq.every((b) => b.is_stock_item === false));
 
-      const targetBoqs = matchingSubBoqs.length > 0 ? matchingSubBoqs : matchedBoq;
+      const targetBoqs = matchingSubBoqs.length > 0 ? matchingSubBoqs : linkableBoq;
       const sampleNames = targetBoqs
         .slice(0, 3)
         .map((b) => b.nama_barang)
@@ -2821,7 +3125,7 @@ export function searchWbsAndBoqForWorkAutocomplete(params: {
           plannedPct,
           suggestedPct: round2(defaultPct),
           isServiceOrTimeBased: isSvc,
-          boqLinks: matchedBoq.map((b) => ({
+          boqLinks: linkableBoq.map((b) => ({
             boq_item_id: b.id,
             kode_boq: b.kode_boq || '',
             nama_barang: b.nama_barang,
@@ -2868,15 +3172,19 @@ export interface ClientSuppliedGroupReadiness {
   groupLabel: string;
   totalItems: number;
   arrivedItems: number;
+  partialItems: number;
   installedItems: number;
   pendingItems: number;
+  serviceScopeCount: number;
   readinessPct: number;
   samplePendingNames: string[];
+  sampleServiceNames: string[];
 }
 
 export interface ClientSuppliedReadinessSummary {
   totalStockItems: number;
   arrivedStockItems: number;
+  partialStockItems: number;
   installedStockItems: number;
   pendingStockItems: number;
   nonStockServiceCount: number;
@@ -2886,8 +3194,9 @@ export interface ClientSuppliedReadinessSummary {
 
 /**
  * Memantau kesiapan pasokan material & lingkup pekerjaan Jatah Klien Rp 0 (mis. By IMK:
- * Plafond Akustik I.F, Sanitary II.A, AC Split III.B, Gravel 2/3, Batu Pondasi) sebagai
- * indikator kesiapan non-bobot tanpa mengganggu 100% bobot kontrak Kurva "S".
+ * Plafond Akustik I.F, Sanitary II.A, AC Split III.B, Gravel 2/3, Batu Pondasi, serta
+ * 5 lingkup jasa langsung IV.A.5 & IV.B.5-8) sebagai indikator kesiapan non-bobot
+ * tanpa mengganggu 100% bobot kontrak Kurva "S".
  */
 export function evaluateClientSuppliedReadiness(
   materials: ItemBarang[],
@@ -2901,6 +3210,7 @@ export function evaluateClientSuppliedReadiness(
     return {
       totalStockItems: 0,
       arrivedStockItems: 0,
+      partialStockItems: 0,
       installedStockItems: 0,
       pendingStockItems: 0,
       nonStockServiceCount: 0,
@@ -2915,6 +3225,7 @@ export function evaluateClientSuppliedReadiness(
 
   let totalStockItems = 0;
   let arrivedStockItems = 0;
+  let partialStockItems = 0;
   let installedStockItems = 0;
   let nonStockServiceCount = 0;
 
@@ -2924,14 +3235,38 @@ export function evaluateClientSuppliedReadiness(
       label: string;
       total: number;
       arrived: number;
+      partial: number;
       installed: number;
+      serviceCount: number;
       pendingNames: string[];
+      serviceNames: string[];
     }
   >();
 
   for (const m of clientItems) {
+    const tokens = normalizeWbsTokens(m.kode_boq || '');
+    const groupKey = tokens.length >= 2 ? `${tokens[0]}.${tokens[1]}` : tokens[0] || 'LAINNYA';
+    const rawCat = (m.kategori || groupKey).split('/').pop()?.trim() || groupKey;
+    const cleanLabel = `${groupKey} · ${rawCat.replace(/^[A-Z0-9.]+\s*-\s*/i, '').trim()}`;
+
+    const grp = groupMap.get(groupKey) || {
+      label: cleanLabel,
+      total: 0,
+      arrived: 0,
+      partial: 0,
+      installed: 0,
+      serviceCount: 0,
+      pendingNames: [],
+      serviceNames: [],
+    };
+
     if (m.is_stock_item === false || Number(m.qty_boq || 0) <= 0) {
-      if (m.is_stock_item === false) nonStockServiceCount += 1;
+      if (m.is_stock_item === false) {
+        nonStockServiceCount += 1;
+        grp.serviceCount += 1;
+        if (grp.serviceNames.length < 4) grp.serviceNames.push(m.nama_barang);
+        groupMap.set(groupKey, grp);
+      }
       continue;
     }
 
@@ -2944,27 +3279,20 @@ export function evaluateClientSuppliedReadiness(
       .filter((tx) => tx.barang_id === m.id && tx.jenis === 'KELUAR' && !tx.is_non_boq)
       .reduce((s, tx) => s + Number(tx.jumlah || 0), 0);
 
-    const hasArrived = qtyIn >= targetQty * 0.95 || qtyIn > 0;
-    const isInstalled = qtyOut >= targetQty * 0.95 && targetQty > 0;
+    const hasArrived = targetQty > 0 ? qtyIn >= targetQty * 0.95 : qtyIn > 0;
+    const isPartial = !hasArrived && qtyIn > 0;
+    const isInstalled = targetQty > 0 && qtyOut >= targetQty * 0.95;
 
     if (hasArrived) arrivedStockItems += 1;
+    else if (isPartial) partialStockItems += 1;
     if (isInstalled) installedStockItems += 1;
 
-    const tokens = normalizeWbsTokens(m.kode_boq || '');
-    const groupKey = tokens.length >= 2 ? `${tokens[0]}.${tokens[1]}` : tokens[0] || 'LAINNYA';
-    const rawCat = (m.kategori || groupKey).split('/').pop()?.trim() || groupKey;
-    const cleanLabel = `${groupKey} · ${rawCat.replace(/^[A-Z0-9.]+\s*-\s*/i, '').trim()}`;
-
-    const grp = groupMap.get(groupKey) || {
-      label: cleanLabel,
-      total: 0,
-      arrived: 0,
-      installed: 0,
-      pendingNames: [],
-    };
     grp.total += 1;
     if (hasArrived) grp.arrived += 1;
-    else if (grp.pendingNames.length < 3) grp.pendingNames.push(m.nama_barang);
+    else {
+      if (isPartial) grp.partial += 1;
+      if (grp.pendingNames.length < 3) grp.pendingNames.push(m.nama_barang);
+    }
     if (isInstalled) grp.installed += 1;
     groupMap.set(groupKey, grp);
   }
@@ -2979,16 +3307,20 @@ export function evaluateClientSuppliedReadiness(
       groupLabel: g.label,
       totalItems: g.total,
       arrivedItems: g.arrived,
+      partialItems: g.partial,
       installedItems: g.installed,
       pendingItems: Math.max(0, g.total - g.arrived),
+      serviceScopeCount: g.serviceCount,
       readinessPct: g.total > 0 ? round2((g.arrived / g.total) * 100) : 100,
       samplePendingNames: g.pendingNames,
+      sampleServiceNames: g.serviceNames,
     })
   );
 
   return {
     totalStockItems,
     arrivedStockItems,
+    partialStockItems,
     installedStockItems,
     pendingStockItems,
     nonStockServiceCount,

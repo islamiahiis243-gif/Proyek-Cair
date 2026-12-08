@@ -592,21 +592,27 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
     }
     if (w.boq_links && w.boq_links.length > 0) {
       const linkIds = new Set(w.boq_links.map((l) => l.boq_item_id));
-      const matchedItem = items.find((it) => linkIds.has(it.id));
-      if (matchedItem) {
-        const byBoq = projectSchedule.items.find(
-          (wbs) => matchBoqItemsToWbs(wbs.wbs_code, [matchedItem]).length > 0
+      const matchedItems = items.filter((it) => linkIds.has(it.id));
+      const exclusiveItem =
+        matchedItems.find(
+          (mi) =>
+            projectSchedule.items.filter((wbs) => matchBoqItemsToWbs(wbs, [mi]).length > 0)
+              .length === 1
+        ) || matchedItems[0];
+      if (exclusiveItem) {
+        const candidates = projectSchedule.items.filter(
+          (wbs) => matchBoqItemsToWbs(wbs, [exclusiveItem]).length > 0
         );
-        if (byBoq) return byBoq;
+        if (candidates.length === 1) return candidates[0];
       }
     }
     if (w.boq_item_id) {
       const matchedSingle = items.find((it) => it.id === w.boq_item_id);
       if (matchedSingle) {
-        const bySingle = projectSchedule.items.find(
-          (wbs) => matchBoqItemsToWbs(wbs.wbs_code, [matchedSingle]).length > 0
+        const candidates = projectSchedule.items.filter(
+          (wbs) => matchBoqItemsToWbs(wbs, [matchedSingle]).length > 0
         );
-        if (bySingle) return bySingle;
+        if (candidates.length === 1) return candidates[0];
       }
     }
     if (w.kode_boq) {
@@ -630,7 +636,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
   const isServiceWorkRow = (w: DailyWorkItem, matchedWbs?: ProjectScheduleItem): boolean => {
     if (matchedWbs?.is_time_based) return true;
     if (matchedWbs) {
-      const mBoqs = matchBoqItemsToWbs(matchedWbs.wbs_code, items);
+      const mBoqs = matchBoqItemsToWbs(matchedWbs, items);
       if (mBoqs.length > 0 && mBoqs.every((b) => b.is_stock_item === false)) return true;
     }
     return false;
@@ -1119,6 +1125,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
         : liveProjectedSchedule.updatedItems.length > 0
         ? liveProjectedSchedule.updatedItems.map((it) => ({
             wbs_code: it.wbs_code,
+            ...(it.boq_ref ? { boq_ref: it.boq_ref } : {}),
             name: it.name,
             weight_pct: Number(it.weight_pct || 0),
             actual_pct: Number(it.actual_pct || 0),

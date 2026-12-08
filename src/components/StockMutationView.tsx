@@ -3242,7 +3242,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                         sub.items.map((item) => {
                                           const isImk = isClientProvidedRemark(item.keterangan, tenantBranding.clientName);
                                           const svcProgress = !item.is_stock_item
-                                            ? computeServiceBoqProgressFromSchedule(item, projectSchedule)
+                                            ? computeServiceBoqProgressFromSchedule(item, projectSchedule, undefined, tenantBranding.clientName)
                                             : null;
                                           const effectiveKeluarQty =
                                             !item.is_stock_item && item.qty_keluar_total <= 0 && svcProgress && svcProgress.progressPct > 0

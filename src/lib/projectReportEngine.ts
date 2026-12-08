@@ -227,7 +227,7 @@ export function buildIntegratedProjectReport(params: {
     const effectiveIt =
       !it.is_stock_item && (Number(it.qty_keluar_total) || 0) <= 0 && projectSchedule
         ? (() => {
-            const svc = computeServiceBoqProgressFromSchedule(it, projectSchedule);
+            const svc = computeServiceBoqProgressFromSchedule(it, projectSchedule, undefined, clientName);
             if (svc.progressPct <= 0) return it;
             const eqOut = Number(((svc.progressPct / 100) * (Number(it.qty_boq) || 0)).toFixed(3));
             return {
@@ -257,7 +257,7 @@ export function buildIntegratedProjectReport(params: {
     }
 
     const itemPct = !effectiveIt.is_stock_item && projectSchedule
-      ? computeServiceBoqProgressFromSchedule(effectiveIt, projectSchedule).progressPct
+      ? computeServiceBoqProgressFromSchedule(effectiveIt, projectSchedule, undefined, clientName).progressPct
       : (Number(effectiveIt.qty_boq) || 0) > 0
         ? Math.min(100, ((Number(effectiveIt.qty_keluar_total) || 0) / Number(effectiveIt.qty_boq)) * 100)
         : 0;

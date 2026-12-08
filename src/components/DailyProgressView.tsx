@@ -39,6 +39,10 @@ import {
   DailyProgressReport,
   DailyWeatherCondition,
   DailyWeatherImpact,
+  ItemBarang,
+  JenisMutasiBarang,
+  JenisMutasiKas,
+  KategoriMutasiKas,
 } from '../types';
 import {
   CLIENT_COMMENT_QUICK_TEMPLATES,
@@ -76,7 +80,15 @@ import {
   type DailyReportScheduleSyncPreview,
 } from '../lib/scheduleEngine';
 
-export const DailyProgressView: React.FC = () => {
+interface DailyProgressViewProps {
+  onOpenStockModal?: (type?: JenisMutasiBarang, item?: ItemBarang | null) => void;
+  onOpenCashModal?: (type?: JenisMutasiKas, category?: KategoriMutasiKas, purpose?: string) => void;
+}
+
+export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
+  onOpenStockModal,
+  onOpenCashModal,
+}) => {
   const {
     dailyProgressReports,
     projectWeatherLogs,
@@ -599,6 +611,7 @@ export const DailyProgressView: React.FC = () => {
           actual_cum_pct: preview.projectedCumPct,
           wbs_progress: preview.updatedItems.map((it) => ({
             wbs_code: it.wbs_code,
+            ...(it.boq_ref ? { boq_ref: it.boq_ref } : {}),
             name: it.name,
             weight_pct: it.weight_pct,
             actual_pct: it.actual_pct,
@@ -969,7 +982,7 @@ export const DailyProgressView: React.FC = () => {
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
                       {reel.items.length} media
                       {typeof reel.actualCumPct === 'number' ? ` · ${reel.actualCumPct.toFixed(1)}%` : ''}
-                      {reel.clientSpecialCount > 0 ? ` · ${reel.clientSpecialCount} Feedback Klien` : ''}
+                      {reel.clientSpecialCount > 0 ? ` · ${reel.clientSpecialCount} Tanggapan Klien` : ''}
                     </div>
                   </div>
                 </button>
@@ -2761,6 +2774,16 @@ export const DailyProgressView: React.FC = () => {
           }
           onOpenWarehouse={!isViewer ? () => setCurrentView('stock-mutations') : undefined}
           onOpenCashflow={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('cashflow') : undefined}
+          onQuickStockAction={
+            !isViewer && onOpenStockModal
+              ? (item, type) => onOpenStockModal(type, item)
+              : undefined
+          }
+          onQuickCashAction={
+            !isViewer && Boolean(canViewFinancials) && onOpenCashModal
+              ? (purpose) => onOpenCashModal('KELUAR', 'Upah & Konsumsi', purpose)
+              : undefined
+          }
           onNotify={showToast}
         />
       )}
