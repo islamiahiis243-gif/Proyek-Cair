@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { CurrencyInput } from './CurrencyInput';
+import { SignedStorageImage } from './SignedStorageImage';
 import { useApp } from '../context/AppContext';
 import {
   BebanBiaya,
@@ -1179,7 +1180,7 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                             <span className="text-[10px] font-bold">PDF #{idx + 1}</span>
                           </div>
                         ) : (
-                          <img src={url} alt={`Bukti ${idx + 1}`} className="w-full h-full object-cover" />
+                          <SignedStorageImage src={url} alt={`Bukti ${idx + 1}`} className="w-full h-full object-cover" />
                         )}
                         <button
                           type="button"

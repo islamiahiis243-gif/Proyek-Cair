@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { MutasiBarang, SupplierStore, UserProfile, ProjectReceiptAlbumItem } from '../types';
 import { uploadReceiptFile, fetchSupplierStores, saveSupplierStore, buildProjectReceiptAlbum, createProjectReceipt } from '../lib/receiptStorage';
+import { SignedStorageImage, SignedStorageLink } from './SignedStorageImage';
 import { getSupabaseClient } from '../lib/supabase';
 import { formatDateTime, formatRoleLabel } from '../lib/formatters';
 import { useApp } from '../context/AppContext';
@@ -755,7 +756,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                                 </span>
                               </div>
                             ) : (
-                              <img
+                              <SignedStorageImage
                                 src={firstUrl}
                                 alt={nota.receiptNo}
                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -1087,7 +1088,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                                   <span className="text-[8px] font-bold">PDF</span>
                                 </div>
                               ) : (
-                                <img src={url} alt={`Lembar ${idx + 1}`} className="w-full h-full object-cover" />
+                                <SignedStorageImage src={url} alt={`Lembar ${idx + 1}`} className="w-full h-full object-cover" />
                               )}
                               <span className="absolute bottom-0 inset-x-0 bg-slate-900/75 text-white text-[8px] text-center font-bold">
                                 #{idx + 1}
@@ -1516,7 +1517,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                   </div>
 
                   {inspectingReceipt.attachmentUrls.length > 0 && (
-                    <a
+                    <SignedStorageLink
                       href={inspectingReceipt.attachmentUrls[inspectingFileIndex] || inspectingReceipt.attachmentUrls[0]}
                       target="_blank"
                       rel="noreferrer"
@@ -1524,7 +1525,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                     >
                       <span>Buka Tab Baru</span>
                       <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    </SignedStorageLink>
                   )}
                 </div>
 
@@ -1550,7 +1551,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                                   Dokumen lampiran tersimpan dalam format PDF.
                                 </div>
                               </div>
-                              <a
+                              <SignedStorageLink
                                 href={activeUrl}
                                 target="_blank"
                                 rel="noreferrer"
@@ -1558,11 +1559,11 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                               >
                                 <ExternalLink className="w-4 h-4" />
                                 <span>Buka & Lihat Berkas PDF Lengkap</span>
-                              </a>
+                              </SignedStorageLink>
                             </div>
                           ) : (
                             <div className="transition-transform duration-150 ease-out origin-center flex items-center justify-center">
-                              <img
+                              <SignedStorageImage
                                 src={activeUrl}
                                 alt={`Nota ${inspectingReceipt.receiptNo}`}
                                 style={{

@@ -43,6 +43,7 @@ import { useSmartGesture } from '../hooks/useSmartGesture';
 import { ProjectReceiptAlbumItem, MutasiBarang, MutasiKas, UserProfile, ReceiptScope } from '../types';
 import { formatDateTime, formatRoleLabel } from '../lib/formatters';
 import { supersedeProjectReceipt, voidProjectReceipt, uploadReceiptFile } from '../lib/receiptStorage';
+import { SignedStorageImage, SignedStorageLink } from './SignedStorageImage';
 import { evaluateBatchReceiptBundle } from '../lib/massActionEngine';
 import { generateReceiptBundlePDF } from '../lib/receiptBundlePdf';
 import { useApp } from '../context/AppContext';
@@ -701,7 +702,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                               <span className="text-[9px] text-slate-400">Klik untuk melihat</span>
                             </div>
                           ) : (
-                            <img
+                            <SignedStorageImage
                               src={currentUrl}
                               alt={item.receiptNo}
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -950,7 +951,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                 </div>
 
                 {inspectingItem.attachmentUrls[inspectingPageIndex] && (
-                  <a
+                  <SignedStorageLink
                     href={inspectingItem.attachmentUrls[inspectingPageIndex]}
                     target="_blank"
                     rel="noreferrer"
@@ -958,7 +959,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                   >
                     <span>Buka Resolusi Asli</span>
                     <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  </SignedStorageLink>
                 )}
               </div>
 
@@ -980,7 +981,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                       <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-white dark:bg-slate-900 rounded-xl p-6">
                         <FileText className="w-16 h-16 text-rose-500" />
                         <span className="text-sm font-bold text-slate-800 dark:text-white">Dokumen Nota Resmi (PDF)</span>
-                        <a
+                        <SignedStorageLink
                           href={url}
                           target="_blank"
                           rel="noreferrer"
@@ -988,14 +989,14 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                         >
                           <ExternalLink className="w-4 h-4" />
                           <span>Buka Berkas PDF Lengkap</span>
-                        </a>
+                        </SignedStorageLink>
                       </div>
                     );
                   }
 
                   return (
                     <div className="transition-transform duration-150 ease-out origin-center flex items-center justify-center">
-                      <img
+                      <SignedStorageImage
                         src={url}
                         alt="Nota Fisik"
                         style={{
