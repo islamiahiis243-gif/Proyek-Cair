@@ -943,6 +943,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
 
               {qaStep < 3 ? (
                 <button
+                  key="mass-stock-next-btn"
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleNextQaStep}
@@ -957,6 +958,7 @@ export const MassStockMutationModal: React.FC<MassStockMutationModalProps> = ({
                 </button>
               ) : (
                 <button
+                  key="mass-stock-submit-btn"
                   type="submit"
                   disabled={isSubmitting || drafts.length === 0}
                   className={`px-6 py-2.5 rounded-2xl text-sm font-extrabold text-white shadow-md flex items-center gap-2 transition-all cursor-pointer disabled:opacity-40 ${

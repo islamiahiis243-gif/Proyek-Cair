@@ -653,6 +653,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                 </button>
               ) : qaStep < 3 ? (
                 <button
+                  key="mass-pay-next-btn"
                   type="button"
                   disabled={isSubmitting || evalPay.payableReceipts.length === 0}
                   onClick={handleNextQaStep}
@@ -663,6 +664,7 @@ export const MassReceiptPaymentModal: React.FC<MassReceiptPaymentModalProps> = (
                 </button>
               ) : (
                 <button
+                  key="mass-pay-submit-btn"
                   type="submit"
                   disabled={isSubmitting || selectedReceipts.length === 0}
                   className="px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md flex items-center gap-2 transition-all cursor-pointer disabled:opacity-40"

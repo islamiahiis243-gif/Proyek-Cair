@@ -393,8 +393,8 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
     }
   };
 
-  const handleSubmitFinal = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitFinal = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (submitting || isDoneNext) return;
 
     if (currentStepId !== 'SUMMARY') {
@@ -1882,8 +1882,10 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
 
                 {currentStepId === 'SUMMARY' ? (
                   <button
-                    type="submit"
+                    key="wizard-submit-btn"
+                    type="button"
                     disabled={submitting}
+                    onClick={() => void handleSubmitFinal()}
                     className={`inline-flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-extrabold text-white rounded-xl shadow-md transition-colors disabled:opacity-40 cursor-pointer ${theme.primaryBtn}`}
                   >
                     <CheckCircle2 className="w-4 h-4" />
@@ -1898,6 +1900,7 @@ export const StockMutationWizardModal: React.FC<StockMutationWizardModalProps> =
                 ) : (
                   currentStepId !== 'PICK_ITEM' && (
                     <button
+                      key="wizard-next-btn"
                       type="button"
                       onClick={handleNext}
                       className={`inline-flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-extrabold text-white rounded-xl shadow-md transition-colors cursor-pointer ${theme.primaryBtn}`}

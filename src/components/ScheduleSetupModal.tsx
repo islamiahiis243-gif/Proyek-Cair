@@ -736,6 +736,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
 
             {qaStep < 3 ? (
               <button
+                key="schedule-next-btn"
                 type="button"
                 onClick={handleNextStep}
                 className="inline-flex items-center gap-2 rounded-2xl bg-blue-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-blue-700 cursor-pointer"
@@ -745,6 +746,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
               </button>
             ) : (
               <button
+                key="schedule-submit-btn"
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
