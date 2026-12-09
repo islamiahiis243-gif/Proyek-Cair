@@ -492,8 +492,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const initialVerifyDoc = typeof window !== 'undefined'
     ? new URLSearchParams(window.location.search).get('verify_doc') || null
     : null;
-  const [currentView, setCurrentViewRaw] = useState(initialVerifyDoc ? 'verification' : 'landing');
-  const [viewHistory, setViewHistory] = useState<string[]>([initialVerifyDoc ? 'verification' : 'landing']);
+  const initialRfinParam = typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('rfin')?.trim() || null
+    : null;
+  if (typeof window !== 'undefined' && initialRfinParam) {
+    try {
+      sessionStorage.setItem('proyek_cair_pending_rfin', initialRfinParam);
+    } catch {}
+  }
+  const initialViewFromUrl = initialVerifyDoc
+    ? 'verification'
+    : initialRfinParam
+    ? 'rfin-b-input'
+    : 'landing';
+  const [currentView, setCurrentViewRaw] = useState(initialViewFromUrl);
+  const [viewHistory, setViewHistory] = useState<string[]>([initialViewFromUrl]);
 
   const setCurrentView = useCallback((view: string) => {
     startTransition(() => {

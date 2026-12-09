@@ -53,7 +53,8 @@ const ROLES = [
   { code: 'DEPT_MANAGER', name: 'Dept. Manager (Manajer Bagian)', desc: 'Persetujuan & Mengetahui / TTE QR, instruksi Batal / Ganti' },
   { code: 'KTT_PM', name: 'KTT / Project Manager', desc: 'Pengesahan utama proyek (Mengetahui + TTE / QR), instruksi Batal / Ganti' },
   { code: 'CEO', name: 'CEO / Direktur', desc: 'Otorisasi puncak perusahaan (Mengetahui + TTE / QR), instruksi Batal / Ganti' },
-  { code: 'VIEWER', name: 'Viewer / Pengamat (Auditor, Konsultan, Pengawas Klien, Pendana)', desc: 'Akses pantau hanya baca: dasbor analitik, rekapitulasi, buku mutasi, dan ekspor PDF' }
+  { code: 'VIEWER', name: 'Pengamat (Klien)', desc: 'Akses pantau eksternal untuk pihak Klien: Kurva S, laporan harian resmi, media resmi, & Jatah Klien (tertutup dari data internal kontraktor)' },
+  { code: 'CONTRACTOR_OBSERVER', name: 'Pengamat (Kontraktor)', desc: 'Akses pantau read-only internal kontraktor (Auditor/Owner): seluruh dasbor, gudang, kas, album nota, kurva S, & laporan PDF tanpa hak ubah' }
 ];
 
 const ROLE_DEFAULT_PERMISSIONS: Record<string, CustomRolePermissions> = {
@@ -134,6 +135,17 @@ const ROLE_DEFAULT_PERMISSIONS: Record<string, CustomRolePermissions> = {
     canManageCash: false,
     canManageInventory: false,
   },
+  CONTRACTOR_OBSERVER: {
+    canIssue: false,
+    canCheck: false,
+    canApprove: false,
+    canAcknowledge: false,
+    canInitiateBatalGanti: false,
+    canInstructBatalGanti: false,
+    canViewFinancials: true,
+    canManageCash: false,
+    canManageInventory: false,
+  },
 };
 
 const SOLO_CLERK_ALL_IN_ONE_PERMISSIONS: CustomRolePermissions = {
@@ -174,7 +186,15 @@ export const RfinBInvitationPanel: React.FC<{
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [issuedCode, setIssuedCode] = useState('');
+  const [issuedMeta, setIssuedMeta] = useState<{
+    code: string;
+    email: string;
+    roleName: string;
+    projectNames: string[];
+    expiryDays: string;
+  } | null>(null);
   const [copyState, setCopyState] = useState('');
+  const [copyMsgState, setCopyMsgState] = useState('');
   const [openMenuTokenId, setOpenMenuTokenId] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<
     | null
@@ -369,8 +389,21 @@ export const RfinBInvitationPanel: React.FC<{
         console.warn('Gagal update snapshot rfin_tokens:', snapErr);
       }
 
+      const assignedProjectNames = projects
+        .filter((p) => selectedProjectIds.includes(p.id))
+        .map((p) => p.name);
+      const targetEmail = email.trim().toLowerCase();
+
       setIssuedCode(code);
-      setNotice(`Kode RFIN-B berhasil diterbitkan untuk ${email}!`);
+      setIssuedMeta({
+        code,
+        email: targetEmail,
+        roleName,
+        projectNames: assignedProjectNames,
+        expiryDays,
+      });
+      setCopyMsgState('');
+      setNotice(`Kode RFIN-B berhasil diterbitkan untuk ${targetEmail}!`);
       setEmail('');
       setQaStep(1);
       await loadInvitations();
@@ -540,12 +573,78 @@ export const RfinBInvitationPanel: React.FC<{
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 cursor-pointer"
               >
                 <Copy className="h-4 w-4" />
                 <span>{copyState || 'Salin Kode'}</span>
               </button>
             </div>
+
+            {issuedMeta && (() => {
+              const appOrigin =
+                typeof window !== 'undefined' ? window.location.origin : 'https://proyek-cair.vercel.app';
+              const activationLink = `${appOrigin}/?rfin=${encodeURIComponent(issuedMeta.code)}`;
+              const projText =
+                issuedMeta.projectNames.length > 0 ? issuedMeta.projectNames.join(', ') : 'Proyek Aktif';
+              const inviteMessage = [
+                `Halo,`,
+                ``,
+                `Anda diundang untuk bergabung di aplikasi Proyek Cair sebagai:`,
+                `- Jabatan: ${issuedMeta.roleName}`,
+                `- Proyek: ${projText}`,
+                `- Kode Aktivasi (RFIN-B): ${issuedMeta.code}`,
+                `- Masa Berlaku: ${issuedMeta.expiryDays} hari`,
+                ``,
+                `Klik tautan aktivasi berikut (lalu masuk/daftar menggunakan email ${issuedMeta.email}):`,
+                activationLink,
+                ``,
+                `Jika sudah masuk ke aplikasi, kode RFIN-B akan terisi otomatis atau dapat dimasukkan pada menu "Aktivasi RFIN-B".`,
+              ].join('\n');
+
+              const mailtoHref = `mailto:${encodeURIComponent(
+                issuedMeta.email
+              )}?subject=${encodeURIComponent(
+                `Undangan Aktivasi Tim Proyek Cair (RFIN-B) — ${projText}`
+              )}&body=${encodeURIComponent(inviteMessage)}`;
+              const waHref = `https://wa.me/?text=${encodeURIComponent(inviteMessage)}`;
+
+              return (
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-emerald-200/80 pt-3 dark:border-emerald-800/70">
+                  <a
+                    href={mailtoHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Kirim via Email ({issuedMeta.email})</span>
+                  </a>
+                  <a
+                    href={waHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-teal-700 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Kirim via WhatsApp</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(inviteMessage);
+                        setCopyMsgState('Pesan Disalin!');
+                        setTimeout(() => setCopyMsgState(''), 2500);
+                      } catch {}
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-200 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>{copyMsgState || 'Salin Pesan Undangan Lengkap'}</span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         )}
 

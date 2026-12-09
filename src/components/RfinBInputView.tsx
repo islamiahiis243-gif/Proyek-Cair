@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
 import { useApp } from '../context/AppContext';
 import { KeyRound, ShieldCheck, CheckCircle2, AlertTriangle, ArrowRight, Building2, Users, ArrowLeft } from 'lucide-react';
@@ -12,14 +12,14 @@ export const RfinBInputView: React.FC = () => {
   const [message, setMessage] = useState('');
   const [messageTone, setMessageTone] = useState<'info'|'success'|'error'>('info');
 
-  const handlePreview = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!code.trim() || busy) return;
+  const runPreviewCode = async (targetCode: string) => {
+    const trimmed = targetCode.trim();
+    if (!trimmed || busy) return;
     setBusy(true);
     setMessage('Memeriksa token undangan...');
     setMessageTone('info');
     try {
-      const { data, error } = await db.rpc('preview_rfin_redemption', { p_code: code.trim() });
+      const { data, error } = await db.rpc('preview_rfin_redemption', { p_code: trimmed });
       if (error) throw error;
       setPreview(data);
       setMessage('Kode undangan valid. Silakan tinjau ringkasan Jabatan sebelum aktivasi.');
@@ -33,6 +33,23 @@ export const RfinBInputView: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const urlRfin = params.get('rfin')?.trim();
+    const storedRfin = sessionStorage.getItem('proyek_cair_pending_rfin')?.trim();
+    const initialRfin = urlRfin || storedRfin || '';
+    if (initialRfin && !code) {
+      setCode(initialRfin);
+      void runPreviewCode(initialRfin);
+    }
+  }, []);
+
+  const handlePreview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runPreviewCode(code);
+  };
+
   const handleRedeem = async () => {
     if (!preview || busy) return;
     setBusy(true);
@@ -43,6 +60,14 @@ export const RfinBInputView: React.FC = () => {
       if (error) throw error;
       if (!data?.ok) {
         throw new Error(data?.error || 'Aktivasi kode gagal.');
+      }
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('proyek_cair_pending_rfin');
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('rfin')) {
+          url.searchParams.delete('rfin');
+          window.history.replaceState({}, '', url.toString());
+        }
       }
       setMessage(`Aktivasi berhasil! Anda kini resmi memegang Jabatan pada ${preview.company_name || 'perusahaan'}.`);
       setMessageTone('success');
