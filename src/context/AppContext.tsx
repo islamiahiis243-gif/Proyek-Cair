@@ -35,8 +35,10 @@ import {
   ProjectWeatherLog,
   ProjectSchedule,
   ProjectScheduleItem,
+  ProjectScheduleRevision,
   ProjectMediaAsset,
   ProjectMediaType,
+  ScheduleWeeklyActualPoint,
   ProjectReelChannel,
   ProjectMediaReactionKey,
   ClientFeedbackTag,
@@ -58,6 +60,7 @@ import {
   evaluateReportCorrectionAccess,
   getRoleHierarchyRank,
   recalculateScheduleWeightsFromBoq,
+  upsertWeeklyActualSeries,
 } from '../lib/scheduleEngine';
 import {
   getStoredConfig,
@@ -228,6 +231,7 @@ interface AppContextType {
   dailyProgressReports: DailyProgressReport[];
   projectWeatherLogs: ProjectWeatherLog[];
   projectSchedule: ProjectSchedule | null;
+  scheduleRevisions: ProjectScheduleRevision[];
   projectMediaAssets: ProjectMediaAsset[];
   addProjectMediaAsset: (params: {
     media_date: string;
@@ -268,11 +272,13 @@ interface AppContextType {
   ) => Promise<{ success: boolean; message: string }>;
   markMediaViewedByClient: (mediaIds: string[]) => Promise<void>;
   saveProjectSchedule: (
-    draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
+    draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>,
+    options?: { changeReason?: string; changeSource?: string }
   ) => Promise<{ success: boolean; message: string }>;
   updateScheduleWbsProgress: (
     updatedItems: ProjectScheduleItem[],
-    correctionNote?: string
+    correctionNote?: string,
+    options?: { unlockIds?: string[]; updatedWeeklySeries?: ScheduleWeeklyActualPoint[] }
   ) => Promise<{ success: boolean; message: string }>;
   promoteNonBoqToAddendum: (payload: {
     txId: string;
@@ -665,6 +671,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dailyProgressReports, setDailyProgressReports] = useState<DailyProgressReport[]>([]);
   const [projectWeatherLogs, setProjectWeatherLogs] = useState<ProjectWeatherLog[]>([]);
   const [projectSchedule, setProjectSchedule] = useState<ProjectSchedule | null>(null);
+  const [scheduleRevisions, setScheduleRevisions] = useState<ProjectScheduleRevision[]>([]);
   const [projectMediaAssets, setProjectMediaAssets] = useState<ProjectMediaAsset[]>([]);
 
   const cashWriteAccess = appMode === 'IMPERSONATE'
@@ -763,6 +770,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDailyProgressReports([]);
       setProjectWeatherLogs([]);
       setProjectSchedule(null);
+      setScheduleRevisions([]);
       setProjectMediaAssets([]);
       setActiveClientName('');
       setDataReady(true);
@@ -1317,18 +1325,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         boq_ref: schRow.boq_ref || undefined,
         contractor_name: schRow.contractor_name || undefined,
         revision: schRow.revision || '01',
+        revision_reason: schRow.revision_reason || null,
         start_date: String(schRow.start_date || '').slice(0, 10),
         total_weeks: Number(schRow.total_weeks) || 12,
         retention_days: Number(schRow.retention_days ?? 30),
         retention_date: schRow.retention_date ? String(schRow.retention_date).slice(0, 10) : null,
         total_budget_rp: Number(schRow.total_budget_rp) || 0,
         week_dates: Array.isArray(schRow.week_dates) ? schRow.week_dates : [],
+        weekly_actual_series: Array.isArray(schRow.weekly_actual_series) ? schRow.weekly_actual_series : [],
         items: Array.isArray(schRow.items) ? schRow.items : [],
         created_by: schRow.created_by || undefined,
         created_by_name: schRow.created_by_name || undefined,
         created_at: schRow.created_at || undefined,
         updated_at: schRow.updated_at || undefined,
       });
+    }
+
+    // Muat arsip riwayat revisi jadwal proyek
+    const { data: revRows, error: revErr } = await client
+      .from('project_schedule_revisions')
+      .select('*')
+      .eq('project_id', selectedProject.id)
+      .order('created_at', { ascending: false });
+
+    if (revErr || !revRows) {
+      setScheduleRevisions([]);
+    } else {
+      setScheduleRevisions(
+        revRows.map((r: any) => ({
+          id: r.id,
+          project_id: r.project_id,
+          workspace_id: r.workspace_id || undefined,
+          schedule_id: r.schedule_id || undefined,
+          revision: r.revision || '01',
+          change_reason: r.change_reason || 'Pembaruan jadwal',
+          change_source: r.change_source || 'MANUAL',
+          start_date: String(r.start_date || '').slice(0, 10),
+          total_weeks: Number(r.total_weeks) || 12,
+          total_budget_rp: Number(r.total_budget_rp) || 0,
+          snapshot: r.snapshot || {},
+          created_by: r.created_by || undefined,
+          created_by_name: r.created_by_name || undefined,
+          created_at: r.created_at,
+        }))
+      );
     }
 
     // Muat Album Media & Reel Harian proyek dari Supabase (100% live cloud, multi-tenant)
@@ -3114,6 +3154,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDailyProgressReports([]);
       setProjectWeatherLogs([]);
       setProjectSchedule(null);
+      setScheduleRevisions([]);
       setProjectMediaAssets([]);
       setActiveClientName('');
       setUser({ ...DEFAULT_USER, id: '', email: '' });
@@ -3972,7 +4013,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const saveProjectSchedule = useCallback(
     async (
-      draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
+      draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>,
+      options?: { changeReason?: string; changeSource?: string }
     ): Promise<{ success: boolean; message: string }> => {
       if (/viewer|pengamat|observer/i.test(activeRole || '')) {
         return { success: false, message: 'Peran Klien/Pengamat tidak dapat mengubah jadwal induk proyek.' };
@@ -3984,6 +4026,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!client) return { success: false, message: 'Koneksi Supabase belum aktif.' };
 
       try {
+        // Arsipkan versi jadwal sebelumnya sebelum menimpa agar riwayat revisi terjaga
+        if (projectSchedule) {
+          const reason =
+            options?.changeReason?.trim() ||
+            draft.revision_reason?.trim() ||
+            `Pembaruan jadwal ke Rev. ${draft.revision || '01'}`;
+          await client.from('project_schedule_revisions').insert({
+            project_id: activeProjectId,
+            workspace_id: activeWorkspaceId || null,
+            schedule_id: projectSchedule.id,
+            revision: projectSchedule.revision || '01',
+            change_reason: reason,
+            change_source: options?.changeSource || 'MANUAL',
+            start_date: projectSchedule.start_date,
+            total_weeks: projectSchedule.total_weeks,
+            total_budget_rp: projectSchedule.total_budget_rp || 0,
+            snapshot: {
+              title: projectSchedule.title,
+              work_name: projectSchedule.work_name,
+              location: projectSchedule.location,
+              boq_ref: projectSchedule.boq_ref,
+              contractor_name: projectSchedule.contractor_name,
+              revision: projectSchedule.revision,
+              start_date: projectSchedule.start_date,
+              total_weeks: projectSchedule.total_weeks,
+              retention_days: projectSchedule.retention_days,
+              retention_date: projectSchedule.retention_date,
+              total_budget_rp: projectSchedule.total_budget_rp,
+              week_dates: projectSchedule.week_dates,
+              weekly_actual_series: projectSchedule.weekly_actual_series || [],
+              items: projectSchedule.items,
+            },
+            created_by: user.id || null,
+            created_by_name: `${user.name || activeRole || 'Pelaksana'} (${activeRole})`,
+          });
+        }
+
         const { error } = await client
           .from('project_schedules')
           .upsert(
@@ -3996,12 +4075,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               boq_ref: draft.boq_ref || null,
               contractor_name: draft.contractor_name || null,
               revision: draft.revision || '01',
+              revision_reason: options?.changeReason?.trim() || draft.revision_reason || null,
               start_date: draft.start_date,
               total_weeks: draft.total_weeks,
               retention_days: draft.retention_days ?? 30,
               retention_date: draft.retention_date || null,
               total_budget_rp: draft.total_budget_rp || 0,
               week_dates: draft.week_dates || [],
+              weekly_actual_series: draft.weekly_actual_series || projectSchedule?.weekly_actual_series || [],
               items: draft.items || [],
               created_by: user.id || null,
               created_by_name: user.name || activeRole || 'Pelaksana',
@@ -4011,18 +4092,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         if (error) throw error;
         await refreshData();
-        return { success: true, message: 'Jadwal Induk & Kurva "S" berhasil disimpan.' };
+        return { success: true, message: 'Jadwal Induk & Kurva "S" berhasil disimpan (versi lama diarsipkan).' };
       } catch (err: any) {
         return { success: false, message: err?.message || 'Gagal menyimpan jadwal proyek.' };
       }
     },
-    [activeRole, activeProjectId, activeWorkspaceId, user]
+    [activeRole, activeProjectId, activeWorkspaceId, projectSchedule, user]
   );
 
   const updateScheduleWbsProgress = useCallback(
     async (
       updatedItems: ProjectScheduleItem[],
-      correctionNote?: string
+      correctionNote?: string,
+      options?: { unlockIds?: string[]; updatedWeeklySeries?: ScheduleWeeklyActualPoint[] }
     ): Promise<{ success: boolean; message: string }> => {
       if (/viewer|pengamat|observer/i.test(activeRole || '')) {
         return { success: false, message: 'Peran Klien/Pengamat menggunakan fitur Estimasi Versi Klien.' };
@@ -4037,6 +4119,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const actorName = user.name || activeRole || 'Pengawas';
       const actorRank = getRoleHierarchyRank(activeRole);
       const prevById = new Map(projectSchedule.items.map((it) => [it.id, it]));
+      const unlockSet = new Set(options?.unlockIds || []);
 
       const stamped = updatedItems.map((it) => {
         const prev = prevById.get(it.id);
@@ -4045,21 +4128,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (prev && prevLockRank > 0 && actorRank < prevLockRank) {
           return prev;
         }
+        const shouldUnlock = unlockSet.has(it.id) && actorRank >= prevLockRank;
         const nextPct = Math.max(0, Math.min(100, Number(it.actual_pct || 0)));
-        const changed = !prev || Math.abs(nextPct - Number(prev.actual_pct || 0)) > 0.01;
+        const statusChanged = prev?.daily_status !== it.daily_status;
+        const changed = !prev || Math.abs(nextPct - Number(prev.actual_pct || 0)) > 0.01 || statusChanged;
         return {
           ...it,
           actual_pct: nextPct,
-          actual_updated_at: changed ? nowIso : prev?.actual_updated_at || nowIso,
-          actual_updated_by: changed ? `${actorName} (${activeRole})` : prev?.actual_updated_by || actorName,
-          locked_by_role:
-            changed && actorRank > 1
-              ? activeRole
-              : prev?.locked_by_role,
-          locked_by_rank:
-            changed && actorRank > 1
-              ? Math.max(actorRank, prevLockRank)
-              : prev?.locked_by_rank,
+          daily_status:
+            it.daily_status ||
+            (nextPct >= 99.9 ? 'SELESAI' : nextPct > 0 ? 'BERJALAN' : 'BELUM_MULAI'),
+          actual_updated_at: changed || shouldUnlock ? nowIso : prev?.actual_updated_at || nowIso,
+          actual_updated_by:
+            changed || shouldUnlock ? `${actorName} (${activeRole})` : prev?.actual_updated_by || actorName,
+          locked_by_role: shouldUnlock
+            ? undefined
+            : changed && actorRank > 1
+            ? activeRole
+            : prev?.locked_by_role,
+          locked_by_rank: shouldUnlock
+            ? undefined
+            : changed && actorRank > 1
+            ? Math.max(actorRank, prevLockRank)
+            : prev?.locked_by_rank,
           correction_note:
             changed && correctionNote
               ? correctionNote
@@ -4074,11 +4165,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       });
 
+      const nextCumActual = stamped.reduce(
+        (s, it) => s + (Math.max(0, Math.min(100, Number(it.actual_pct || 0))) / 100) * Number(it.weight_pct || 0),
+        0
+      );
+      const nextWeeklySeries =
+        options?.updatedWeeklySeries ||
+        upsertWeeklyActualSeries(projectSchedule, getLocalDateIso(), nextCumActual);
+
       try {
         const { error } = await client
           .from('project_schedules')
           .update({
             items: stamped,
+            weekly_actual_series: nextWeeklySeries,
             updated_at: nowIso,
           })
           .eq('id', projectSchedule.id);
@@ -4532,6 +4632,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dailyProgressReports,
         projectWeatherLogs,
         projectSchedule,
+        scheduleRevisions,
         projectMediaAssets,
         addProjectMediaAsset,
         promoteMediaToOfficial,

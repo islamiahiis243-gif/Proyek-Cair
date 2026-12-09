@@ -1,57 +1,79 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Calendar,
   CheckCircle2,
   FileSpreadsheet,
+  GitBranch,
   Layers,
+  Pencil,
+  Plus,
   Save,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { ItemBarang, ProjectSchedule, ProjectScheduleItem } from '../types';
+import type {
+  DailyProgressReport,
+  ItemBarang,
+  ProjectSchedule,
+  ProjectScheduleItem,
+  ScheduleProviderTag,
+  ScheduleWeeklyActualPoint,
+} from '../types';
 import {
   addDaysToIso,
   buildScheduleFromBoq,
   distributeItemWeeklyWeights,
   parseScheduleCsv,
+  parseScheduleExcelBuffer,
+  previewScheduleChangeImpact,
+  reconcileScheduleDraftWithExisting,
+  shiftScheduleWeeks,
 } from '../lib/scheduleEngine';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
-import { formatRoleLabel } from '../lib/formatters';
+import { formatRoleLabel, formatRupiah } from '../lib/formatters';
 
 interface ScheduleSetupModalProps {
   isOpen: boolean;
   onClose: () => void;
   existingSchedule: ProjectSchedule | null;
   materials: ItemBarang[];
+  dailyReports?: DailyProgressReport[];
   projectName?: string;
   contractorName?: string;
   activeRole?: string;
   onSave: (
-    draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
+    draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>,
+    options?: { changeReason?: string; changeSource?: string }
   ) => Promise<{ success: boolean; message: string }>;
 }
 
-type SetupMode = 'CSV' | 'BOQ';
+type SetupMode = 'CSV' | 'BOQ' | 'EDIT';
 
 export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
   isOpen,
   onClose,
   existingSchedule,
   materials,
+  dailyReports = [],
   projectName,
   contractorName,
   activeRole,
   onSave,
 }) => {
   const [qaStep, setQaStep] = useState<1 | 2 | 3>(1);
-  const [mode, setMode] = useState<SetupMode>('CSV');
+  const [mode, setMode] = useState<SetupMode>(() => (existingSchedule ? 'EDIT' : 'CSV'));
   const [csvText, setCsvText] = useState('');
   const [csvFileName, setCsvFileName] = useState('');
+  const [excelParsedDraft, setExcelParsedDraft] = useState<
+    Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'> | null
+  >(null);
   const [startDate, setStartDate] = useState(() => existingSchedule?.start_date || getLocalDateIso());
-  const [totalWeeks, setTotalWeeks] = useState<number>(() => existingSchedule?.total_weeks || 12);
+  const [totalWeeks, setTotalWeeks] = useState<number>(() => existingSchedule?.total_weeks || 13);
   const [retentionDays, setRetentionDays] = useState<number>(() => existingSchedule?.retention_days ?? 30);
   const [revision, setRevision] = useState(() => existingSchedule?.revision || '01');
   const [scheduleTitle, setScheduleTitle] = useState(
@@ -63,8 +85,12 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
 
   const [draftItems, setDraftItems] = useState<ProjectScheduleItem[]>([]);
   const [draftWeekDates, setDraftWeekDates] = useState<ProjectSchedule['week_dates']>([]);
+  const [draftWeeklySeries, setDraftWeeklySeries] = useState<ScheduleWeeklyActualPoint[]>([]);
   const [draftRetentionDate, setDraftRetentionDate] = useState<string | null>(null);
   const [draftTotalBudgetRp, setDraftTotalBudgetRp] = useState<number>(0);
+
+  const [preserveByBoqRef, setPreserveByBoqRef] = useState(true);
+  const [changeReason, setChangeReason] = useState('');
 
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState('');
@@ -73,31 +99,71 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setQaStep(1);
+    setMode(existingSchedule ? 'EDIT' : 'CSV');
     setErrorMsg('');
     setWarnings([]);
     setCsvText('');
     setCsvFileName('');
+    setExcelParsedDraft(null);
     setStartDate(existingSchedule?.start_date || getLocalDateIso());
-    setTotalWeeks(existingSchedule?.total_weeks || 12);
+    setTotalWeeks(existingSchedule?.total_weeks || 13);
     setRetentionDays(existingSchedule?.retention_days ?? 30);
-    setRevision(existingSchedule?.revision || '01');
+    const nextRevNum = existingSchedule
+      ? String((parseInt(String(existingSchedule.revision || '1'), 10) || 1) + 1).padStart(2, '0')
+      : '01';
+    setRevision(nextRevNum);
     setScheduleTitle(existingSchedule?.title || 'Time Schedule & Kurva "S"');
     setWorkName(existingSchedule?.work_name || projectName || '');
     setLocation(existingSchedule?.location || '');
     setBoqRef(existingSchedule?.boq_ref || '');
     setDraftItems(existingSchedule?.items || []);
     setDraftWeekDates(existingSchedule?.week_dates || []);
+    setDraftWeeklySeries(existingSchedule?.weekly_actual_series || []);
     setDraftRetentionDate(existingSchedule?.retention_date || null);
     setDraftTotalBudgetRp(existingSchedule?.total_budget_rp || 0);
+    setPreserveByBoqRef(true);
+    setChangeReason('');
   }, [isOpen, existingSchedule, projectName]);
+
+  const dominoPreview = useMemo(
+    () =>
+      previewScheduleChangeImpact(
+        existingSchedule,
+        draftItems,
+        draftTotalBudgetRp,
+        dailyReports,
+        materials,
+        { preserveByBoqRef }
+      ),
+    [existingSchedule, draftItems, draftTotalBudgetRp, dailyReports, materials, preserveByBoqRef]
+  );
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setCsvFileName(file.name);
     setErrorMsg('');
+    setWarnings([]);
+    setExcelParsedDraft(null);
+
+    if (/\.(xlsx|xls)$/i.test(file.name)) {
+      try {
+        const buffer = await file.arrayBuffer();
+        const parsed = parseScheduleExcelBuffer(buffer);
+        if (!parsed.success || !parsed.draft) {
+          setErrorMsg(parsed.error || 'Format Excel tidak dikenali.');
+          return;
+        }
+        setExcelParsedDraft(parsed.draft);
+        setWarnings(parsed.warnings);
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Gagal membaca berkas Excel.');
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       setCsvText(String(reader.result || ''));
@@ -108,18 +174,50 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
   const handleNextStep = () => {
     setErrorMsg('');
     if (qaStep === 1) {
+      if (mode === 'EDIT') {
+        if (!existingSchedule || existingSchedule.items.length === 0) {
+          setErrorMsg('Belum ada jadwal aktif untuk diedit.');
+          return;
+        }
+        setDraftItems(existingSchedule.items);
+        setDraftWeekDates(existingSchedule.week_dates);
+        setDraftWeeklySeries(existingSchedule.weekly_actual_series || []);
+        setDraftRetentionDate(existingSchedule.retention_date || null);
+        setDraftTotalBudgetRp(existingSchedule.total_budget_rp);
+        setQaStep(2);
+        return;
+      }
+
       if (mode === 'CSV') {
+        if (excelParsedDraft) {
+          setStartDate(excelParsedDraft.start_date);
+          setTotalWeeks(excelParsedDraft.total_weeks);
+          setRetentionDays(excelParsedDraft.retention_days);
+          if (excelParsedDraft.title) setScheduleTitle(excelParsedDraft.title);
+          if (excelParsedDraft.work_name) setWorkName(excelParsedDraft.work_name);
+          if (excelParsedDraft.location) setLocation(excelParsedDraft.location);
+          if (excelParsedDraft.boq_ref) setBoqRef(excelParsedDraft.boq_ref);
+          setDraftItems(excelParsedDraft.items);
+          setDraftWeekDates(excelParsedDraft.week_dates);
+          setDraftWeeklySeries(excelParsedDraft.weekly_actual_series || []);
+          setDraftRetentionDate(excelParsedDraft.retention_date || null);
+          setDraftTotalBudgetRp(excelParsedDraft.total_budget_rp);
+          setQaStep(2);
+          return;
+        }
+
         if (!csvText.trim()) {
           if (existingSchedule && existingSchedule.items.length > 0) {
             // Izinkan lanjut mengedit jadwal aktif tanpa unggah ulang CSV
             setDraftItems(existingSchedule.items);
             setDraftWeekDates(existingSchedule.week_dates);
+            setDraftWeeklySeries(existingSchedule.weekly_actual_series || []);
             setDraftRetentionDate(existingSchedule.retention_date || null);
             setDraftTotalBudgetRp(existingSchedule.total_budget_rp);
             setQaStep(2);
             return;
           }
-          setErrorMsg('Pilih berkas CSV atau tempel isi CSV Time Schedule terlebih dahulu.');
+          setErrorMsg('Pilih berkas Excel (.xlsx) / CSV atau tempel isi CSV Time Schedule terlebih dahulu.');
           return;
         }
         const parsed = parseScheduleCsv(csvText);
@@ -127,24 +225,16 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
           setErrorMsg(parsed.error || 'Format CSV tidak dikenali.');
           return;
         }
-        // Pertahankan realisasi actual_pct sebelumnya jika kode WBS cocok
-        const prevActualMap = new Map(
-          (existingSchedule?.items || []).map((it) => [it.wbs_code.toUpperCase(), it.actual_pct])
-        );
-        const mergedItems = parsed.draft.items.map((it) => ({
-          ...it,
-          actual_pct: prevActualMap.get(it.wbs_code.toUpperCase()) ?? it.actual_pct,
-        }));
         setStartDate(parsed.draft.start_date);
         setTotalWeeks(parsed.draft.total_weeks);
         setRetentionDays(parsed.draft.retention_days);
-        setRevision(parsed.draft.revision || '01');
         if (parsed.draft.title) setScheduleTitle(parsed.draft.title);
         if (parsed.draft.work_name) setWorkName(parsed.draft.work_name);
         if (parsed.draft.location) setLocation(parsed.draft.location);
         if (parsed.draft.boq_ref) setBoqRef(parsed.draft.boq_ref);
-        setDraftItems(mergedItems);
+        setDraftItems(parsed.draft.items);
         setDraftWeekDates(parsed.draft.week_dates);
+        setDraftWeeklySeries(parsed.draft.weekly_actual_series || []);
         setDraftRetentionDate(parsed.draft.retention_date || null);
         setDraftTotalBudgetRp(parsed.draft.total_budget_rp);
         setWarnings(parsed.warnings);
@@ -152,25 +242,19 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
         return;
       }
 
-      // Mode BOQ (AUD-37: Pertahankan realisasi actual_pct lapangan bila kode WBS cocok)
+      // Mode BOQ
       const built = buildScheduleFromBoq(materials, startDate, totalWeeks, retentionDays, {
         workName: workName || projectName,
         location,
         contractorName,
       });
       if (built.items.length === 0) {
-        setErrorMsg('Belum ada item BOQ bernilai anggaran di proyek ini. Gunakan jalur Impor CSV atau lengkapi BOQ dulu.');
+        setErrorMsg('Belum ada item BOQ bernilai anggaran di proyek ini. Gunakan jalur Impor Excel/CSV atau lengkapi BOQ dulu.');
         return;
       }
-      const prevActualMap = new Map(
-        (existingSchedule?.items || []).map((it) => [it.wbs_code.toUpperCase(), it.actual_pct])
-      );
-      const mergedBoqItems = built.items.map((it) => ({
-        ...it,
-        actual_pct: prevActualMap.get(it.wbs_code.toUpperCase()) ?? it.actual_pct,
-      }));
-      setDraftItems(mergedBoqItems);
+      setDraftItems(built.items);
       setDraftWeekDates(built.week_dates);
+      setDraftWeeklySeries([]);
       setDraftRetentionDate(built.retention_date || null);
       setDraftTotalBudgetRp(built.total_budget_rp);
       setWarnings([]);
@@ -253,6 +337,62 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
     );
   };
 
+  const handleCycleProvider = (idx: number) => {
+    const order: ScheduleProviderTag[] = ['KONTRAKTOR', 'CAMPURAN', 'KLIEN'];
+    setDraftItems((prev) =>
+      prev.map((it, i) => {
+        if (i !== idx) return it;
+        const curr = it.provider_responsibility || 'KONTRAKTOR';
+        const next = order[(order.indexOf(curr) + 1) % order.length];
+        return { ...it, provider_responsibility: next };
+      })
+    );
+  };
+
+  const handleShiftAllWeeks = (delta: number) => {
+    setDraftItems((prev) => shiftScheduleWeeks(prev, delta, totalWeeks));
+  };
+
+  const handleNormalizeWeightsTo100 = () => {
+    const sum = draftItems.reduce((s, it) => s + Number(it.weight_pct || 0), 0);
+    if (sum <= 0) return;
+    setDraftItems((prev) =>
+      prev.map((it) => {
+        const nextW = Math.round(((Number(it.weight_pct || 0) / sum) * 100) * 100) / 100;
+        return {
+          ...it,
+          weight_pct: nextW,
+          weekly_weights: distributeItemWeeklyWeights(nextW, it.start_week, it.end_week, totalWeeks),
+        };
+      })
+    );
+  };
+
+  const handleAddBlankRow = () => {
+    const nextCode = `X.${draftItems.length + 1}`;
+    const newRow: ProjectScheduleItem = {
+      id: `manual-${Date.now()}`,
+      wbs_code: nextCode,
+      boq_ref: '',
+      division_code: draftItems[draftItems.length - 1]?.division_code || 'I. PEKERJAAN TAMBAHAN',
+      name: 'Pekerjaan Tambahan Baru',
+      budget_rp: 0,
+      weight_pct: 0,
+      start_week: 1,
+      end_week: Math.min(totalWeeks, 2),
+      weekly_weights: {},
+      actual_pct: 0,
+      daily_status: 'BELUM_MULAI',
+      provider_responsibility: 'KONTRAKTOR',
+    };
+    setDraftItems((prev) => [...prev, newRow]);
+  };
+
+  const handleRemoveRow = (idx: number) => {
+    if (draftItems.length <= 1) return;
+    setDraftItems((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (qaStep < 3) {
@@ -261,21 +401,37 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
     }
     setSaving(true);
     setErrorMsg('');
-    const res = await onSave({
-      title: scheduleTitle.trim() || 'Time Schedule & Kurva "S"',
-      work_name: workName.trim() || projectName || undefined,
-      location: location.trim() || undefined,
-      boq_ref: boqRef.trim() || undefined,
-      contractor_name: contractorName || undefined,
-      revision: revision.trim() || '01',
-      start_date: startDate,
-      total_weeks: totalWeeks,
-      retention_days: retentionDays,
-      retention_date: draftRetentionDate,
-      total_budget_rp: draftTotalBudgetRp,
-      week_dates: draftWeekDates,
-      items: draftItems,
+    const reconciledItems = reconcileScheduleDraftWithExisting(existingSchedule, draftItems, {
+      preserveByBoqRef,
     });
+    const sourceLabel =
+      mode === 'EDIT' ? 'EDIT' : mode === 'BOQ' ? 'BOQ' : excelParsedDraft ? 'EXCEL' : 'CSV';
+    const res = await onSave(
+      {
+        title: scheduleTitle.trim() || 'Time Schedule & Kurva "S"',
+        work_name: workName.trim() || projectName || undefined,
+        location: location.trim() || undefined,
+        boq_ref: boqRef.trim() || undefined,
+        contractor_name: contractorName || undefined,
+        revision: revision.trim() || '01',
+        revision_reason: changeReason.trim() || undefined,
+        start_date: startDate,
+        total_weeks: totalWeeks,
+        retention_days: retentionDays,
+        retention_date: draftRetentionDate,
+        total_budget_rp: draftTotalBudgetRp,
+        week_dates: draftWeekDates,
+        weekly_actual_series:
+          draftWeeklySeries.length > 0
+            ? draftWeeklySeries
+            : existingSchedule?.weekly_actual_series || [],
+        items: reconciledItems,
+      },
+      {
+        changeReason: changeReason.trim() || `Pembaruan jadwal (${sourceLabel}) ke Rev. ${revision.trim() || '01'}`,
+        changeSource: sourceLabel,
+      }
+    );
     setSaving(false);
     if (!res.success) {
       setErrorMsg(res.message);
@@ -355,7 +511,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className={`grid grid-cols-1 gap-4 ${existingSchedule ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                   <button
                     type="button"
                     onClick={() => {
@@ -373,13 +529,40 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                     </div>
                     <div>
                       <div className="text-base font-extrabold text-slate-900 dark:text-white">
-                        Impor Berkas CSV Jadwal
+                        Impor Excel (.xlsx) / CSV
                       </div>
                       <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                        Membaca otomatis sub-divisi, bobot %, sebaran M1–Mn, tanggal mulai, dan masa retensi.
+                        Membaca langsung file Excel IMK / Kurva S atau CSV tanpa konversi manual.
                       </p>
                     </div>
                   </button>
+
+                  {existingSchedule && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('EDIT');
+                        setErrorMsg('');
+                      }}
+                      className={`flex flex-col items-start gap-2.5 rounded-2xl border-2 p-5 text-left transition-all cursor-pointer ${
+                        mode === 'EDIT'
+                          ? 'border-indigo-600 bg-indigo-50/80 shadow-sm dark:border-indigo-400 dark:bg-indigo-950/40'
+                          : 'border-slate-200 hover:border-indigo-300 dark:border-slate-800 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
+                        <Pencil className="h-6 w-6" />
+                      </div>
+                      <div>
+                        <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                          Edit Jadwal Aktif
+                        </div>
+                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                          Geser minggu, ubah sub-pekerjaan, bobot, `boq_ref`, atau tanggungan pihak.
+                        </p>
+                      </div>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -398,7 +581,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                     </div>
                     <div>
                       <div className="text-base font-extrabold text-slate-900 dark:text-white">
-                        Susun Otomatis dari BOQ Proyek
+                        Susun Otomatis dari BOQ
                       </div>
                       <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
                         Menarik sub-divisi &amp; menghitung bobot 100% langsung dari BOQ aktif ({materials.length} pos).
@@ -407,18 +590,24 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                   </button>
                 </div>
 
-                {mode === 'CSV' ? (
+                {mode === 'EDIT' ? (
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 text-sm text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-200">
+                    Jadwal aktif saat ini (<strong>Rev. {existingSchedule?.revision}</strong> ·{' '}
+                    <strong>{existingSchedule?.items.length || 0} sub-pekerjaan</strong> ·{' '}
+                    <strong>{existingSchedule?.total_weeks || 0} minggu</strong>) siap disesuaikan di langkah berikutnya. Versi lama akan otomatis diarsipkan ke Riwayat Revisi.
+                  </div>
+                ) : mode === 'CSV' ? (
                   <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/30">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                        Unggah Berkas CSV Time Schedule
+                        Unggah Berkas Excel (.xlsx / .xls) atau CSV Time Schedule
                       </label>
                       <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700">
                         <Upload className="h-3.5 w-3.5" />
-                        <span>{csvFileName ? 'Ganti Berkas CSV' : 'Pilih Berkas (.csv)'}</span>
+                        <span>{csvFileName ? 'Ganti Berkas' : 'Pilih Excel / CSV'}</span>
                         <input
                           type="file"
-                          accept=".csv,text/csv"
+                          accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                           onChange={handleFileUpload}
                           className="hidden"
                         />
@@ -427,6 +616,7 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                     {csvFileName && (
                       <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                         Berkas dimuat: {csvFileName}
+                        {excelParsedDraft ? ` (${excelParsedDraft.items.length} sub-pekerjaan, ${excelParsedDraft.total_weeks} minggu terdeteksi)` : ''}
                       </div>
                     )}
                     <div>
@@ -597,37 +787,121 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                   </div>
                 </div>
 
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Aksi Cepat:</span>
+                    <button
+                      type="button"
+                      onClick={() => handleShiftAllWeeks(-1)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                    >
+                      ← Majukan 1 Minggu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShiftAllWeeks(1)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                    >
+                      Mundurkan 1 Minggu →
+                    </button>
+                    {Math.abs(totalWeightPct - 100) > 0.05 && (
+                      <button
+                        type="button"
+                        onClick={handleNormalizeWeightsTo100}
+                        className="rounded-xl bg-amber-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer"
+                      >
+                        Normalkan Bobot ({totalWeightPct.toFixed(2)}% → 100%)
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddBlankRow}
+                    className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tambah Sub-Pekerjaan</span>
+                  </button>
+                </div>
+
                 <div className="max-h-80 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800">
                   <table className="w-full text-left text-xs sm:text-sm">
                     <thead className="sticky top-0 z-10 bg-slate-100 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                       <tr>
-                        <th className="px-3.5 py-2.5">Kode &amp; Uraian Paket</th>
-                        <th className="px-2.5 py-2.5 text-right">Bobot</th>
+                        <th className="px-3.5 py-2.5">Kode, Uraian &amp; Ref. BOQ</th>
+                        <th className="px-2.5 py-2.5 text-right">Bobot (%)</th>
                         <th className="px-2.5 py-2.5 text-center">Mulai</th>
                         <th className="px-2.5 py-2.5 text-center">Selesai</th>
-                        <th className="px-3 py-2.5 text-center">Dasar Hitung</th>
+                        <th className="px-3 py-2.5 text-center">Tanggungan</th>
+                        <th className="px-2 py-2.5 text-center">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {draftItems.map((it, idx) => (
                         <tr key={it.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="px-3.5 py-2.5">
+                          <td className="px-3.5 py-2.5 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-xs font-extrabold text-blue-700 dark:text-blue-300">
-                                {it.wbs_code}
-                              </span>
-                              {it.boq_ref && (
-                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                  BOQ: {it.boq_ref}
-                                </span>
-                              )}
+                              <input
+                                type="text"
+                                value={it.wbs_code}
+                                onChange={(e) =>
+                                  setDraftItems((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, wbs_code: e.target.value } : r))
+                                  )
+                                }
+                                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-0.5 font-mono text-xs font-extrabold text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-300"
+                              />
+                              <input
+                                type="text"
+                                value={it.boq_ref || ''}
+                                onChange={(e) =>
+                                  setDraftItems((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, boq_ref: e.target.value } : r))
+                                  )
+                                }
+                                placeholder="Ref BOQ (mis. I.B + IV.B.1)"
+                                className="w-40 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                              />
                             </div>
-                            <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200">
-                              {it.name}
-                            </div>
+                            <input
+                              type="text"
+                              value={it.name}
+                              onChange={(e) =>
+                                setDraftItems((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
+                                )
+                              }
+                              className="w-full rounded-lg border border-transparent bg-transparent px-1 py-0.5 font-semibold text-slate-800 hover:border-slate-300 focus:border-blue-500 focus:bg-white dark:text-slate-200 dark:focus:bg-slate-900"
+                            />
                           </td>
-                          <td className="px-2.5 py-2.5 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
-                            {it.weight_pct.toFixed(2)}%
+                          <td className="px-2.5 py-2.5 text-right">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              max={100}
+                              value={it.weight_pct}
+                              onChange={(e) => {
+                                const nextW = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                                setDraftItems((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? {
+                                          ...r,
+                                          weight_pct: nextW,
+                                          weekly_weights: distributeItemWeeklyWeights(
+                                            nextW,
+                                            r.start_week,
+                                            r.end_week,
+                                            totalWeeks
+                                          ),
+                                        }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            />
                           </td>
                           <td className="px-2 py-2.5 text-center">
                             <select
@@ -658,14 +932,31 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                           <td className="px-3 py-2.5 text-center">
                             <button
                               type="button"
-                              onClick={() => handleToggleTimeBased(idx)}
-                              className={`inline-flex items-center justify-center rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition-all cursor-pointer ${
-                                it.is_time_based
-                                  ? 'border-indigo-600 bg-indigo-50 text-indigo-800 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-indigo-200'
-                                  : 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-200'
+                              onClick={() => handleCycleProvider(idx)}
+                              className={`inline-flex items-center justify-center rounded-xl border-2 px-2.5 py-1 text-[11px] font-extrabold transition-all cursor-pointer ${
+                                it.provider_responsibility === 'KLIEN'
+                                  ? 'border-sky-500 bg-sky-50 text-sky-800 dark:bg-sky-950/40 dark:text-sky-200'
+                                  : it.provider_responsibility === 'CAMPURAN'
+                                  ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+                                  : 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
                               }`}
                             >
-                              {it.is_time_based ? 'Hari Kalender' : 'Fisik & Gudang'}
+                              {it.provider_responsibility === 'KLIEN'
+                                ? 'Klien'
+                                : it.provider_responsibility === 'CAMPURAN'
+                                ? 'Campuran'
+                                : 'Kontraktor'}
+                            </button>
+                          </td>
+                          <td className="px-2 py-2.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRow(idx)}
+                              disabled={draftItems.length <= 1}
+                              title="Hapus sub-pekerjaan"
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
+                            >
+                              <Trash2 className="h-4 w-4" />
                             </button>
                           </td>
                         </tr>
@@ -718,6 +1009,86 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
                     )}
                   </div>
                 </div>
+
+                {existingSchedule && (
+                  <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 dark:border-indigo-800 dark:bg-indigo-950/30">
+                    <div className="flex items-center gap-2 text-sm font-extrabold text-indigo-950 dark:text-indigo-100">
+                      <GitBranch className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                      <span>Pratinjau Efek Domino &amp; Arsip Revisi (Rev. {existingSchedule.revision} → Rev. {revision})</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                      <div className="rounded-xl bg-white/80 p-2.5 dark:bg-slate-900/70">
+                        <div className="text-slate-500">WBS Cocok Langsung</div>
+                        <div className="font-extrabold text-emerald-700 dark:text-emerald-300">
+                          {dominoPreview.exactWbsMatches} pos (progres utuh)
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-white/80 p-2.5 dark:bg-slate-900/70">
+                        <div className="text-slate-500">Cocok via Ref. BOQ</div>
+                        <div className="font-extrabold text-blue-700 dark:text-blue-300">
+                          {dominoPreview.boqRefMatches} pos
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-white/80 p-2.5 dark:bg-slate-900/70">
+                        <div className="text-slate-500">Pos Baru / Dihapus</div>
+                        <div className="font-extrabold text-amber-700 dark:text-amber-300">
+                          +{dominoPreview.newWbsCount} baru · -{dominoPreview.removedWbsCount} lama
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-white/80 p-2.5 dark:bg-slate-900/70">
+                        <div className="text-slate-500">Kunci &amp; Laporan</div>
+                        <div className="font-extrabold text-slate-800 dark:text-slate-200">
+                          {dominoPreview.preservedLockedCount} terkunci · {dominoPreview.affectedDailyReportsCount} laporan
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setPreserveByBoqRef((v) => !v)}
+                      className={`w-full rounded-xl border-2 px-3.5 py-2.5 text-left text-xs font-bold transition-all cursor-pointer ${
+                        preserveByBoqRef
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
+                          : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      {preserveByBoqRef ? '✓ ' : '○ '}Pertahankan progres aktual &amp; kunci atasan otomatis lewat kecocokan Ref. BOQ bila kode WBS berubah
+                    </button>
+
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Alasan Perubahan / Arsip Revisi:
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          'Addendum Waktu / Reschedule',
+                          'Penyelarasan Format Kurva S Klien',
+                          'Penyesuaian Urutan & Bobot Kerja',
+                        ].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setChangeReason(preset)}
+                            className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                              changeReason === preset
+                                ? 'border-indigo-600 bg-indigo-600 text-white'
+                                : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        value={changeReason}
+                        onChange={(e) => setChangeReason(e.target.value)}
+                        placeholder="Tulis alasan revisi jadwal untuk arsip audit..."
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

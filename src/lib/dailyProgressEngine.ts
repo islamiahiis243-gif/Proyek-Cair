@@ -97,6 +97,7 @@ export const OVERALL_STATUS_META: Record<
 };
 
 export const WORK_STATUS_LABEL: Record<DailyWorkStatus, string> = {
+  MULAI: 'Mulai',
   SELESAI: 'Selesai',
   BERJALAN: 'Berjalan',
   TERTUNDA: 'Tertunda',

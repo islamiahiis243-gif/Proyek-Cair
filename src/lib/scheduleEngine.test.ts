@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
 import {
+  applyClerkStatusUpdate,
   buildAutoDailyReportFromSchedule,
   buildScheduleFromBoq,
   buildWbsBoqDrilldown,
@@ -19,7 +21,12 @@ import {
   extractNonBoqVoItems,
   matchBoqItemsToWbs,
   parseScheduleCsv,
+  parseScheduleExcelBuffer,
+  previewScheduleChangeImpact,
   recalculateScheduleWeightsFromBoq,
+  reconcileScheduleDraftWithExisting,
+  shiftScheduleWeeks,
+  upsertWeeklyActualSeries,
   buildWbsScheduleStepTicks,
   stepWbsPctByHalfSchedule,
   getRoleHierarchyRank,
@@ -1460,4 +1467,99 @@ test('Deep Audit Regressions: zero shared-labor cross-contamination, PanelSeT 7.
 
   const clientSvcProg = computeServiceBoqProgressFromSchedule(boqList[boqList.length - 1], sharedSchedule, '2026-11-25', 'PT IMK');
   assert.equal(clientSvcProg.basisLabel, 'Lingkup Langsung PT IMK');
+});
+
+test('Excel IMK parser, Clerk M/x/S/T status updates, shiftScheduleWeeks, and domino reconciliation work end-to-end', () => {
+  // 1) Buat workbook Excel sintetis format IMK (13 Minggu, M-01..M-13, termasuk kode WBS 3.3 ganda)
+  const aoa: unknown[][] = [
+    ['DASHBOARD MONITORING PROGRES'],
+    ['RINGKASAN KURVA-S MINGGUAN & DAMPAK CUACA'],
+    ['2026-11-13', '2026-11-19', 'M-01', 0.035, 0.035, 0],
+    ['2026-11-20', '2026-11-26', 'M-02', 0.08, 0.082, 0.002],
+    ['2026-11-27', '2026-12-03', 'M-03', 0.17, 0.165, -0.005],
+    ['2026-12-04', '2026-12-10', 'M-04', 0.25, 0.2392, -0.0108],
+    ['RINCIAN PROGRES PEKERJAAN'],
+    ['No', 'Uraian Pekerjaan', 'Bobot Kontrak (%)', 'Mulai', 'Selesai', 'Rencana (%)', 'Bobot Rencana (%)', 'Realisasi (%)'],
+    ['I', 'PERSIAPAN', 0.035],
+    ['1.1', 'Mobilisasi Material', 0.035, '2026-11-13', '2026-11-13', 1, 0.035, 1],
+    ['III', 'STRUKTUR ATAS', 0.08],
+    ['3.3', 'Dudukan Kuda-Kuda', 0.02, '2026-11-21', '2026-11-28', 1, 0.02, 1],
+    ['3.3', 'Penutup Atap', 0.06, '2026-12-04', '', 1, 0.06, 0.7],
+    ['TOTAL PROGRES KESELURUHAN PROYEK'],
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  XLSX.utils.book_append_sheet(wb, ws, 'Dashboard');
+  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  const parsed = parseScheduleExcelBuffer(buf);
+  assert.equal(parsed.success, true);
+  assert.ok(parsed.draft);
+  assert.equal(parsed.draft.start_date, '2026-11-13');
+  assert.equal(parsed.draft.items.length, 3);
+  assert.equal(parsed.draft.items[1].wbs_code, '3.3');
+  assert.notEqual(parsed.draft.items[2].wbs_code, '3.3'); // Duplikat dirapikan otomatis
+  assert.equal(parsed.draft.weekly_actual_series?.length, 4);
+  assert.equal(parsed.draft.weekly_actual_series?.[3].actualCumPct, 23.92);
+
+  // 2) Input mudah Klerk (M = Mulai, x = Berjalan, S = Selesai, T = Tertunda) independen dari gudang
+  const baseItem = parsed.draft.items[2];
+  const started = applyClerkStatusUpdate({ ...baseItem, actual_pct: 0, daily_status: 'BELUM_MULAI' }, 'MULAI', '2026-12-04');
+  assert.equal(started.daily_status, 'MULAI');
+  assert.ok(started.actual_pct > 0 && started.actual_pct < 100);
+  assert.equal(started.actual_start_date, '2026-12-04');
+
+  const progressed = applyClerkStatusUpdate(started, 'BERJALAN', '2026-12-05');
+  assert.equal(progressed.daily_status, 'BERJALAN');
+  assert.ok(progressed.actual_pct >= started.actual_pct && progressed.actual_pct <= 95);
+
+  const delayed = applyClerkStatusUpdate(progressed, 'TERTUNDA', '2026-12-06', 'Hujan deras');
+  assert.equal(delayed.daily_status, 'TERTUNDA');
+  assert.equal(delayed.actual_pct, progressed.actual_pct);
+  assert.equal(delayed.delay_reason, 'Hujan deras');
+
+  const finished = applyClerkStatusUpdate(delayed, 'SELESAI', '2026-12-07');
+  assert.equal(finished.daily_status, 'SELESAI');
+  assert.equal(finished.actual_pct, 100);
+  assert.equal(finished.actual_end_date, '2026-12-07');
+
+  // 3) Shift minggu & Domino preview + reconcile mempertahankan kunci & boq_ref
+  const existing: ProjectSchedule = {
+    id: 'sch-prev',
+    project_id: 'prj-1',
+    title: 'Jadwal Lama',
+    revision: '02',
+    start_date: '2026-11-13',
+    total_weeks: 13,
+    retention_days: 30,
+    total_budget_rp: 100_000_000,
+    week_dates: parsed.draft.week_dates,
+    items: [
+      {
+        ...parsed.draft.items[0],
+        boq_ref: 'IV.B.10-11',
+        actual_pct: 100,
+        locked_by_role: 'Spv.',
+        locked_by_rank: 3,
+      },
+    ],
+  };
+
+  const nextItems = shiftScheduleWeeks(
+    [{ ...parsed.draft.items[0], wbs_code: 'NEW.1', boq_ref: 'IV.B.10', actual_pct: 0 }],
+    1,
+    13
+  );
+  assert.equal(nextItems[0].start_week, 2);
+
+  const domino = previewScheduleChangeImpact(existing, nextItems, 100_000_000, [], [], { preserveByBoqRef: true });
+  assert.equal(domino.boqRefMatches, 1);
+  assert.equal(domino.preservedLockedCount, 1);
+
+  const reconciled = reconcileScheduleDraftWithExisting(existing, nextItems, { preserveByBoqRef: true });
+  assert.equal(reconciled[0].actual_pct, 100);
+  assert.equal(reconciled[0].locked_by_role, 'Spv.');
+
+  const seriesUpdated = upsertWeeklyActualSeries(existing, '2026-11-20', 8.2);
+  assert.equal(seriesUpdated.find((s) => s.week === 2)?.actualCumPct, 8.2);
 });

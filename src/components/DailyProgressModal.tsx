@@ -1645,6 +1645,46 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                             </div>
                           </div>
 
+                          {/* Pilihan Cepat Status Lapangan (Mulai / Berjalan / Selesai / Tertunda) */}
+                          {lockInfo.canEdit && (
+                            <div className="mt-3 flex flex-wrap gap-1.5">
+                              {(
+                                [
+                                  { key: 'MULAI', label: 'Mulai (M)', pctHint: Math.max(Number(w.progress_persen || 0), stepGrid.halfStepPct || 5), activeCls: 'bg-sky-600 text-white border-sky-600' },
+                                  { key: 'BERJALAN', label: 'Berjalan (x)', pctHint: Math.min(95, Math.max(Number(w.progress_persen || 0), stepGrid.halfStepPct || 25)), activeCls: 'bg-blue-600 text-white border-blue-600' },
+                                  { key: 'SELESAI', label: 'Selesai (S · 100%)', pctHint: 100, activeCls: 'bg-emerald-600 text-white border-emerald-600' },
+                                  { key: 'TERTUNDA', label: 'Tertunda (T)', pctHint: Number(w.progress_persen || 0), activeCls: 'bg-amber-600 text-white border-amber-600' },
+                                ] as const
+                              ).map((st) => (
+                                <button
+                                  key={st.key}
+                                  type="button"
+                                  onClick={() =>
+                                    setWorkItems((prev) =>
+                                      prev.map((x) =>
+                                        x.id === w.id
+                                          ? {
+                                              ...x,
+                                              status: st.key,
+                                              progress_persen: st.pctHint,
+                                              realisasi_volume: st.pctHint,
+                                            }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className={`rounded-xl border px-3 py-1.5 text-xs font-extrabold transition-all cursor-pointer ${
+                                    w.status === st.key
+                                      ? st.activeCls
+                                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {st.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
                           {/* Deretan Pil Patokan Kolom Plan Schedule + Spasi Setengah */}
                           {lockInfo.canEdit && stepGrid.ticks.length <= 17 && (
                             <div className="mt-3 flex flex-wrap gap-1.5">

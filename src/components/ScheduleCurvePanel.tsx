@@ -3,18 +3,23 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   CloudRain,
   FileSpreadsheet,
+  History,
   Package,
+  Pause,
+  Play,
   RefreshCw,
   Save,
   Scale,
   ShieldAlert,
   Sparkles,
   TrendingUp,
+  Unlock,
   Wallet,
   Lock,
   Minus,
@@ -28,12 +33,16 @@ import type {
   MutasiKas,
   ProjectSchedule,
   ProjectScheduleItem,
+  ProjectScheduleRevision,
   ProjectWeatherLog,
   PurchaseOrder,
+  ScheduleProgressStatus,
+  ScheduleWeeklyActualPoint,
   WarehouseNavigationTarget,
 } from '../types';
 import {
   addDaysToIso,
+  applyClerkStatusUpdate,
   buildWbsBoqDrilldown,
   buildWbsScheduleStepTicks,
   canRoleEditScheduleItem,
@@ -48,6 +57,7 @@ import {
   evaluateProgressMaterialGuardrail,
   evaluateScheduleProgress,
   extractNonBoqVoItems,
+  getRoleHierarchyRank,
   matchBoqItemsToWbs,
   NonBoqVoSummaryItem,
   recalculateScheduleWeightsFromBoq,
@@ -59,6 +69,7 @@ import { ScheduleSetupModal } from './ScheduleSetupModal';
 
 interface ScheduleCurvePanelProps {
   schedule: ProjectSchedule | null;
+  scheduleRevisions?: ProjectScheduleRevision[];
   dailyReports: DailyProgressReport[];
   weatherLogs: ProjectWeatherLog[];
   materials: ItemBarang[];
@@ -68,17 +79,19 @@ interface ScheduleCurvePanelProps {
   isClientViewer: boolean;
   activeRole?: ImpersonateRole;
   canViewFinancials?: boolean;
-  canUpdateProgress: boolean; // Supervisor / PM / Admin (bukan Clerk, bukan Klien)
+  canUpdateProgress: boolean; // Klerk & Atasan dapat input/koreksi progres (Klien tetap read-only)
   canManageSchedule: boolean; // Non-viewer yang bisa impor/atur jadwal
   projectName?: string;
   contractorName?: string;
   clientName?: string;
   onSaveSchedule: (
-    draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>
+    draft: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>,
+    options?: { changeReason?: string; changeSource?: string }
   ) => Promise<{ success: boolean; message: string }>;
   onUpdateWbsProgress: (
     updatedItems: ProjectScheduleItem[],
-    correctionNote?: string
+    correctionNote?: string,
+    options?: { unlockIds?: string[]; updatedWeeklySeries?: ScheduleWeeklyActualPoint[] }
   ) => Promise<{ success: boolean; message: string }>;
   onOpenClientReview?: () => void;
   onPromoteNonBoqToAddendum?: (payload: {
@@ -105,6 +118,7 @@ const formatRupiah = (n: number) =>
 
 export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   schedule,
+  scheduleRevisions = [],
   dailyReports,
   weatherLogs,
   materials,
@@ -146,12 +160,19 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   const [addendumNote, setAddendumNote] = useState('');
   const [addendumAutoSync, setAddendumAutoSync] = useState(true);
   const [submittingAddendum, setSubmittingAddendum] = useState(false);
+  const [revisionsModalOpen, setRevisionsModalOpen] = useState(false);
+  const [confirmSaveProgressOpen, setConfirmSaveProgressOpen] = useState(false);
+  const [progressCorrectionNote, setProgressCorrectionNote] = useState('');
+  const [pendingUnlockIds, setPendingUnlockIds] = useState<string[]>([]);
 
   const todayIso = getLocalDateIso();
+  const actorRank = getRoleHierarchyRank(activeRole);
+  const isHigherSupervisor = actorRank > 1;
 
   useEffect(() => {
     setLocalItems(schedule?.items || []);
     setHasUnsavedChanges(false);
+    setPendingUnlockIds([]);
   }, [schedule]);
 
   const effectiveSchedule = useMemo<ProjectSchedule | null>(() => {
@@ -397,26 +418,45 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     setHasUnsavedChanges(true);
   };
 
-  const handleApplyAllSuggestions = () => {
+  const handleClerkStatusTap = (id: string, status: ScheduleProgressStatus) => {
     setLocalItems((prev) =>
       prev.map((it) => {
-        if (!canRoleEditScheduleItem(activeRole, it).canEdit) return it;
-        const sug = suggestionsById.get(it.id);
-        if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
-        return {
-          ...it,
-          actual_pct: Math.max(Number(it.actual_pct || 0), sug.suggestedPct),
-        };
+        if (it.id !== id) return it;
+        const perm = canRoleEditScheduleItem(activeRole, it);
+        if (!perm.canEdit) {
+          onNotify('err', perm.lockedReason || 'Item dikunci oleh koreksi jabatan yang lebih tinggi.');
+          return it;
+        }
+        return applyClerkStatusUpdate(it, status, todayIso);
       })
     );
     setHasUnsavedChanges(true);
   };
 
+  const handleUnlockItem = (id: string) => {
+    setLocalItems((prev) =>
+      prev.map((it) =>
+        it.id === id ? { ...it, locked_by_rank: undefined, locked_by_role: undefined } : it
+      )
+    );
+    setPendingUnlockIds((prev) => Array.from(new Set([...prev, id])));
+    setHasUnsavedChanges(true);
+  };
+
   const handleSaveProgress = async () => {
     setSavingProgress(true);
-    const res = await onUpdateWbsProgress(localItems);
+    const res = await onUpdateWbsProgress(
+      localItems,
+      progressCorrectionNote.trim() || undefined,
+      pendingUnlockIds.length > 0 ? { unlockIds: pendingUnlockIds } : undefined
+    );
     setSavingProgress(false);
-    if (res.success) setHasUnsavedChanges(false);
+    if (res.success) {
+      setHasUnsavedChanges(false);
+      setConfirmSaveProgressOpen(false);
+      setProgressCorrectionNote('');
+      setPendingUnlockIds([]);
+    }
     onNotify(res.success ? 'ok' : 'err', res.message);
   };
 
@@ -588,24 +628,24 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {canUpdateProgress && (
+          {scheduleRevisions.length > 0 && (
             <button
               type="button"
-              onClick={handleApplyAllSuggestions}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+              onClick={() => setRevisionsModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 cursor-pointer"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Terapkan Saran Sistem</span>
+              <History className="h-3.5 w-3.5" />
+              <span>Riwayat Revisi ({scheduleRevisions.length})</span>
             </button>
           )}
           {canManageSchedule && (
             <button
               type="button"
               onClick={() => setSetupOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>Atur / Impor Ulang</span>
+              <span>Atur / Edit / Impor Ulang</span>
             </button>
           )}
         </div>
@@ -1000,25 +1040,14 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
               Realisasi Resmi
             </span>
             {!isClientViewer && autoLive && (
-              <span className="inline-flex items-center gap-1.5 text-purple-600 dark:text-purple-400">
+              <span
+                title="Referensi perbandingan keluar gudang saja — tidak mengubah progres aktual resmi"
+                className="inline-flex items-center gap-1.5 text-purple-600 dark:text-purple-400"
+              >
                 <span className="h-0.5 w-4 border-t-2 border-dashed border-purple-500" />
-                Pantauan Gudang ({autoLive.autoLiveCumPct.toFixed(1)}%)
+                Info Gudang ({autoLive.autoLiveCumPct.toFixed(1)}%)
               </span>
             )}
-            {!isClientViewer &&
-              canUpdateProgress &&
-              autoLive &&
-              autoLive.autoLiveCumPct - evaluation.actualCumPct >= 0.5 && (
-                <button
-                  type="button"
-                  disabled={savingProgress}
-                  onClick={handleConfirmAutoLiveToOfficial}
-                  className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-purple-700 disabled:opacity-50"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  <span>Terapkan Pantauan Gudang ke Resmi</span>
-                </button>
-              )}
           </div>
         </div>
 
@@ -1858,25 +1887,29 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                             </button>
                           )}
                         </div>
-                        <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">{it.name}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900 dark:text-white">{it.name}</span>
+                          {it.provider_responsibility && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                it.provider_responsibility === 'KLIEN'
+                                  ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300'
+                                  : it.provider_responsibility === 'CAMPURAN'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              }`}
+                            >
+                              {it.provider_responsibility === 'KLIEN'
+                                ? 'Klien IMK'
+                                : it.provider_responsibility === 'CAMPURAN'
+                                ? 'Campuran'
+                                : 'Kontraktor'}
+                            </span>
+                          )}
+                        </div>
                         {sug && (
                           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                            <span>{sug.explanation}</span>
-                            {canUpdateProgress &&
-                              sug.basis !== 'BELUM_ADA_DATA' &&
-                              sug.basis !== 'GUDANG_MASUK' &&
-                              Math.abs((it.actual_pct || 0) - sug.suggestedPct) >= 0.5 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleChangeActual(it.id, sug.suggestedPct);
-                                  }}
-                                  className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-bold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300"
-                                >
-                                  Pakai {sug.suggestedPct}%
-                                </button>
-                              )}
+                            <span>Info Gudang/Kalender: {sug.explanation}</span>
                           </div>
                         )}
                         {/* Smart-Warning Keselarasan Fisik vs Material BOQ (Non-blocking) */}
@@ -1979,49 +2012,91 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                           const rowPerm = canRoleEditScheduleItem(activeRole, it);
                           const stepGrid = buildWbsScheduleStepTicks(it);
                           if (canUpdateProgress && rowPerm.canEdit) {
+                            const activeStatus =
+                              it.daily_status ||
+                              (it.actual_pct >= 99.9 ? 'SELESAI' : it.actual_pct > 0 ? 'BERJALAN' : 'BELUM_MULAI');
                             return (
-                              <div className="flex flex-col items-end gap-1">
-                                <div className="flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    title={`Turun ½ kolom jadwal (-${stepGrid.halfStepPct}%)`}
-                                    onClick={() =>
-                                      handleChangeActual(
-                                        it.id,
-                                        stepWbsPctByHalfSchedule(it, it.actual_pct || 0, -1)
-                                      )
-                                    }
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                                  >
-                                    <Minus className="h-3.5 w-3.5" />
-                                  </button>
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={100}
-                                    step={stepGrid.halfStepPct}
-                                    value={it.actual_pct || 0}
-                                    onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
-                                    className="w-18 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                                  />
-                                  <button
-                                    type="button"
-                                    title={`Naik ½ kolom jadwal (+${stepGrid.halfStepPct}%)`}
-                                    onClick={() =>
-                                      handleChangeActual(
-                                        it.id,
-                                        stepWbsPctByHalfSchedule(it, it.actual_pct || 0, 1)
-                                      )
-                                    }
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 cursor-pointer"
-                                  >
-                                    <Plus className="h-3.5 w-3.5" />
-                                  </button>
+                              <div className="flex flex-col items-end gap-1.5">
+                                {/* 4 Tombol Toggle Mudah Klerk (M / x / S / T) — Independen dari Mutasi Barang */}
+                                <div className="flex flex-wrap justify-end gap-1">
+                                  {(
+                                    [
+                                      { key: 'MULAI', label: 'Mulai', activeCls: 'bg-sky-600 text-white border-sky-600' },
+                                      { key: 'BERJALAN', label: 'Berjalan', activeCls: 'bg-blue-600 text-white border-blue-600' },
+                                      { key: 'SELESAI', label: 'Selesai', activeCls: 'bg-emerald-600 text-white border-emerald-600' },
+                                      { key: 'TERTUNDA', label: 'Tertunda', activeCls: 'bg-amber-600 text-white border-amber-600' },
+                                    ] as const
+                                  ).map((btn) => (
+                                    <button
+                                      key={btn.key}
+                                      type="button"
+                                      onClick={() => handleClerkStatusTap(it.id, btn.key)}
+                                      className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition-all cursor-pointer ${
+                                        activeStatus === btn.key
+                                          ? btn.activeCls
+                                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {btn.label}
+                                    </button>
+                                  ))}
                                 </div>
+
+                                {isHigherSupervisor ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      title={`Turun ½ kolom jadwal (-${stepGrid.halfStepPct}%)`}
+                                      onClick={() =>
+                                        handleChangeActual(
+                                          it.id,
+                                          stepWbsPctByHalfSchedule(it, it.actual_pct || 0, -1)
+                                        )
+                                      }
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                                    >
+                                      <Minus className="h-3 w-3" />
+                                    </button>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      step={stepGrid.halfStepPct}
+                                      value={it.actual_pct || 0}
+                                      onChange={(e) => handleChangeActual(it.id, Number(e.target.value))}
+                                      className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                                    />
+                                    <button
+                                      type="button"
+                                      title={`Naik ½ kolom jadwal (+${stepGrid.halfStepPct}%)`}
+                                      onClick={() =>
+                                        handleChangeActual(
+                                          it.id,
+                                          stepWbsPctByHalfSchedule(it, it.actual_pct || 0, 1)
+                                        )
+                                      }
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 cursor-pointer"
+                                    >
+                                      <Plus className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                                    {(it.actual_pct || 0).toFixed(1)}%
+                                  </div>
+                                )}
+
                                 <div className="flex items-center gap-1.5 text-[10px]">
-                                  <span className="text-slate-400">
-                                    ±{stepGrid.halfStepPct}% ({stepGrid.spanWeeks} kol)
-                                  </span>
+                                  {it.locked_by_role && isHigherSupervisor && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUnlockItem(it.id)}
+                                      className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.5 font-bold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 cursor-pointer"
+                                    >
+                                      <Unlock className="h-2.5 w-2.5" />
+                                      <span>Buka Kunci</span>
+                                    </button>
+                                  )}
                                   <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                                     Bobot: {weightedContrib.toFixed(2)}%
                                   </span>
@@ -2357,7 +2432,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             <button
               type="button"
               disabled={savingProgress}
-              onClick={handleSaveProgress}
+              onClick={() => setConfirmSaveProgressOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
             >
               <Save className="h-4 w-4" />
@@ -2367,16 +2442,119 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
         </div>
       )}
 
+      {/* Modal Konfirmasi Simpan Progres Aktual */}
+      {confirmSaveProgressOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <h4 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              Simpan Perubahan Progres Aktual Kurva &ldquo;S&rdquo;?
+            </h4>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Total realisasi proyek akan diperbarui menjadi{' '}
+              <strong className="text-emerald-700 dark:text-emerald-300">
+                {evaluation.actualCumPct.toFixed(2)}%
+              </strong>{' '}
+              dan tercatat di seri mingguan Kurva &ldquo;S&rdquo;.
+            </p>
+            <div>
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                Catatan / Alasan Koreksi (Opsional):
+              </label>
+              <input
+                type="text"
+                value={progressCorrectionNote}
+                onChange={(e) => setProgressCorrectionNote(e.target.value)}
+                placeholder="Mis. Opname lapangan sore ini / konfirmasi pengawas..."
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={savingProgress}
+                onClick={() => setConfirmSaveProgressOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={savingProgress}
+                onClick={handleSaveProgress}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                <span>{savingProgress ? 'Menyimpan...' : 'Ya, Simpan Progres'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Riwayat Revisi Jadwal */}
+      {revisionsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <History className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+                <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Arsip Riwayat Revisi Jadwal ({scheduleRevisions.length})
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRevisionsModalOpen(false)}
+                className="rounded-xl px-3 py-1.5 text-xs font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {scheduleRevisions.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-lg bg-indigo-100 px-2 py-0.5 text-xs font-extrabold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                        Rev. {rev.revision}
+                      </span>
+                      <span className="rounded-lg bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                        {rev.change_source}
+                      </span>
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        {rev.total_weeks} Minggu · Mulai {rev.start_date}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-500">
+                      {new Date(rev.created_at).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-300">{rev.change_reason}</p>
+                  <div className="text-[11px] text-slate-500">
+                    Diarsipkan oleh: {rev.created_by_name || 'Sistem'} ·{' '}
+                    {Array.isArray(rev.snapshot?.items) ? rev.snapshot.items.length : 0} sub-pekerjaan
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       <ScheduleSetupModal
         isOpen={setupOpen}
         onClose={() => setSetupOpen(false)}
         existingSchedule={schedule}
         materials={materials}
+        dailyReports={dailyReports}
         projectName={projectName}
         contractorName={contractorName}
         activeRole={activeRole}
-        onSave={async (draft) => {
-          const res = await onSaveSchedule(draft);
+        onSave={async (draft, options) => {
+          const res = await onSaveSchedule(draft, options);
           onNotify(res.success ? 'ok' : 'err', res.message);
           return res;
         }}

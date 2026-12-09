@@ -4,6 +4,7 @@
 // Laporan Progres Harian, & Catatan Hujan.
 // ============================================================================
 
+import * as XLSX from 'xlsx';
 import type {
   DailyProgressReport,
   DailyWbsProgressSnapshot,
@@ -18,6 +19,8 @@ import type {
   ProjectScheduleWeek,
   ProjectWeatherLog,
   PurchaseOrder,
+  ScheduleProgressStatus,
+  ScheduleWeeklyActualPoint,
 } from '../types';
 import { isCashRowExcluded } from './cashflowEngine';
 import { extractLocalDateFromIso, getLocalDateIso } from './dailyProgressEngine';
@@ -1358,6 +1361,13 @@ export function evaluateScheduleProgress(
     .sort((a, b) => a.report_date.localeCompare(b.report_date));
 
   let lastKnownActual: number | null = null;
+  const recordedSeriesMap = new Map<number, number>();
+  for (const pt of schedule.weekly_actual_series || []) {
+    if (typeof pt.actualCumPct === 'number' && Number.isFinite(pt.actualCumPct)) {
+      recordedSeriesMap.set(Number(pt.week), round2(pt.actualCumPct));
+    }
+  }
+
   const curvePoints: ScheduleCurvePoint[] = weekDates.map((w, idx) => {
     const weekEnd = addDaysToIso(w.date, 6);
     const reportsInOrBeforeWeek = validReports.filter(
@@ -1365,14 +1375,17 @@ export function evaluateScheduleProgress(
     );
     let actualPoint: number | null = null;
 
-    if (reportsInOrBeforeWeek.length > 0) {
+    if (recordedSeriesMap.has(w.week)) {
+      actualPoint = recordedSeriesMap.get(w.week) ?? null;
+      if (actualPoint !== null) lastKnownActual = actualPoint;
+    } else if (reportsInOrBeforeWeek.length > 0) {
       actualPoint = round2(
         Number(reportsInOrBeforeWeek[reportsInOrBeforeWeek.length - 1].actual_cum_pct)
       );
       lastKnownActual = actualPoint;
     }
 
-    // Pada minggu aktif saat ini (atau terakhir), gunakan realisasi live terkini
+    // Pada minggu aktif saat ini (atau terakhir), gunakan realisasi live terkini jika belum ada snapshot minggu tersebut atau jika live lebih baru
     if (currentWeek > 0 && w.week === currentWeek) {
       actualPoint = actualCumPct;
       lastKnownActual = actualCumPct;
@@ -3327,4 +3340,499 @@ export function evaluateClientSuppliedReadiness(
     overallReadinessPct,
     groups,
   };
+}
+
+// ============================================================================
+// PARSER EXCEL (.xlsx/.xls), UPDATE STATUS KLERK (M/x/S), & PREVIEW DOMINO
+// ============================================================================
+
+function parseImkFlexibleNumber(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  const str = String(raw || '').trim();
+  if (!str || str === '-' || str === '#DIV/0!' || str === '#VALUE!') return 0;
+  const isPct = str.includes('%');
+  let cleaned = str.replace(/[%Rp\s]/gi, '');
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+  } else if (cleaned.includes(',')) {
+    const parts = cleaned.split(',');
+    cleaned = parts.length === 2 && parts[1].length <= 4 ? cleaned.replace(',', '.') : cleaned.replace(/,/g, '');
+  }
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return 0;
+  return isPct ? num : num;
+}
+
+function parseImkFractionToPct(raw: unknown): number {
+  const str = String(raw || '').trim();
+  const hasPct = str.includes('%');
+  const val = parseImkFlexibleNumber(raw);
+  if (hasPct) return round4(val);
+  // Format Excel IMK menyimpan persentase dalam desimal 0..1 (mis. 0.035 = 3.5%, 1 = 100%)
+  if (val > 0 && val <= 1.0001) return round4(val * 100);
+  return round4(val);
+}
+
+/**
+ * Mengurai file Excel (.xlsx / .xls) baik format standar Kurva S maupun format IMK_Format_Laporan Progres.
+ */
+export function parseScheduleExcelBuffer(buffer: ArrayBuffer): ParsedScheduleCsvResult {
+  try {
+    const wb = XLSX.read(buffer, { type: 'array', cellDates: false });
+    if (!wb.SheetNames || wb.SheetNames.length === 0) {
+      return { success: false, warnings: [], error: 'File Excel tidak memiliki lembar kerja (sheet).' };
+    }
+
+    // 1. Cek apakah ada sheet standar Kurva S yang langsung cocok dengan parseScheduleCsv
+    for (const sheetName of wb.SheetNames) {
+      const sheet = wb.Sheets[sheetName];
+      const csv = XLSX.utils.sheet_to_csv(sheet);
+      const tryStd = parseScheduleCsv(csv);
+      if (tryStd.success && tryStd.draft && tryStd.draft.items.length > 0) {
+        return tryStd;
+      }
+    }
+
+    // 2. Cek format IMK Multi-Section (RINGKASAN KURVA-S MINGGUAN + RINCIAN PROGRES PEKERJAAN)
+    const allRows: string[][] = [];
+    for (const sheetName of wb.SheetNames) {
+      const sheet = wb.Sheets[sheetName];
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' });
+      for (const r of rows) {
+        allRows.push((r || []).map((c) => String(c ?? '').trim()));
+      }
+    }
+
+    const warnings: string[] = [];
+    let startDate = getLocalDateIso();
+    const weeklySeries: ScheduleWeeklyActualPoint[] = [];
+    let inWeeklySummary = false;
+
+    for (const row of allRows) {
+      const joined = row.join(' ').toUpperCase();
+      if (joined.includes('RINGKASAN KURVA-S MINGGUAN')) {
+        inWeeklySummary = true;
+        continue;
+      }
+      if (inWeeklySummary) {
+        if (joined.includes('PERBANDINGAN PROGRES') || joined.includes('RINCIAN PROGRES')) {
+          inWeeklySummary = false;
+          continue;
+        }
+        const mCellIdx = row.findIndex((c) => /^M-?\d{1,2}$/i.test(c.trim()));
+        if (mCellIdx >= 0) {
+          const wkNum = Number(row[mCellIdx].replace(/[^0-9]/g, ''));
+          if (wkNum === 1 && /^\d{4}-\d{2}-\d{2}/.test(row[0] || '')) {
+            startDate = row[0].slice(0, 10);
+          }
+          const plannedPct = parseImkFractionToPct(row[mCellIdx + 1]);
+          const rawAct = row[mCellIdx + 2];
+          const actualPct =
+            rawAct && rawAct !== '-' && !Number.isNaN(Number(parseImkFlexibleNumber(rawAct)))
+              ? round2(parseImkFractionToPct(rawAct))
+              : null;
+          weeklySeries.push({
+            week: wkNum,
+            label: `M-${String(wkNum).padStart(2, '0')}`,
+            plannedCumPct: round2(plannedPct),
+            actualCumPct: actualPct,
+          });
+        }
+      }
+    }
+
+    // Parse RINCIAN PROGRES PEKERJAAN
+    const items: ProjectScheduleItem[] = [];
+    let inDetail = false;
+    let currentDivision = 'I. PEKERJAAN UTAMA';
+    const seenWbsCodes = new Set<string>();
+    const totalWeeks = Math.max(1, weeklySeries.length || 13);
+
+    for (const row of allRows) {
+      const joined = row.join(' ').toUpperCase();
+      if (joined.includes('RINCIAN PROGRES PEKERJAAN')) {
+        inDetail = true;
+        continue;
+      }
+      if (!inDetail) continue;
+      if (joined.includes('TOTAL PROGRES KESELURUHAN') || joined.includes('LOG MONITORING KENDALA CUACA')) {
+        break;
+      }
+      const noColIdx = row.findIndex((c) => /^(?:[IVX]+|\d+\.\d+)$/i.test(c.trim()));
+      if (noColIdx < 0) continue;
+      const code = row[noColIdx].trim();
+      const name = (row[noColIdx + 1] || '').trim();
+      if (!name || /uraian pekerjaan/i.test(name)) continue;
+
+      if (/^[IVX]+$/i.test(code)) {
+        currentDivision = `${code.toUpperCase()}. ${name}`;
+        continue;
+      }
+
+      // Sub-pekerjaan (e.g. 1.1, 2.1, 3.3)
+      let uniqueCode = code;
+      if (seenWbsCodes.has(uniqueCode.toUpperCase())) {
+        const prefix = uniqueCode.split('.')[0];
+        let subIdx = 1;
+        while (seenWbsCodes.has(`${prefix}.${subIdx}`.toUpperCase())) subIdx += 1;
+        uniqueCode = `${prefix}.${subIdx}`;
+        warnings.push(`Kode WBS ganda "${code}" pada "${name}" dirapikan otomatis menjadi "${uniqueCode}".`);
+      }
+      seenWbsCodes.add(uniqueCode.toUpperCase());
+
+      // Cari kolom angka bobot (antara col+2 .. col+5 tergantung ada tidaknya kolom BOQ)
+      let weightPct = 0;
+      let actualPct = 0;
+      for (let c = noColIdx + 2; c < Math.min(row.length, noColIdx + 8); c += 1) {
+        const val = row[c];
+        if (!val) continue;
+        const parsed = parseImkFractionToPct(val);
+        if (weightPct === 0 && parsed > 0 && parsed <= 100 && !/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          weightPct = parsed;
+          // Cek kolom Realisasi (%) biasanya beberapa kolom setelah bobot
+          const realCandidate = row[c + 5] || row[c + 4] || '';
+          if (realCandidate && !/^\d{4}-\d{2}-\d{2}$/.test(realCandidate)) {
+            actualPct = Math.max(0, Math.min(100, round2(parseImkFractionToPct(realCandidate))));
+          }
+          break;
+        }
+      }
+
+      const startWk = Math.min(totalWeeks, Math.max(1, Math.ceil((Number(code.split('.')[0]) || 1) * (totalWeeks / 7))));
+      const endWk = Math.min(totalWeeks, startWk + 1);
+
+      items.push({
+        id: `xl-${uniqueCode}-${items.length + 1}`,
+        wbs_code: uniqueCode,
+        division_code: currentDivision,
+        name,
+        budget_rp: 0,
+        weight_pct: round4(weightPct),
+        start_week: startWk,
+        end_week: endWk,
+        weekly_weights: distributeItemWeeklyWeights(weightPct, startWk, endWk, totalWeeks),
+        actual_pct: actualPct,
+        daily_status: actualPct >= 99.9 ? 'SELESAI' : actualPct > 0 ? 'BERJALAN' : 'BELUM_MULAI',
+      });
+    }
+
+    if (items.length === 0) {
+      return {
+        success: false,
+        warnings,
+        error: 'Format Excel tidak dikenali. Gunakan template CSV/Excel Kurva S atau format IMK Progres.',
+      };
+    }
+
+    const weekDates: ProjectScheduleWeek[] = Array.from({ length: totalWeeks }, (_, i) => ({
+      week: i + 1,
+      label: `M${i + 1}`,
+      date: addDaysToIso(startDate, i * 7),
+    }));
+
+    return {
+      success: true,
+      warnings,
+      draft: {
+        title: 'Time Schedule & Kurva "S" (Impor Excel)',
+        revision: '01',
+        start_date: startDate,
+        total_weeks: totalWeeks,
+        retention_days: 30,
+        retention_date: addDaysToIso(addDaysToIso(weekDates[weekDates.length - 1].date, 7), 30),
+        total_budget_rp: 0,
+        week_dates: weekDates,
+        weekly_actual_series: weeklySeries,
+        items,
+      },
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      warnings: [],
+      error: err?.message || 'Gagal membaca file Excel (.xlsx).',
+    };
+  }
+}
+
+/**
+ * Memperbarui atau menyisipkan titik realisasi kumulatif mingguan pada minggu aktif.
+ */
+export function upsertWeeklyActualSeries(
+  schedule: Pick<ProjectSchedule, 'start_date' | 'total_weeks' | 'week_dates' | 'weekly_actual_series'>,
+  activeDateIso: string,
+  newActualCumPct: number
+): ScheduleWeeklyActualPoint[] {
+  const totalWeeks = Math.max(1, schedule.total_weeks || schedule.week_dates.length || 12);
+  const weekDates =
+    schedule.week_dates.length > 0
+      ? schedule.week_dates
+      : Array.from({ length: totalWeeks }, (_, i) => ({
+          week: i + 1,
+          label: `M${i + 1}`,
+          date: addDaysToIso(schedule.start_date, i * 7),
+        }));
+  const startDate = weekDates[0]?.date || schedule.start_date;
+  const elapsedDays = Math.max(0, diffDaysIso(startDate, activeDateIso));
+  const activeWeek = Math.min(totalWeeks, Math.max(1, Math.floor(elapsedDays / 7) + 1));
+
+  const existingMap = new Map<number, ScheduleWeeklyActualPoint>();
+  for (const pt of schedule.weekly_actual_series || []) {
+    existingMap.set(Number(pt.week), { ...pt });
+  }
+
+  return weekDates.map((w) => {
+    const prev = existingMap.get(w.week);
+    if (w.week === activeWeek) {
+      return {
+        week: w.week,
+        label: prev?.label || `M-${String(w.week).padStart(2, '0')}`,
+        plannedCumPct: prev?.plannedCumPct ?? null,
+        actualCumPct: round2(Math.max(0, Math.min(100, newActualCumPct))),
+      };
+    }
+    return (
+      prev || {
+        week: w.week,
+        label: `M-${String(w.week).padStart(2, '0')}`,
+        plannedCumPct: null,
+        actualCumPct: null,
+      }
+    );
+  });
+}
+
+/**
+ * Mekanisme input mudah untuk Klerk (M = Mulai, x = Berjalan, S = Selesai, T = Tertunda).
+ * 100% independen dari Mutasi Barang gudang.
+ */
+export function applyClerkStatusUpdate(
+  item: ProjectScheduleItem,
+  status: ScheduleProgressStatus,
+  dateIso: string = getLocalDateIso(),
+  delayReason?: string
+): ProjectScheduleItem {
+  const durationWeeks = Math.max(1, Number(item.end_week || 1) - Number(item.start_week || 1) + 1);
+  const dailyStepPct = round2(100 / (durationWeeks * 7));
+  const prevPct = Math.max(0, Math.min(100, Number(item.actual_pct || 0)));
+
+  if (status === 'SELESAI') {
+    return {
+      ...item,
+      daily_status: 'SELESAI',
+      actual_pct: 100,
+      actual_start_date: item.actual_start_date || dateIso,
+      actual_end_date: dateIso,
+      delay_reason: null,
+    };
+  }
+
+  if (status === 'MULAI') {
+    const nextPct = prevPct > 0 ? prevPct : Math.min(95, Math.max(dailyStepPct, 5));
+    return {
+      ...item,
+      daily_status: 'MULAI',
+      actual_pct: round2(nextPct),
+      actual_start_date: item.actual_start_date || dateIso,
+      actual_end_date: null,
+      delay_reason: null,
+    };
+  }
+
+  if (status === 'BERJALAN') {
+    const nextPct = Math.min(95, round2(prevPct + dailyStepPct));
+    return {
+      ...item,
+      daily_status: 'BERJALAN',
+      actual_pct: Math.max(prevPct, nextPct),
+      actual_start_date: item.actual_start_date || dateIso,
+      actual_end_date: null,
+      delay_reason: null,
+    };
+  }
+
+  if (status === 'TERTUNDA') {
+    return {
+      ...item,
+      daily_status: 'TERTUNDA',
+      delay_reason: delayReason?.trim() || item.delay_reason || 'Kendala lapangan / cuaca',
+    };
+  }
+
+  return {
+    ...item,
+    daily_status: 'BELUM_MULAI',
+    actual_pct: 0,
+    actual_start_date: null,
+    actual_end_date: null,
+    delay_reason: null,
+  };
+}
+
+/**
+ * Menggeser minggu pelaksanaan seluruh sub-pekerjaan secara serentak (+N / -N minggu).
+ */
+export function shiftScheduleWeeks(
+  items: ProjectScheduleItem[],
+  deltaWeeks: number,
+  totalWeeks: number
+): ProjectScheduleItem[] {
+  const safeTotal = Math.max(1, totalWeeks);
+  return items.map((it) => {
+    const span = Math.max(0, it.end_week - it.start_week);
+    const nextStart = Math.max(1, Math.min(safeTotal, it.start_week + deltaWeeks));
+    const nextEnd = Math.max(nextStart, Math.min(safeTotal, nextStart + span));
+    return {
+      ...it,
+      start_week: nextStart,
+      end_week: nextEnd,
+      weekly_weights: distributeItemWeeklyWeights(it.weight_pct, nextStart, nextEnd, safeTotal),
+    };
+  });
+}
+
+export interface ScheduleDominoImpactPreview {
+  exactWbsMatches: number;
+  boqRefMatches: number;
+  newWbsCount: number;
+  removedWbsCount: number;
+  preservedLockedCount: number;
+  preservedClientReviewCount: number;
+  affectedDailyReportsCount: number;
+  totalBudgetDiffRp: number;
+}
+
+/**
+ * Menghitung dampak domino sebelum menyimpan perubahan / penggantian jadwal induk.
+ */
+export function previewScheduleChangeImpact(
+  existingSchedule: ProjectSchedule | null,
+  nextItems: ProjectScheduleItem[],
+  nextTotalBudgetRp: number,
+  dailyReports: DailyProgressReport[],
+  materials: ItemBarang[],
+  options: { preserveByBoqRef: boolean }
+): ScheduleDominoImpactPreview {
+  if (!existingSchedule) {
+    const boqTotal = materials.reduce(
+      (s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)),
+      0
+    );
+    return {
+      exactWbsMatches: 0,
+      boqRefMatches: 0,
+      newWbsCount: nextItems.length,
+      removedWbsCount: 0,
+      preservedLockedCount: 0,
+      preservedClientReviewCount: 0,
+      affectedDailyReportsCount: 0,
+      totalBudgetDiffRp: round2(nextTotalBudgetRp - boqTotal),
+    };
+  }
+
+  const prevByCode = new Map(existingSchedule.items.map((it) => [it.wbs_code.trim().toUpperCase(), it]));
+  const nextCodes = new Set(nextItems.map((it) => it.wbs_code.trim().toUpperCase()));
+
+  let exactWbsMatches = 0;
+  let boqRefMatches = 0;
+  let newWbsCount = 0;
+  let preservedLockedCount = 0;
+  let preservedClientReviewCount = 0;
+
+  for (const nextIt of nextItems) {
+    const exact = prevByCode.get(nextIt.wbs_code.trim().toUpperCase());
+    if (exact) {
+      exactWbsMatches += 1;
+      if (Number(exact.locked_by_rank || 0) > 1) preservedLockedCount += 1;
+      if (exact.client_review_status) preservedClientReviewCount += 1;
+      continue;
+    }
+
+    if (options.preserveByBoqRef && nextIt.boq_ref) {
+      const nextTokens = new Set(normalizeWbsTokens(nextIt.boq_ref));
+      const matchedPrev = existingSchedule.items.find((prevIt) => {
+        if (!prevIt.boq_ref) return false;
+        return normalizeWbsTokens(prevIt.boq_ref).some((t) => nextTokens.has(t));
+      });
+      if (matchedPrev) {
+        boqRefMatches += 1;
+        if (Number(matchedPrev.locked_by_rank || 0) > 1) preservedLockedCount += 1;
+        if (matchedPrev.client_review_status) preservedClientReviewCount += 1;
+        continue;
+      }
+    }
+    newWbsCount += 1;
+  }
+
+  const removedCodes = new Set<string>();
+  for (const prevIt of existingSchedule.items) {
+    if (!nextCodes.has(prevIt.wbs_code.trim().toUpperCase())) {
+      removedCodes.add(prevIt.wbs_code.trim().toUpperCase());
+    }
+  }
+
+  const affectedDailyReportsCount = dailyReports.filter(
+    (r) =>
+      !r.is_batal &&
+      (r.work_items || []).some((wi) => wi.kode_boq && removedCodes.has(wi.kode_boq.trim().toUpperCase()))
+  ).length;
+
+  const boqTotal = materials.reduce(
+    (s, m) => s + Math.max(0, Number(m.qty_boq || 0)) * Math.max(0, Number(m.harga_satuan || 0)),
+    0
+  );
+  return {
+    exactWbsMatches,
+    boqRefMatches,
+    newWbsCount,
+    removedWbsCount: removedCodes.size,
+    preservedLockedCount,
+    preservedClientReviewCount,
+    affectedDailyReportsCount,
+    totalBudgetDiffRp: round2((nextTotalBudgetRp || existingSchedule.total_budget_rp) - boqTotal),
+  };
+}
+
+/**
+ * Mempertahankan progres aktual, status harian, kunci jabatan atasan, dan review klien saat ganti/update jadwal.
+ */
+export function reconcileScheduleDraftWithExisting(
+  existingSchedule: ProjectSchedule | null,
+  nextItems: ProjectScheduleItem[],
+  options: { preserveByBoqRef: boolean }
+): ProjectScheduleItem[] {
+  if (!existingSchedule) return nextItems;
+  const prevByCode = new Map(existingSchedule.items.map((it) => [it.wbs_code.trim().toUpperCase(), it]));
+
+  return nextItems.map((it) => {
+    let matched = prevByCode.get(it.wbs_code.trim().toUpperCase());
+    if (!matched && options.preserveByBoqRef && it.boq_ref) {
+      const nextTokens = new Set(normalizeWbsTokens(it.boq_ref));
+      matched = existingSchedule.items.find(
+        (prevIt) => prevIt.boq_ref && normalizeWbsTokens(prevIt.boq_ref).some((t) => nextTokens.has(t))
+      );
+    }
+    if (!matched) return it;
+
+    return {
+      ...it,
+      actual_pct: Math.max(Number(it.actual_pct || 0), Number(matched.actual_pct || 0)),
+      daily_status: matched.daily_status ?? it.daily_status,
+      actual_start_date: matched.actual_start_date ?? it.actual_start_date,
+      actual_end_date: matched.actual_end_date ?? it.actual_end_date,
+      delay_reason: matched.delay_reason ?? it.delay_reason,
+      provider_responsibility: it.provider_responsibility ?? matched.provider_responsibility,
+      actual_updated_at: matched.actual_updated_at,
+      actual_updated_by: matched.actual_updated_by,
+      locked_by_role: matched.locked_by_role,
+      locked_by_rank: matched.locked_by_rank,
+      correction_note: matched.correction_note,
+      client_estimate_pct: matched.client_estimate_pct ?? null,
+      client_reviewed_actual_pct: matched.client_reviewed_actual_pct ?? null,
+      client_review_status: matched.client_review_status ?? null,
+      client_estimate_note: matched.client_estimate_note ?? null,
+      client_estimated_by: matched.client_estimated_by ?? null,
+      client_estimated_at: matched.client_estimated_at ?? null,
+    };
+  });
 }

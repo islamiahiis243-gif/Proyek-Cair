@@ -432,7 +432,7 @@ export interface ProjectReceiptAlbumItem {
 // ============================================================================
 
 export type DailyOverallStatus = 'LANCAR' | 'ADA_HAMBATAN' | 'KRITIS';
-export type DailyWorkStatus = 'SELESAI' | 'BERJALAN' | 'TERTUNDA';
+export type DailyWorkStatus = 'MULAI' | 'SELESAI' | 'BERJALAN' | 'TERTUNDA';
 export type DailyEquipmentStatus = 'BEROPERASI' | 'STANDBY' | 'RUSAK';
 export type DailyHseStatus = 'NIHIL_KECELAKAAN' | 'NEAR_MISS' | 'INSIDEN';
 export type DailyWeatherCondition = 'CERAH' | 'BERAWAN' | 'HUJAN_RINGAN' | 'HUJAN_DERAS' | 'ANGIN_KENCANG';
@@ -587,6 +587,16 @@ export interface ProjectScheduleWeek {
   date: string; // YYYY-MM-DD (tanggal awal/patokan minggu)
 }
 
+export type ScheduleProgressStatus = 'BELUM_MULAI' | 'MULAI' | 'BERJALAN' | 'SELESAI' | 'TERTUNDA';
+export type ScheduleProviderTag = 'KONTRAKTOR' | 'KLIEN' | 'CAMPURAN';
+
+export interface ScheduleWeeklyActualPoint {
+  week: number;
+  label: string;
+  plannedCumPct?: number | null;
+  actualCumPct: number | null;
+}
+
 export interface ProjectScheduleItem {
   id: string;
   wbs_code: string; // Mis. '1.1', '2.3', 'I.A', 'I.C.1', 'I.D.2.2-5'
@@ -600,6 +610,11 @@ export interface ProjectScheduleItem {
   end_week: number; // 1..N
   is_time_based?: boolean; // True untuk Manpower / Operasional berbasis hari kalender
   actual_pct: number; // 0..100 progres fisik terkini
+  daily_status?: ScheduleProgressStatus;
+  actual_start_date?: string | null;
+  actual_end_date?: string | null;
+  delay_reason?: string | null;
+  provider_responsibility?: ScheduleProviderTag;
   actual_updated_at?: string;
   actual_updated_by?: string;
   locked_by_role?: ImpersonateRole;
@@ -623,17 +638,36 @@ export interface ProjectSchedule {
   boq_ref?: string;
   contractor_name?: string;
   revision: string;
+  revision_reason?: string | null;
   start_date: string; // YYYY-MM-DD
   total_weeks: number;
   retention_days: number;
   retention_date?: string | null;
   total_budget_rp: number;
   week_dates: ProjectScheduleWeek[];
+  weekly_actual_series?: ScheduleWeeklyActualPoint[];
   items: ProjectScheduleItem[];
   created_by?: string;
   created_by_name?: string;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface ProjectScheduleRevision {
+  id: string;
+  project_id: string;
+  workspace_id?: string;
+  schedule_id?: string;
+  revision: string;
+  change_reason: string;
+  change_source: 'EXCEL' | 'CSV' | 'BOQ' | 'EDIT' | 'MIGRATION' | 'ADDENDUM' | 'MANUAL' | string;
+  start_date: string;
+  total_weeks: number;
+  total_budget_rp: number;
+  snapshot: Omit<ProjectSchedule, 'id' | 'project_id' | 'workspace_id' | 'created_at' | 'updated_at'>;
+  created_by?: string;
+  created_by_name?: string;
+  created_at: string;
 }
 
 export type ProjectMediaType = 'PHOTO' | 'VIDEO' | 'PDF' | 'TEXT';

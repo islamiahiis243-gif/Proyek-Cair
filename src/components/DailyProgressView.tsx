@@ -94,6 +94,7 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
     dailyProgressReports,
     projectWeatherLogs,
     projectSchedule,
+    scheduleRevisions,
     projectMediaAssets,
     addProjectMediaAsset,
     promoteMediaToOfficial,
@@ -2769,6 +2770,7 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
       {activeTab === 'SCHEDULE' && (
         <ScheduleCurvePanel
           schedule={projectSchedule}
+          scheduleRevisions={scheduleRevisions}
           dailyReports={dailyProgressReports}
           weatherLogs={projectWeatherLogs}
           materials={items}
@@ -2778,7 +2780,7 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
           isClientViewer={isViewer}
           activeRole={activeRole}
           canViewFinancials={!isViewer && Boolean(canViewFinancials)}
-          canUpdateProgress={!isViewer && activeRole !== 'Clerk'}
+          canUpdateProgress={!isViewer}
           canManageSchedule={!isViewer && activeRole !== 'Clerk'}
           projectName={tenantBranding.projectName}
           contractorName={tenantBranding.contractorName}
