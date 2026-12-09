@@ -2586,7 +2586,14 @@ export function computeDailyReportScheduleSyncPreview(
         proposedActualPct: round2(nextActual),
         weightPct: round2(weight),
       });
-      return { ...wbs, actual_pct: round2(nextActual) };
+      return {
+        ...wbs,
+        actual_pct: round2(nextActual),
+        daily_status: nextActual >= 99.9 ? 'SELESAI' : prevActual <= 0 ? 'MULAI' : 'BERJALAN',
+        actual_start_date: wbs.actual_start_date || report.report_date,
+        actual_end_date: nextActual >= 99.9 ? wbs.actual_end_date || report.report_date : wbs.actual_end_date ?? null,
+        delay_reason: null,
+      };
     }
 
     return wbs;
@@ -3495,12 +3502,18 @@ export function parseScheduleExcelBuffer(buffer: ArrayBuffer): ParsedScheduleCsv
       // Cari kolom angka bobot (antara col+2 .. col+5 tergantung ada tidaknya kolom BOQ)
       let weightPct = 0;
       let actualPct = 0;
+      let actualStartDate: string | null = null;
+      let actualEndDate: string | null = null;
       for (let c = noColIdx + 2; c < Math.min(row.length, noColIdx + 8); c += 1) {
         const val = row[c];
         if (!val) continue;
         const parsed = parseImkFractionToPct(val);
         if (weightPct === 0 && parsed > 0 && parsed <= 100 && !/^\d{4}-\d{2}-\d{2}$/.test(val)) {
           weightPct = parsed;
+          const startCell = (row[c + 1] || '').trim();
+          const endCell = (row[c + 2] || '').trim();
+          if (/^\d{4}-\d{2}-\d{2}/.test(startCell)) actualStartDate = startCell.slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}/.test(endCell)) actualEndDate = endCell.slice(0, 10);
           // Cek kolom Realisasi (%) biasanya beberapa kolom setelah bobot
           const realCandidate = row[c + 5] || row[c + 4] || '';
           if (realCandidate && !/^\d{4}-\d{2}-\d{2}$/.test(realCandidate)) {
@@ -3510,8 +3523,13 @@ export function parseScheduleExcelBuffer(buffer: ArrayBuffer): ParsedScheduleCsv
         }
       }
 
-      const startWk = Math.min(totalWeeks, Math.max(1, Math.ceil((Number(code.split('.')[0]) || 1) * (totalWeeks / 7))));
-      const endWk = Math.min(totalWeeks, startWk + 1);
+      const fallbackStart = Math.min(totalWeeks, Math.max(1, Math.ceil((Number(code.split('.')[0]) || 1) * (totalWeeks / 7))));
+      const startWk = actualStartDate
+        ? Math.min(totalWeeks, Math.max(1, Math.floor(Math.max(0, diffDaysIso(startDate, actualStartDate)) / 7) + 1))
+        : fallbackStart;
+      const endWk = actualEndDate
+        ? Math.min(totalWeeks, Math.max(startWk, Math.floor(Math.max(0, diffDaysIso(startDate, actualEndDate)) / 7) + 1))
+        : Math.min(totalWeeks, startWk + 1);
 
       items.push({
         id: `xl-${uniqueCode}-${items.length + 1}`,
@@ -3525,6 +3543,8 @@ export function parseScheduleExcelBuffer(buffer: ArrayBuffer): ParsedScheduleCsv
         weekly_weights: distributeItemWeeklyWeights(weightPct, startWk, endWk, totalWeeks),
         actual_pct: actualPct,
         daily_status: actualPct >= 99.9 ? 'SELESAI' : actualPct > 0 ? 'BERJALAN' : 'BELUM_MULAI',
+        actual_start_date: actualStartDate,
+        actual_end_date: actualEndDate,
       });
     }
 
@@ -3826,9 +3846,10 @@ export function reconcileScheduleDraftWithExisting(
     }
     if (!matched) return it;
 
+    const incomingPct = Number(it.actual_pct || 0);
     return {
       ...it,
-      actual_pct: Math.max(Number(it.actual_pct || 0), Number(matched.actual_pct || 0)),
+      actual_pct: incomingPct > 0 ? incomingPct : Number(matched.actual_pct || 0),
       daily_status: matched.daily_status ?? it.daily_status,
       actual_start_date: matched.actual_start_date ?? it.actual_start_date,
       actual_end_date: matched.actual_end_date ?? it.actual_end_date,

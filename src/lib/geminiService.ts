@@ -11,20 +11,28 @@ const CANDIDATE_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-
 
 let memoryApiKey = '';
 
+function isClientObserverRole(role?: string): boolean {
+  if (!role) return false;
+  if (/pengamat\s*\(?kontraktor\)?|contractor_observer/i.test(role)) return false;
+  return /viewer|pengamat|observer/i.test(role);
+}
+
 function isViewerRole(role?: string): boolean {
   return /viewer|pengamat|observer/i.test(role || '');
 }
 
 /**
  * Post-guard privasi & peran yang WAJIB dijalankan pada semua keluaran LLM Gemini
- * agar Klien/Viewer maupun peran non-finansial tidak pernah mendapat data kas/harga atau aksi tulis.
+ * agar Klien/Viewer tidak pernah mendapat data kas/harga atau aksi tulis,
+ * dan Pengamat Kontraktor tetap read-only (tidak boleh eksekusi tulis).
  */
 function enforceRolePrivacyGuard(
   parsed: AgentIntentResult,
   context: AgentContextSnapshot
 ): AgentIntentResult {
   const isViewer = isViewerRole(context.userRole);
-  const cannotViewFin = context.canViewFinancials === false || isViewer;
+  const isClientObserver = isClientObserverRole(context.userRole);
+  const cannotViewFin = context.canViewFinancials === false || isClientObserver;
 
   if (isViewer) {
     parsed.actionRequired = false;
@@ -244,7 +252,7 @@ export async function processAudioWithGemini(
   const mimeType = audioBlob.type || 'audio/webm';
 
   const isViewer = isViewerRole(context.userRole);
-  const cannotViewFin = context.canViewFinancials === false || isViewer;
+  const cannotViewFin = context.canViewFinancials === false || isClientObserverRole(context.userRole);
 
   const boqSummary = context.items
     .slice(0, 35)
@@ -542,7 +550,7 @@ export async function processWithGemini(
 
   // Pre-guard keamanan: akun Viewer/Pengamat tidak boleh mengeksekusi mutasi atau melihat finansial
   const isViewer = isViewerRole(context.userRole);
-  const cannotViewFin = context.canViewFinancials === false || isViewer;
+  const cannotViewFin = context.canViewFinancials === false || isClientObserverRole(context.userRole);
 
   const boqSummary = context.items
     .slice(0, 35)

@@ -860,8 +860,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      {/* Peringatan Kebutuhan Pengadaan Lanjutan BOQ (Hanya muncul jika masih ada sisa alokasi BOQ yang belum memiliki stok) */}
-      {outOfStockCount > 0 && (
+      {/* Peringatan Kebutuhan Pengadaan Lanjutan BOQ (Khusus internal kontraktor — disembunyikan dari Pengamat Klien) */}
+      {!isViewer && outOfStockCount > 0 && (
         <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 rounded-xl p-4 flex items-start gap-3 transition-colors">
           <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <div className="flex-1 text-xs">
@@ -884,7 +884,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
           </div>
           <button
-            onClick={() => setCurrentView('stock-mutations')}
+            onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
             className="text-xs font-bold text-amber-900 dark:text-amber-300 hover:underline shrink-0"
           >
             Lihat Pos BOQ →
@@ -982,7 +982,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Card 2: Ruang Lingkup BOQ (Fisik untuk Viewer, Finansial Kontrak untuk Non-Viewer) */}
         {!hasFinancialAccess ? (
           <div
-            onClick={() => setCurrentView('stock-mutations')}
+            onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
             className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm transition-all hover:border-cyan-400 dark:hover:border-cyan-600 cursor-pointer group"
             title="Klik untuk membuka Mutasi Barang & Pemantauan BOQ"
           >
@@ -1008,7 +1008,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         ) : (
           <div
-            onClick={() => setCurrentView('stock-mutations')}
+            onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
             className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm transition-all hover:border-blue-400 dark:hover:border-blue-600 cursor-pointer group"
             title="Klik untuk membuka Mutasi Barang & Pemantauan BOQ"
           >
@@ -1036,7 +1036,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Card 3: Pos Pemenuhan BOQ */}
         <div
-          onClick={() => setCurrentView('stock-mutations')}
+          onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
           className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm transition-all hover:border-emerald-400 dark:hover:border-emerald-600 cursor-pointer group"
           title={`Klik untuk melihat rincian pemenuhan ${items.length} pos item BOQ`}
         >
@@ -1110,7 +1110,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
             <button
-              onClick={() => setCurrentView('stock-mutations')}
+              onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
               className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 inline-flex items-center gap-1 self-start sm:self-auto py-1 px-2.5 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
             >
               <span>Buka Rincian Nota & Mutasi</span>
@@ -1121,7 +1121,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {/* Kartu 1: Belanja Material Masuk (Riil) */}
             <div
-              onClick={() => setCurrentView('stock-mutations')}
+              onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
               className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs hover:border-blue-400 dark:hover:border-blue-500 transition-all cursor-pointer group"
               title="Klik untuk melihat transaksi mutasi masuk"
             >
@@ -1150,7 +1150,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Kartu 2: Sisa Pagu Anggaran Material BOQ */}
             <div
-              onClick={() => setCurrentView('stock-mutations')}
+              onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
               className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs hover:border-cyan-400 dark:hover:border-cyan-500 transition-all cursor-pointer group"
               title="Klik untuk membuka pemantauan BOQ"
             >
@@ -1179,7 +1179,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Kartu 3: Valuasi Aset Stok di Gudang */}
             <div
-              onClick={() => setCurrentView('stock-mutations')}
+              onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
               className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs hover:border-amber-400 dark:hover:border-amber-500 transition-all cursor-pointer group"
               title="Klik untuk melihat stok barang di gudang"
             >
@@ -1205,7 +1205,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Kartu 4: Realisasi Terpasang / Keluar ke Pekerjaan */}
             <div
-              onClick={() => setCurrentView('stock-mutations')}
+              onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
               className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 transition-all cursor-pointer group"
               title="Klik untuk melihat pemakaian material ke lapangan"
             >
@@ -1288,7 +1288,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center gap-2 self-start md:self-auto">
               <button
                 type="button"
-                onClick={() => setCurrentView('stock-mutations')}
+                onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
               >
                 <span>Buka Master BOQ</span>
@@ -1609,7 +1609,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">Mutasi Barang Terkini</h2>
             </div>
             <button
-              onClick={() => setCurrentView('stock-mutations')}
+              onClick={() => setCurrentView(isViewer ? 'daily-progress' : 'stock-mutations')}
               className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 flex items-center gap-1"
             >
               <span>Lihat Semua</span>

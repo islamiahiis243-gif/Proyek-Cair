@@ -2794,17 +2794,17 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
               : undefined
           }
           onPromoteNonBoqToAddendum={
-            !isViewer && Boolean(canViewFinancials) ? promoteNonBoqToAddendum : undefined
+            canCreate && Boolean(canViewFinancials) ? promoteNonBoqToAddendum : undefined
           }
           onOpenWarehouse={!isViewer ? handleOpenWarehouse : undefined}
           onOpenCashflow={!isViewer && Boolean(canViewFinancials) ? () => setCurrentView('cashflow') : undefined}
           onQuickStockAction={
-            !isViewer && onOpenStockModal
+            canCreate && onOpenStockModal
               ? (item, type) => onOpenStockModal(type, item)
               : undefined
           }
           onQuickCashAction={
-            !isViewer && Boolean(canViewFinancials) && onOpenCashModal
+            canCreate && Boolean(canViewFinancials) && onOpenCashModal
               ? (purpose) => onOpenCashModal('KELUAR', 'Upah & Konsumsi', purpose)
               : undefined
           }
@@ -2827,11 +2827,11 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
           plannedCumPct={feedScheduleEval?.plannedCumPct ?? null}
           actualCumPct={feedScheduleEval?.actualCumPct ?? null}
           lookAheadAlerts={feedLookAheadAlerts}
-          canUpload={!isViewer}
+          canUpload={canCreate}
           onAddAsset={addProjectMediaAsset}
           onPromoteToOfficial={promoteMediaToOfficial}
           onDeleteAsset={deleteProjectMediaAsset}
-          onLinkMediaToReport={!isViewer ? linkMediaToDailyReport : undefined}
+          onLinkMediaToReport={canCreate ? linkMediaToDailyReport : undefined}
           onReactMedia={reactProjectMedia}
           onOpenReelByKey={handleOpenReelByKey}
           onOpenPostMedia={handleOpenPostMedia}
@@ -2899,7 +2899,7 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
           readOnly={modalReadOnly}
           autoCarryOver={modalAutoCarryOver}
           initialClientReviewMode={modalClientReviewMode}
-          canAssess={!isViewer && activeRole !== 'Clerk'}
+          canAssess={canCreate && activeRole !== 'Clerk'}
           activeRole={activeRole}
           items={items}
           physicalMaterials={physicalMaterials}
@@ -2913,9 +2913,9 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
             setModalAutoCarryOver(false);
             setModalClientReviewMode(false);
           }}
-          onAddManualWeatherLog={!isViewer ? addManualWeatherLog : undefined}
+          onAddManualWeatherLog={canCreate ? addManualWeatherLog : undefined}
           onPublishPhotoToReel={
-            !isViewer
+            canCreate
               ? async (p) =>
                   addProjectMediaAsset({
                     media_date: p.media_date,

@@ -89,6 +89,7 @@ export const ReportsView: React.FC = () => {
   } = useApp();
 
   const isViewer = activeRole === 'Viewer/Pengamat';
+  const isContractorObserver = activeRole === 'Pengamat Kontraktor';
   const canReadCash = !isViewer && canViewFinancials && Boolean(activeProject?.permissions.includes('cash.read') ?? true);
   const canReadDocuments = Boolean(activeProject?.permissions.includes('document.read') ?? true);
 
@@ -1284,7 +1285,7 @@ export const ReportsView: React.FC = () => {
                   doc.status_dokumen === 'DIGANTI'
               );
               const pendingAction =
-                !isDocInactive && !isViewer
+                !isDocInactive && !isViewer && !isContractorObserver
                   ? getPendingApprovalForRole(doc.status_dokumen || 'DITERBITKAN', activeRole, rolePermissions)
                   : null;
               const statusDisplay =

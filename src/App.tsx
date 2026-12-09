@@ -164,7 +164,7 @@ const MainApp: React.FC = () => {
                   <ReceiptAlbumView />
                 ) : currentView === 'reports' ? (
                   <ReportsView />
-                ) : currentView === 'settings' ? (
+                ) : currentView === 'settings' && !isClientObserver ? (
                   <SettingsView />
                 ) : (
                   <DashboardView

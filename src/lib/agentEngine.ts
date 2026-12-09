@@ -432,8 +432,8 @@ export function parseAgentQuery(rawQuery: string, context: AgentContextSnapshot)
     }
   }
 
-  // 5b. Proteksi Akun Pengamat/Viewer dari Aksi Mutasi Tulis
-  if (context.userRole === 'Viewer/Pengamat') {
+  // 5b. Proteksi Akun Pengamat (Klien maupun Kontraktor) dari Aksi Mutasi Tulis
+  if (context.userRole === 'Viewer/Pengamat' || context.userRole === 'Pengamat Kontraktor') {
     const isWriteIntent =
       text.includes('catat') ||
       text.includes('masuk') ||

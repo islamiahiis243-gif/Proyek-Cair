@@ -326,31 +326,6 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     [effectiveSchedule]
   );
 
-  const handleConfirmAutoLiveToOfficial = async () => {
-    if (!effectiveSchedule || !canUpdateProgress) return;
-    const prevItems = localItems;
-    const nextItems = localItems.map((it) => {
-      if (!canRoleEditScheduleItem(activeRole, it).canEdit) return it;
-      const sug = suggestionsById.get(it.id);
-      if (!sug || sug.basis === 'BELUM_ADA_DATA' || sug.basis === 'GUDANG_MASUK') return it;
-      return {
-        ...it,
-        actual_pct: Math.max(Number(it.actual_pct || 0), sug.suggestedPct),
-      };
-    });
-    setLocalItems(nextItems);
-    setSavingProgress(true);
-    const res = await onUpdateWbsProgress(nextItems);
-    setSavingProgress(false);
-    if (res.success) {
-      setHasUnsavedChanges(false);
-    } else {
-      // Rollback bersih bila gagal simpan ke Supabase agar UI tetap jujur
-      setLocalItems(prevItems);
-    }
-    onNotify(res.success ? 'ok' : 'err', res.message);
-  };
-
   const openPromoteVoForm = (vo: NonBoqVoSummaryItem) => {
     setPromotingVo(vo);
     setAddendumQaStep(1);
@@ -418,7 +393,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
     setHasUnsavedChanges(true);
   };
 
-  const handleClerkStatusTap = (id: string, status: ScheduleProgressStatus) => {
+  const handleClerkStatusTap = (id: string, status: ScheduleProgressStatus, delayReason?: string) => {
     setLocalItems((prev) =>
       prev.map((it) => {
         if (it.id !== id) return it;
@@ -427,7 +402,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
           onNotify('err', perm.lockedReason || 'Item dikunci oleh koreksi jabatan yang lebih tinggi.');
           return it;
         }
-        return applyClerkStatusUpdate(it, status, todayIso);
+        return applyClerkStatusUpdate(it, status, todayIso, delayReason);
       })
     );
     setHasUnsavedChanges(true);
@@ -2041,6 +2016,29 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                     </button>
                                   ))}
                                 </div>
+
+                                {activeStatus === 'TERTUNDA' && (
+                                  <div className="flex flex-wrap justify-end gap-1">
+                                    {[
+                                      'Hujan / Cuaca',
+                                      'Tunggu Material Klien',
+                                      'Tunggu Material Kontraktor',
+                                    ].map((reason) => (
+                                      <button
+                                        key={reason}
+                                        type="button"
+                                        onClick={() => handleClerkStatusTap(it.id, 'TERTUNDA', reason)}
+                                        className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
+                                          it.delay_reason === reason
+                                            ? 'border-amber-600 bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200'
+                                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-amber-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                        }`}
+                                      >
+                                        {reason}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
 
                                 {isHigherSupervisor ? (
                                   <div className="flex items-center gap-1">

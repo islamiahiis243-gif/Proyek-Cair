@@ -331,12 +331,6 @@ export const ScheduleSetupModal: React.FC<ScheduleSetupModalProps> = ({
     );
   };
 
-  const handleToggleTimeBased = (idx: number) => {
-    setDraftItems((prev) =>
-      prev.map((it, i) => (i === idx ? { ...it, is_time_based: !it.is_time_based } : it))
-    );
-  };
-
   const handleCycleProvider = (idx: number) => {
     const order: ScheduleProviderTag[] = ['KONTRAKTOR', 'CAMPURAN', 'KLIEN'];
     setDraftItems((prev) =>
