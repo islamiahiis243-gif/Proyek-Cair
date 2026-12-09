@@ -205,6 +205,7 @@ export function getRolePermissions(role: ImpersonateRole): RolePermissions {
     case 'CEO/Direktur':
       return { canRead: true, canIssue: false, canInitiateBatalGanti: false, canInstructBatalGanti: true, canCheck: false, canApprove: false, canAcknowledge: true };
     case 'Viewer/Pengamat':
+    case 'Pengamat Kontraktor':
       return { canRead: true, canIssue: false, canInitiateBatalGanti: false, canInstructBatalGanti: false, canCheck: false, canApprove: false, canAcknowledge: false };
   }
 }
@@ -537,7 +538,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeRole, setActiveRoleState] = useState<ImpersonateRole>(() => {
     try {
       const saved = localStorage.getItem(ACTIVE_ROLE_KEY) as ImpersonateRole;
-      if (['Clerk', 'Foreman', 'Spv.', 'Dept. Manager', 'KTT/Proj. Manager', 'CEO/Direktur', 'Viewer/Pengamat'].includes(saved)) {
+      if (
+        [
+          'Clerk',
+          'Foreman',
+          'Spv.',
+          'Dept. Manager',
+          'KTT/Proj. Manager',
+          'CEO/Direktur',
+          'Viewer/Pengamat',
+          'Pengamat Kontraktor',
+        ].includes(saved)
+      ) {
         return saved;
       }
     } catch {}
@@ -3305,7 +3317,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pendingCashApprovalCount = useMemo(
     () =>
-      activeRole === 'Viewer/Pengamat'
+      activeRole === 'Viewer/Pengamat' || activeRole === 'Pengamat Kontraktor'
         ? 0
         : countPendingCashApprovals(cashMutations, activeRole, rolePermissions) +
           countPendingDocumentApprovals(documents, activeRole, 'MUTASI_KAS', rolePermissions),
@@ -3314,7 +3326,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pendingPoApprovalCount = useMemo(
     () =>
-      !ENABLE_PROCUREMENT_MODULE || activeRole === 'Viewer/Pengamat'
+      !ENABLE_PROCUREMENT_MODULE ||
+      activeRole === 'Viewer/Pengamat' ||
+      activeRole === 'Pengamat Kontraktor'
         ? 0
         : countPendingPoApprovals(purchaseOrders, activeRole, rolePermissions) +
           countPendingDocumentApprovals(documents, activeRole, 'PO_PENGADAAN', rolePermissions),
@@ -3323,7 +3337,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pendingDocumentApprovalCount = useMemo(
     () =>
-      activeRole === 'Viewer/Pengamat'
+      activeRole === 'Viewer/Pengamat' || activeRole === 'Pengamat Kontraktor'
         ? 0
         : countPendingDocumentApprovals(documents, activeRole, 'GABUNGAN_PROYEK', rolePermissions),
     [documents, activeRole, rolePermissions]
@@ -3336,7 +3350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Tanpa antrean persetujuan berantai: hanya memberi tanda jika ada selisih penilaian Klien (Cek Bersama)
   const pendingDailyProgressApprovalCount = useMemo(() => {
-    if (activeRole === 'Viewer/Pengamat') return 0;
+    if (activeRole === 'Viewer/Pengamat' || activeRole === 'Pengamat Kontraktor') return 0;
     const mitigation = evaluateContractorClientMitigation(projectSchedule);
     return mitigation.disputedItems.length;
   }, [activeRole, projectSchedule]);
@@ -4598,7 +4612,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pendingDocumentApprovalCount;
 
   const cashActionBadgeCount = useMemo(() => {
-    if (activeRole === 'Viewer/Pengamat') return 0;
+    if (activeRole === 'Viewer/Pengamat' || activeRole === 'Pengamat Kontraktor') return 0;
     if (cashCriticalAlertCount > 0) return cashCriticalAlertCount;
     if (pendingCashApprovalCount > 0) return pendingCashApprovalCount;
     return (

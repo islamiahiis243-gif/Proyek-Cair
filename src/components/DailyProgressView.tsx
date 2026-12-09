@@ -375,7 +375,8 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
   }, [activeProjectId, activeRole]);
 
   const isViewer = activeRole === 'Viewer/Pengamat';
-  const canCreate = !isViewer;
+  const isContractorObserver = activeRole === 'Pengamat Kontraktor';
+  const canCreate = !isViewer && !isContractorObserver;
   const clientLabel = (tenantBranding.clientName || 'Klien').trim();
 
   const openClientRequests = useMemo(
@@ -2780,8 +2781,8 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
           isClientViewer={isViewer}
           activeRole={activeRole}
           canViewFinancials={!isViewer && Boolean(canViewFinancials)}
-          canUpdateProgress={!isViewer}
-          canManageSchedule={!isViewer && activeRole !== 'Clerk'}
+          canUpdateProgress={!isViewer && !isContractorObserver}
+          canManageSchedule={!isViewer && !isContractorObserver && activeRole !== 'Clerk'}
           projectName={tenantBranding.projectName}
           contractorName={tenantBranding.contractorName}
           clientName={tenantBranding.clientName}

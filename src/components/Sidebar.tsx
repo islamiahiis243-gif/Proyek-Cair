@@ -159,8 +159,10 @@ export const Sidebar: React.FC = () => {
     // Mode Impersonate (Karyawan / Anggota Proyek Lapangan)
     modeTitle = activeProject?.name || activeCompany.name || 'Proyek Aktif';
     modeSubtitle = `${activeCompany.name || 'Perusahaan'} · Jabatan: ${formatRoleLabel(activeRole)}`;
-    ModeIcon = activeRole === 'Viewer/Pengamat' ? Eye : Hexagon;
-    themeAccent = activeRole === 'Viewer/Pengamat' ? 'cyan' : 'amber';
+    const isClientObserver = activeRole === 'Viewer/Pengamat';
+    const isContractorObserver = activeRole === 'Pengamat Kontraktor';
+    ModeIcon = isClientObserver || isContractorObserver ? Eye : Hexagon;
+    themeAccent = isClientObserver ? 'cyan' : isContractorObserver ? 'indigo' : 'amber';
 
     const approvalRoleTone: BadgeTone =
       activeRole === 'Foreman' ? 'sky' : activeRole === 'Spv.' ? 'amber' : 'teal';
@@ -205,13 +207,17 @@ export const Sidebar: React.FC = () => {
     navItems = [
       { id: 'dashboard', label: 'Dasbor & Analitik', icon: LayoutDashboard },
       { id: 'rfin-b-input', label: 'Aktivasi RFIN-B', icon: KeyRound },
-      {
-        id: 'stock-mutations',
-        label: 'Mutasi Barang',
-        icon: Boxes,
-        badge: stockBadge?.text || null,
-        badgeTone: stockBadge?.tone,
-      },
+      ...(!isClientObserver
+        ? [
+            {
+              id: 'stock-mutations' as const,
+              label: 'Mutasi Barang',
+              icon: Boxes,
+              badge: stockBadge?.text || null,
+              badgeTone: stockBadge?.tone,
+            },
+          ]
+        : []),
       {
         id: 'daily-progress',
         label: 'Laporan Harian',
@@ -230,15 +236,21 @@ export const Sidebar: React.FC = () => {
             },
           ]
         : []),
-      {
-        id: 'receipt-album',
-        label: 'Album Nota & Kuitansi',
-        icon: Images,
-        badge: activeReceiptsCount > 0 ? `${activeReceiptsCount} Aktif` : null,
-        badgeTone: 'indigo',
-      },
+      ...(!isClientObserver
+        ? [
+            {
+              id: 'receipt-album' as const,
+              label: 'Album Nota & Kuitansi',
+              icon: Images,
+              badge: activeReceiptsCount > 0 ? `${activeReceiptsCount} Aktif` : null,
+              badgeTone: 'indigo' as BadgeTone,
+            },
+          ]
+        : []),
       { id: 'reports', label: 'Studio Laporan PDF', icon: FileText },
-      { id: 'settings', label: 'Pengaturan Karyawan & TTE', icon: Settings },
+      ...(!isClientObserver
+        ? [{ id: 'settings' as const, label: 'Pengaturan Karyawan & TTE', icon: Settings }]
+        : []),
     ];
   }
 

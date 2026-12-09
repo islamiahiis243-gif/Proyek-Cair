@@ -178,6 +178,7 @@ export const Header: React.FC = () => {
     if (upper === 'DEPT_MANAGER' || upper === 'MANAGER') return 'Dept. Manager';
     if (upper === 'KTT_PM' || upper === 'PM') return 'KTT/Proj. Manager';
     if (upper === 'CEO' || upper === 'DIRECTOR' || upper === 'DIREKTUR') return 'CEO/Direktur';
+    if (upper === 'CONTRACTOR_OBSERVER' || upper === 'PENGAMAT_KONTRAKTOR') return 'Pengamat Kontraktor';
     if (upper === 'VIEWER' || upper === 'PENGAMAT' || upper === 'OBSERVER') return 'Viewer/Pengamat';
     return 'Clerk';
   };

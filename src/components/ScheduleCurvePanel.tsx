@@ -1907,7 +1907,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                             </span>
                           )}
                         </div>
-                        {sug && (
+                        {!isClientViewer && sug && (
                           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
                             <span>Info Gudang/Kalender: {sug.explanation}</span>
                           </div>
@@ -2145,17 +2145,17 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                     {jasaCount} Jasa/Upah
                                   </span>
                                 )}
-                                {belumMasukCount > 0 && (
+                                {!isClientViewer && belumMasukCount > 0 && (
                                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                                     {belumMasukCount} Belum Masuk
                                   </span>
                                 )}
-                                {terpakaiCount > 0 && (
+                                {!isClientViewer && terpakaiCount > 0 && (
                                   <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[9px] font-bold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                                     {terpakaiCount} Berjalan
                                   </span>
                                 )}
-                                {tuntasCount > 0 && (
+                                {!isClientViewer && tuntasCount > 0 && (
                                   <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                                     {tuntasCount} Tuntas
                                   </span>
@@ -2232,9 +2232,13 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                     {showFinancials && Boolean(onOpenProcurement) && (
                                       <th className="px-2 py-1.5 text-right">PO</th>
                                     )}
-                                    <th className="px-2 py-1.5 text-right">Masuk / Pakai</th>
+                                    {!isClientViewer && (
+                                      <th className="px-2 py-1.5 text-right">Masuk / Pakai</th>
+                                    )}
                                     {showFinancials && <th className="px-2 py-1.5 text-right">Subtotal</th>}
-                                    <th className="pl-2 py-1.5 text-right">Status & Aksi</th>
+                                    {!isClientViewer && (
+                                      <th className="pl-2 py-1.5 text-right">Status & Aksi</th>
+                                    )}
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -2316,23 +2320,26 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                             {row.is_stock_item ? row.qty_po : '—'}
                                           </td>
                                         )}
-                                        <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
-                                          {row.is_stock_item
-                                            ? `${row.qty_masuk} / ${row.qty_keluar}`
-                                            : `Progres ${row.usage_pct.toFixed(0)}%`}
-                                        </td>
+                                        {!isClientViewer && (
+                                          <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
+                                            {row.is_stock_item
+                                              ? `${row.qty_masuk} / ${row.qty_keluar}`
+                                              : `Progres ${row.usage_pct.toFixed(0)}%`}
+                                          </td>
+                                        )}
                                         {showFinancials && (
                                           <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-slate-700 dark:text-slate-300">
                                             {formatRupiah(row.budget_rp)}
                                           </td>
                                         )}
-                                        <td className="whitespace-nowrap pl-2 py-1.5 text-right">
-                                          <div className="inline-flex items-center gap-1.5">
-                                            <span
-                                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${statusBadgeTone}`}
-                                            >
-                                              {row.smart_status_label}
-                                            </span>
+                                        {!isClientViewer && (
+                                          <td className="whitespace-nowrap pl-2 py-1.5 text-right">
+                                            <div className="inline-flex items-center gap-1.5">
+                                              <span
+                                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${statusBadgeTone}`}
+                                              >
+                                                {row.smart_status_label}
+                                              </span>
                                             {canRunAction && (
                                               <button
                                                 type="button"
@@ -2371,6 +2378,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                                             )}
                                           </div>
                                         </td>
+                                        )}
                                       </tr>
                                     );
                                   })}

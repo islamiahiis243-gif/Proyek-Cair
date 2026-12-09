@@ -55,9 +55,12 @@ const ViewFallback: React.FC = () => (
 
 const MainApp: React.FC = () => {
   const { currentView, appMode, activeRole, canViewFinancials, rolePermissions } = useApp();
-  const isViewer = activeRole === 'Viewer/Pengamat';
-  const hasFinancialAccess = !isViewer && Boolean(canViewFinancials);
-  const canWriteStock = !isViewer && Boolean(rolePermissions?.canIssue ?? true);
+  const isClientObserver = activeRole === 'Viewer/Pengamat';
+  const isContractorObserver = activeRole === 'Pengamat Kontraktor';
+  const isViewer = isClientObserver;
+  const hasFinancialAccess = !isClientObserver && Boolean(canViewFinancials);
+  const canWriteStock =
+    !isClientObserver && !isContractorObserver && Boolean(rolePermissions?.canIssue ?? true);
   const [isStockModalOpen, setIsStockModalOpen] = useState(false);
   const [preselectedStockItem, setPreselectedStockItem] = useState<ItemBarang | null>(null);
   const [preselectedStockType, setPreselectedStockType] = useState<JenisMutasiBarang>('MASUK');
@@ -127,12 +130,12 @@ const MainApp: React.FC = () => {
                   <RfinBInputView />
                 ) : currentView === 'rfin-a-request' ? (
                   <RfinARequestView />
-                ) : currentView === 'inventory' ? (
+                ) : currentView === 'inventory' && !isClientObserver ? (
                   <InventoryView
                     onQuickMutate={(item, type) => handleOpenStockModal(type, item)}
                     canMutate={canWriteStock}
                   />
-                ) : currentView === 'stock-mutations' ? (
+                ) : currentView === 'stock-mutations' && !isClientObserver ? (
                   <StockMutationView
                     isModalOpen={isStockModalOpen}
                     setIsModalOpen={setIsStockModalOpen}
@@ -157,7 +160,7 @@ const MainApp: React.FC = () => {
                     onOpenStockModal={canWriteStock ? handleOpenStockModal : undefined}
                     onOpenCashModal={hasFinancialAccess ? handleOpenCashModal : undefined}
                   />
-                ) : currentView === 'receipt-album' ? (
+                ) : currentView === 'receipt-album' && !isClientObserver ? (
                   <ReceiptAlbumView />
                 ) : currentView === 'reports' ? (
                   <ReportsView />

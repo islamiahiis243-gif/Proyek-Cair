@@ -480,6 +480,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     if (u === 'DEPT_MANAGER' || u === 'MANAGER') return 'Dept. Manager';
     if (u === 'KTT_PM' || u === 'PM') return 'KTT/Proj. Manager';
     if (u === 'CEO' || u === 'DIRECTOR' || u === 'DIREKTUR') return 'CEO/Direktur';
+    if (u === 'CONTRACTOR_OBSERVER' || u === 'PENGAMAT_KONTRAKTOR') return 'Pengamat Kontraktor';
     if (u === 'VIEWER' || u === 'PENGAMAT') return 'Viewer/Pengamat';
     return 'Clerk';
   };

@@ -2783,6 +2783,7 @@ const ROLE_HIERARCHY_RANK: Record<ImpersonateRole, number> = {
   'Dept. Manager': 4,
   'KTT/Proj. Manager': 5,
   'CEO/Direktur': 6,
+  'Pengamat Kontraktor': 0,
 };
 
 export function getRoleHierarchyRank(role?: ImpersonateRole | string | null): number {
@@ -2790,6 +2791,7 @@ export function getRoleHierarchyRank(role?: ImpersonateRole | string | null): nu
   if (role in ROLE_HIERARCHY_RANK) {
     return ROLE_HIERARCHY_RANK[role as ImpersonateRole];
   }
+  if (/pengamat\s*\(?kontraktor\)?|contractor_observer/i.test(role)) return 0;
   if (/viewer|pengamat|observer/i.test(role)) return 0;
   if (/ceo|direktur/i.test(role)) return 6;
   if (/ktt|proj/i.test(role)) return 5;
@@ -2826,12 +2828,16 @@ export function evaluateReportCorrectionAccess(
   }
 
   if (actorRank === 0) {
+    const isContractorObserver = /pengamat\s*\(?kontraktor\)?|contractor_observer/i.test(actorRole || '');
     return {
       actorRank: 0,
       effectiveLockRank: 0,
       canEdit: false,
       isHigherCorrection: false,
-      canClientReview: true,
+      canClientReview: !isContractorObserver,
+      lockedReason: isContractorObserver
+        ? 'Peran Pengamat (Kontraktor) hanya memiliki akses pantau (read-only).'
+        : undefined,
     };
   }
 
@@ -2869,7 +2875,13 @@ export function canRoleEditScheduleItem(
 ): { canEdit: boolean; lockedReason?: string } {
   const actorRank = getRoleHierarchyRank(actorRole);
   if (actorRank <= 0) {
-    return { canEdit: false, lockedReason: 'Peran Klien menggunakan jalur Penilaian Versi Klien.' };
+    const isContractorObserver = /pengamat\s*\(?kontraktor\)?|contractor_observer/i.test(actorRole || '');
+    return {
+      canEdit: false,
+      lockedReason: isContractorObserver
+        ? 'Peran Pengamat (Kontraktor) hanya memiliki akses pantau (read-only).'
+        : 'Peran Pengamat (Klien) menggunakan jalur Penilaian Versi Klien.',
+    };
   }
   const lockedRank = Number(item.locked_by_rank || 0);
   if (lockedRank > 0 && actorRank < lockedRank) {

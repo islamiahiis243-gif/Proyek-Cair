@@ -68,12 +68,20 @@ export function formatRoleLabel(role?: string | null, isSoloClerk?: boolean): st
     return 'Direktur';
   }
   if (
+    upper === 'PENGAMAT KONTRAKTOR' ||
+    upper === 'CONTRACTOR_OBSERVER' ||
+    upper === 'PENGAMAT (KONTRAKTOR)'
+  ) {
+    return 'Pengamat (Kontraktor)';
+  }
+  if (
     upper === 'VIEWER/PENGAMAT' ||
     upper === 'VIEWER' ||
     upper === 'OBSERVER' ||
-    upper === 'PENGAMAT'
+    upper === 'PENGAMAT' ||
+    upper === 'PENGAMAT (KLIEN)'
   ) {
-    return 'Pengamat';
+    return 'Pengamat (Klien)';
   }
   if (upper === 'CSA' || upper === 'COMPANY_SUPER_ADMIN') return 'Admin Perusahaan';
   if (upper === 'PSA' || upper === 'PLATFORM_SUPER_ADMIN') return 'Admin Platform';
