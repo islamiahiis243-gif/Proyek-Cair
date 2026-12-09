@@ -42,6 +42,7 @@ import {
   ChevronUp,
   Unlink2,
   GitMerge,
+  Plus,
 } from 'lucide-react';
 import { useSmartGesture } from '../hooks/useSmartGesture';
 import { ProjectReceiptAlbumItem, MutasiBarang, MutasiKas, UserProfile, ReceiptScope } from '../types';
@@ -52,6 +53,9 @@ import {
   uploadReceiptFile,
   mergeProjectReceipts,
   unlinkReceiptFromTransaction,
+  createProjectReceipt,
+  computeFileSha256,
+  findDuplicateReceiptMatch,
 } from '../lib/receiptStorage';
 import { SignedStorageImage, SignedStorageLink } from './SignedStorageImage';
 import { evaluateBatchReceiptBundle } from '../lib/massActionEngine';
@@ -107,6 +111,22 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     'Digabung ke 1 Nota Induk untuk mencegah duplikasi berkas'
   );
   const [isSubmittingMerge, setIsSubmittingMerge] = useState<boolean>(false);
+
+  // State Kartu Q/A Tambah Nota / Kuitansi Baru ke Album (3 Kartu Interaktif)
+  const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+  const [addStep, setAddStep] = useState<1 | 2 | 3>(1);
+  const [addScope, setAddScope] = useState<ReceiptScope>('BELANJA_BARANG');
+  const [addReceiptNo, setAddReceiptNo] = useState<string>('');
+  const [addStoreName, setAddStoreName] = useState<string>('');
+  const [addStoreContact, setAddStoreContact] = useState<string>('');
+  const [addReceiptDate, setAddReceiptDate] = useState<string>(() => getLocalDateIso());
+  const [addPhysicalTotal, setAddPhysicalTotal] = useState<string>('');
+  const [addNotes, setAddNotes] = useState<string>('');
+  const [addFiles, setAddFiles] = useState<File[]>([]);
+  const [addFilePreviews, setAddFilePreviews] = useState<string[]>([]);
+  const [addFileHashes, setAddFileHashes] = useState<string[]>([]);
+  const [addDismissedDupId, setAddDismissedDupId] = useState<string | null>(null);
+  const [isSubmittingAdd, setIsSubmittingAdd] = useState<boolean>(false);
 
   // State Pratinjau Membesar (HD Zoomable Inspect ala Mobile)
   const [inspectingItem, setInspectingItem] = useState<ProjectReceiptAlbumItem | null>(null);
@@ -429,6 +449,101 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     }
   };
 
+  const handleOpenAddModal = () => {
+    setIsAddModalOpen(true);
+    setAddStep(1);
+    setAddScope('BELANJA_BARANG');
+    setAddReceiptNo('');
+    setAddStoreName('');
+    setAddStoreContact('');
+    setAddReceiptDate(getLocalDateIso());
+    setAddPhysicalTotal('');
+    setAddNotes('');
+    setAddFiles([]);
+    setAddFilePreviews([]);
+    setAddFileHashes([]);
+    setAddDismissedDupId(null);
+    setFeedbackError(null);
+  };
+
+  const handleSelectAddFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files) return;
+    const files = Array.from(e.target.files);
+    const combined = [...addFiles, ...files].slice(0, 5);
+    setAddFiles(combined);
+
+    const previews = combined.map((file) =>
+      file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+    );
+    setAddFilePreviews(previews);
+
+    const hashes = await Promise.all(combined.map((f) => computeFileSha256(f)));
+    setAddFileHashes(hashes.filter(Boolean));
+  };
+
+  const addDuplicateMatch = useMemo(() => {
+    if (!isAddModalOpen) return null;
+    const m = findDuplicateReceiptMatch(visibleAlbumItems, {
+      fileHashes: addFileHashes,
+      referenceNo: addReceiptNo,
+      storeName: addStoreName,
+    });
+    if (!m || m.item.id === addDismissedDupId) return null;
+    return m;
+  }, [isAddModalOpen, visibleAlbumItems, addFileHashes, addReceiptNo, addStoreName, addDismissedDupId]);
+
+  const handleConfirmAdd = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (isSubmittingAdd || !projectId) return;
+    setIsSubmittingAdd(true);
+    setFeedbackError(null);
+    try {
+      const uploadedUrls: string[] = [];
+      for (const file of addFiles) {
+        const url = await uploadReceiptFile(file, projectId, addReceiptNo.trim() || 'nota');
+        if (url) uploadedUrls.push(url);
+      }
+
+      const canonicalStore = addStoreName.trim()
+        ? resolveCanonicalEntity(addStoreName, suggestedAlbumStores, 'store').value
+        : '';
+
+      const created = await createProjectReceipt(
+        {
+          project_id: projectId,
+          reference_no: addReceiptNo.trim(),
+          nama_toko: canonicalStore,
+          toko_kontak: addStoreContact.trim() || undefined,
+          tanggal_nota: addReceiptDate || getLocalDateIso(),
+          total_nota_fisik: parseFloat(addPhysicalTotal.replace(/\D/g, '')) || 0,
+          lampiran_nota_urls: uploadedUrls,
+          file_hashes: addFileHashes,
+          notes: addNotes.trim() || undefined,
+          receipt_scope: addScope,
+          status_verifikasi: 'TERCATAT',
+          created_by: currentUser?.id,
+          created_by_name: currentUser?.name || formatRoleLabel(activeRole),
+        },
+        currentUser?.name || formatRoleLabel(activeRole)
+      );
+
+      if (created) {
+        setFeedbackNotice(
+          `Nota/kuitansi "${created.reference_no}" (${created.nama_toko}) berhasil ditambahkan ke Album.`
+        );
+        setIsAddModalOpen(false);
+        setActiveTab('ACTIVE');
+        if (onDataChanged) await onDataChanged();
+      } else {
+        setFeedbackError('Gagal menyimpan nota baru ke database.');
+      }
+    } catch (err: any) {
+      setFeedbackError(err?.message || 'Gagal mengunggah atau menyimpan nota baru.');
+    } finally {
+      setIsSubmittingAdd(false);
+    }
+  };
+
   const handleConfirmMerge = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mergeTargetId || mergeableCandidates.length < 2) return;
@@ -496,15 +611,27 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
             </div>
           </div>
 
-          {!isPageMode && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {!hideCashDetails && Boolean(projectId) && (
+              <button
+                type="button"
+                onClick={handleOpenAddModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tambah</span>
+              </button>
+            )}
+            {!isPageMode && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Notifikasi Umpan Balik */}
@@ -1864,6 +1991,364 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                   >
                     <Ban className="w-4 h-4" />
                     <span>{isSubmittingVoid ? 'Membatalkan...' : 'Ya, Batalkan Nota'}</span>
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL TAMBAH NOTA / KUITANSI KE ALBUM (3 KARTU Q/A INTERAKTIF)
+      ========================================================================= */}
+      {isAddModalOpen && (
+        <div className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 animate-in fade-in duration-200">
+          <div className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-indigo-500/40 overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="px-6 py-4 bg-gradient-to-r from-indigo-600 to-blue-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Plus className="w-6 h-6" />
+                <div>
+                  <h3 className="text-base font-extrabold">
+                    Tambah Nota / Kuitansi ke Album
+                  </h3>
+                  <p className="text-xs text-white/85">
+                    Kartu {addStep} dari 3 — 1 berkas induk untuk banyak transaksi
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-white/20 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (addStep === 3) void handleConfirmAdd();
+              }}
+              className="p-6 space-y-5 overflow-y-auto"
+            >
+              {feedbackError && (
+                <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-200 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{feedbackError}</span>
+                </div>
+              )}
+
+              {/* KARTU 1: PILIH JENIS SUMBER BERKAS */}
+              {addStep === 1 && (
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      Jenis berkas bukti apa yang ingin Anda tambahkan?
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Setelah tersimpan, nota/kuitansi ini dapat ditautkan ke banyak baris Mutasi Barang maupun Mutasi Dana.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3">
+                    {(
+                      [
+                        {
+                          id: 'BELANJA_BARANG',
+                          title: 'Nota Belanja Barang / Material',
+                          desc: 'Faktur toko bangunan, surat jalan bermuatan nilai, atau nota pembelian material fisik.',
+                        },
+                        {
+                          id: 'KAS_OPERASIONAL',
+                          title: 'Kuitansi Kas / Slip Transfer',
+                          desc: 'Bukti transfer bank, kuitansi upah/ongkir, atau bukti penerimaan/pengeluaran kas.',
+                        },
+                        {
+                          id: 'TERPADU',
+                          title: 'Terpadu (Barang & Kas Sekaligus)',
+                          desc: 'Satu nota fisik yang mencakup rincian barang masuk sekaligus pelunasan kas.',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = addScope === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setAddScope(opt.id)}
+                          className={`text-left p-4 rounded-2xl border-2 transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                            active
+                              ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                              : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                              {opt.title}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              {opt.desc}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
+                              active
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {active ? 'Dipilih' : 'Pilih'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* KARTU 2: UNGGAH BERKAS & IDENTITAS NOTA */}
+              {addStep === 2 && (
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      Unggah foto / PDF dan lengkapi identitas berkas
+                    </h4>
+                  </div>
+
+                  <div>
+                    <label className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl border-2 border-dashed border-indigo-400 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-200 text-xs font-extrabold cursor-pointer">
+                      <Camera className="w-4 h-4" />
+                      <span>
+                        {addFiles.length > 0
+                          ? `Tambah / Ubah Foto atau PDF (${addFiles.length}/5)`
+                          : 'Pilih Foto Nota atau Berkas PDF (Maks 5)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        multiple
+                        onChange={handleSelectAddFiles}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {addFiles.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {addFiles.map((f, idx) => {
+                          const isPdfFile = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+                          return (
+                            <div
+                              key={`${f.name}-${idx}`}
+                              className="relative w-16 h-16 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
+                            >
+                              {isPdfFile ? (
+                                <div className="flex flex-col items-center text-rose-600">
+                                  <FileText className="w-5 h-5" />
+                                  <span className="text-[9px] font-bold">PDF</span>
+                                </div>
+                              ) : (
+                                <img
+                                  src={addFilePreviews[idx]}
+                                  alt={f.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddFiles((p) => p.filter((_, i) => i !== idx));
+                                  setAddFilePreviews((p) => p.filter((_, i) => i !== idx));
+                                  setAddFileHashes((p) => p.filter((_, i) => i !== idx));
+                                }}
+                                className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] flex items-center justify-center cursor-pointer"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {addDuplicateMatch && (
+                    <div className="rounded-2xl border-2 border-amber-400 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/40 p-3.5 space-y-2 text-xs">
+                      <div className="font-extrabold text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>Deteksi Duplikat: {addDuplicateMatch.label}</span>
+                      </div>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        Nota/kuitansi ini sudah terdaftar aktif di Album. Anda tidak perlu membuat kartu kembar.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setAddDismissedDupId(addDuplicateMatch.item.id)}
+                        className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      >
+                        Tetap Simpan sebagai Kartu Baru
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Nomor Nota / Kuitansi (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={addReceiptNo}
+                        onChange={(e) => setAddReceiptNo(e.target.value)}
+                        placeholder="Kosong = dibuatkan otomatis"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Tanggal Nota / Kuitansi
+                      </label>
+                      <input
+                        type="date"
+                        value={addReceiptDate}
+                        onChange={(e) => setAddReceiptDate(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Nama Toko / Penerima / Pihak Terkait
+                    </label>
+                    <input
+                      type="text"
+                      value={addStoreName}
+                      onChange={(e) => setAddStoreName(e.target.value)}
+                      placeholder="Contoh: TB Siaga Muda, PT IMK, atau Kas Lapangan"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                    />
+                    <EntityDuplicateGuardHint
+                      value={addStoreName}
+                      existingPool={suggestedAlbumStores}
+                      kind="store"
+                      entityNoun="nama toko / pihak"
+                      onSelectCanonical={(canonical) => setAddStoreName(canonical)}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Total Nominal Fisik di Nota (Rp)
+                      </label>
+                      <CurrencyInput
+                        value={addPhysicalTotal ? Number(addPhysicalTotal) : null}
+                        onChange={(val) => setAddPhysicalTotal(val ? String(val) : '')}
+                        placeholder="Contoh: 4.500.000"
+                        inputClassName="px-3.5 py-2.5 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Kontak Toko / Catatan Singkat
+                      </label>
+                      <input
+                        type="text"
+                        value={addNotes}
+                        onChange={(e) => setAddNotes(e.target.value)}
+                        placeholder="Keterangan singkat..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* KARTU 3: KONFIRMASI SIMPAN */}
+              {addStep === 3 && (
+                <div className="space-y-4">
+                  <h4 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                    Periksa ringkasan sebelum menyimpan ke Album:
+                  </h4>
+                  <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/30 p-4 space-y-2 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Jenis Berkas:</span>
+                      <span className="font-extrabold text-slate-900 dark:text-white">{addScope}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Nomor Nota / Kuitansi:</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        {addReceiptNo.trim() || '(Otomatis oleh sistem)'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Toko / Pihak:</span>
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {addStoreName.trim() || `${currentUser?.name || 'Kas'} / Kas Lapangan`}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Tanggal:</span>
+                      <span className="font-bold text-slate-900 dark:text-white">{addReceiptDate}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Nominal Fisik:</span>
+                      <span className="font-mono font-extrabold text-indigo-700 dark:text-indigo-300">
+                        Rp {(parseFloat(addPhysicalTotal.replace(/\D/g, '')) || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Lampiran Berkas:</span>
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {addFiles.length} berkas
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Navigasi Kartu Q/A */}
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() =>
+                    addStep === 1 ? setIsAddModalOpen(false) : setAddStep((s) => (s - 1) as 1 | 2 | 3)
+                  }
+                  disabled={isSubmittingAdd}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  {addStep > 1 && <ArrowLeft className="w-4 h-4" />}
+                  <span>{addStep === 1 ? 'Tidak, Tutup' : 'Kembali'}</span>
+                </button>
+
+                {addStep < 3 ? (
+                  <button
+                    key="add-next-btn"
+                    type="button"
+                    onClick={() => {
+                      if (addStep === 2 && addFiles.length === 0 && !addReceiptNo.trim() && !addStoreName.trim()) {
+                        setFeedbackError('Unggah minimal 1 berkas atau isi Nomor/Nama Toko terlebih dahulu.');
+                        return;
+                      }
+                      setFeedbackError(null);
+                      setAddStep((s) => (s + 1) as 1 | 2 | 3);
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                  >
+                    <span>Selanjutnya</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    key="add-submit-btn"
+                    type="button"
+                    disabled={isSubmittingAdd}
+                    onClick={() => void handleConfirmAdd()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{isSubmittingAdd ? 'Menyimpan...' : 'Ya, Simpan ke Album'}</span>
                   </button>
                 )}
               </div>
