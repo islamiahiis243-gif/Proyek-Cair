@@ -385,6 +385,7 @@ export interface ProjectReceipt {
   tanggal_nota: string;
   total_nota_fisik?: number;
   lampiran_nota_urls?: string[];
+  file_hashes?: string[];
   notes?: string;
   receipt_scope?: ReceiptScope;
   status_verifikasi?: 'TERCATAT' | 'TERVERIFIKASI' | 'BATAL' | 'DIGANTI';
@@ -407,10 +408,13 @@ export interface ProjectReceiptAlbumItem {
   receiptDate?: string;
   totalPhysicalAmount: number;
   attachmentUrls: string[];
+  fileHashes?: string[];
   linkedMutationsCount: number;
   sampleItemNames: string[];
   rawMutations: MutasiBarang[];
   rawCashMutations?: MutasiKas[];
+  archivedMutations?: MutasiBarang[];
+  archivedCashMutations?: MutasiKas[];
   receiptScope?: ReceiptScope;
   is_batal?: boolean;
   is_ganti?: boolean;

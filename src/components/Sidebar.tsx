@@ -15,6 +15,7 @@ import {
   Hexagon,
   Eye,
   FileText,
+  Images,
   ChevronLeft,
   ChevronRight,
   Sparkles,
@@ -91,6 +92,7 @@ export const Sidebar: React.FC = () => {
     pendingCashApprovalCount,
     pendingDailyProgressApprovalCount,
     dailyProgressKpi,
+    projectReceipts,
     user,
     canViewFinancials,
   } = useApp();
@@ -190,6 +192,16 @@ export const Sidebar: React.FC = () => {
         ? { text: `${dailyProgressKpi.openClientRequestsCount} Mohon`, tone: 'indigo' as BadgeTone }
         : null;
 
+    const activeReceiptsCount = (projectReceipts || []).filter((pr) => {
+      if (pr.is_batal || pr.is_ganti || pr.status_verifikasi === 'BATAL' || pr.status_verifikasi === 'DIGANTI') {
+        return false;
+      }
+      if (!hasFinancialAccess && pr.receipt_scope === 'KAS_OPERASIONAL') {
+        return false;
+      }
+      return true;
+    }).length;
+
     navItems = [
       { id: 'dashboard', label: 'Dasbor & Analitik', icon: LayoutDashboard },
       { id: 'rfin-b-input', label: 'Aktivasi RFIN-B', icon: KeyRound },
@@ -218,6 +230,13 @@ export const Sidebar: React.FC = () => {
             },
           ]
         : []),
+      {
+        id: 'receipt-album',
+        label: 'Album Nota & Kuitansi',
+        icon: Images,
+        badge: activeReceiptsCount > 0 ? `${activeReceiptsCount} Aktif` : null,
+        badgeTone: 'indigo',
+      },
       { id: 'reports', label: 'Studio Laporan PDF', icon: FileText },
       { id: 'settings', label: 'Pengaturan Karyawan & TTE', icon: Settings },
     ];

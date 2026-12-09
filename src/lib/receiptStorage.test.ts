@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildSafeReceiptFields,
   buildProjectReceiptAlbum,
+  findDuplicateReceiptMatch,
   getReceiptSignedUrl,
   isSignedUrlStillValid,
 } from './receiptStorage';
@@ -369,4 +370,125 @@ test('isSignedUrlStillValid detects expired vs unexpired Supabase Storage JWT to
   assert.equal(isSignedUrlStillValid(expiredUrl), false);
   assert.equal(isSignedUrlStillValid(almostExpiredUrl), false);
   assert.equal(isSignedUrlStillValid(badTokenUrl), false);
+});
+
+test('findDuplicateReceiptMatch detects identical file hashes, storage URLs, and normalized ref+store while buildProjectReceiptAlbum retains archived linked rows', () => {
+  const dbReceipts: ProjectReceipt[] = [
+    {
+      id: 'rc-bank-1',
+      project_id: 'p1',
+      reference_no: 'Dari:1190078897879-IMK',
+      nama_toko: 'PT IMK',
+      tanggal_nota: '2026-11-18',
+      total_nota_fisik: 159_840_000,
+      lampiran_nota_urls: [
+        'https://x.supabase.co/storage/v1/object/sign/receipts/p1/slip_imk.jpg?token=old',
+      ],
+      file_hashes: ['sha256-slip-imk-001'],
+      receipt_scope: 'KAS_OPERASIONAL',
+      status_verifikasi: 'TERCATAT',
+      is_batal: false,
+      is_ganti: false,
+    },
+    {
+      id: 'rc-old-void',
+      project_id: 'p1',
+      reference_no: 'Dari:1190078897879-IMK',
+      nama_toko: 'PT IMK',
+      tanggal_nota: '2026-11-18',
+      total_nota_fisik: 159_840_000,
+      lampiran_nota_urls: [],
+      file_hashes: ['sha256-slip-imk-001'],
+      receipt_scope: 'KAS_OPERASIONAL',
+      status_verifikasi: 'DIGANTI',
+      is_batal: false,
+      is_ganti: true,
+    },
+  ];
+
+  const stockMutations: MutasiBarang[] = [
+    {
+      id: 'st-active',
+      barang_id: 'b1',
+      nama_barang: 'Semen 50kg',
+      jenis: 'MASUK',
+      jumlah: 10,
+      satuan: 'sak',
+      tujuan_keperluan: 'Gudang',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-11-18',
+      stok_sebelum: 0,
+      stok_sesudah: 10,
+      receipt_id: 'rc-bank-1',
+    },
+    {
+      id: 'st-batal',
+      barang_id: 'b2',
+      nama_barang: 'Salah Input',
+      jenis: 'MASUK',
+      jumlah: 5,
+      satuan: 'sak',
+      tujuan_keperluan: 'Gudang',
+      pic_penerima_penyerah: 'Budi',
+      tanggal: '2026-11-18',
+      stok_sebelum: 10,
+      stok_sesudah: 10,
+      is_batal: true,
+      status_dokumen: 'BATAL',
+      receipt_id: 'rc-bank-1',
+    },
+  ];
+
+  const cashMutations: MutasiKas[] = [
+    {
+      id: 'cs-dp',
+      jenis: 'MASUK',
+      jumlah_rp: 159_840_000,
+      untuk_apa: 'DP 20% IMK',
+      kategori_keperluan: 'Dana Termin Proyek',
+      pic: 'Sumarlin',
+      tanggal: '2026-11-18',
+      saldo_setelah: 159_840_000,
+      receipt_id: 'rc-bank-1',
+    },
+    {
+      id: 'cs-batal',
+      jenis: 'KELUAR',
+      jumlah_rp: 2_520_000,
+      untuk_apa: 'PPh23 (Batal)',
+      kategori_keperluan: 'Operasional',
+      pic: 'Sumarlin',
+      tanggal: '2026-11-18',
+      saldo_setelah: 159_840_000,
+      is_batal: true,
+      status_dokumen: 'BATAL',
+      receipt_id: 'rc-bank-1',
+    },
+  ];
+
+  const album = buildProjectReceiptAlbum(stockMutations, dbReceipts, cashMutations, 'PT IMK');
+  const activeCard = album.find((a) => a.receiptId === 'rc-bank-1')!;
+  assert.equal(activeCard.linkedMutationsCount, 2); // Hanya 1 stok aktif + 1 kas aktif
+  assert.equal(activeCard.rawMutations.length, 1); // Aktif saja di rawMutations
+  assert.equal(activeCard.archivedMutations?.length, 1); // st-batal tersimpan di archivedMutations
+  assert.equal(activeCard.rawCashMutations?.length, 1); // Aktif saja di rawCashMutations
+  assert.equal(activeCard.archivedCashMutations?.length, 1); // cs-batal tersimpan di archivedCashMutations
+
+  const hashMatch = findDuplicateReceiptMatch(album, { fileHashes: ['sha256-slip-imk-001'] });
+  assert.ok(hashMatch);
+  assert.equal(hashMatch.reason, 'FILE_HASH');
+  assert.equal(hashMatch.item.receiptId, 'rc-bank-1');
+
+  const urlMatch = findDuplicateReceiptMatch(album, {
+    attachmentUrls: ['https://x.supabase.co/storage/v1/object/sign/receipts/p1/slip_imk.jpg?token=new'],
+  });
+  assert.ok(urlMatch);
+  assert.equal(urlMatch.reason, 'EXACT_URL');
+
+  const refMatch = findDuplicateReceiptMatch(album, {
+    referenceNo: 'dari:1190078897879-imk',
+    storeName: 'PT. IMK',
+  });
+  assert.ok(refMatch);
+  assert.equal(refMatch.reason, 'REFERENCE_AND_STORE');
 });

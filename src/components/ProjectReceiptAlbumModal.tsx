@@ -38,11 +38,21 @@ import {
   ArrowLeft,
   Check,
   PenLine,
+  ChevronDown,
+  ChevronUp,
+  Unlink2,
+  GitMerge,
 } from 'lucide-react';
 import { useSmartGesture } from '../hooks/useSmartGesture';
 import { ProjectReceiptAlbumItem, MutasiBarang, MutasiKas, UserProfile, ReceiptScope } from '../types';
 import { formatDateTime, formatRoleLabel } from '../lib/formatters';
-import { supersedeProjectReceipt, voidProjectReceipt, uploadReceiptFile } from '../lib/receiptStorage';
+import {
+  supersedeProjectReceipt,
+  voidProjectReceipt,
+  uploadReceiptFile,
+  mergeProjectReceipts,
+  unlinkReceiptFromTransaction,
+} from '../lib/receiptStorage';
 import { SignedStorageImage, SignedStorageLink } from './SignedStorageImage';
 import { evaluateBatchReceiptBundle } from '../lib/massActionEngine';
 import { generateReceiptBundlePDF } from '../lib/receiptBundlePdf';
@@ -54,6 +64,7 @@ interface ProjectReceiptAlbumModalProps {
   albumItems: ProjectReceiptAlbumItem[];
   currentUser: UserProfile;
   projectId?: string;
+  mode?: 'modal' | 'page';
   onOpenReceiptViewer?: (mutation: MutasiBarang, related: MutasiBarang[]) => void;
   onOpenCashReceiptViewer?: (
     cash: MutasiKas,
@@ -72,6 +83,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
   albumItems,
   currentUser,
   projectId = '',
+  mode = 'modal',
   onOpenReceiptViewer,
   onOpenCashReceiptViewer,
   onSelectForLinking,
@@ -80,10 +92,21 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
 }) => {
   const { tenantBranding, activeRole } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'HAS_FILE' | 'HISTORY'>('ALL');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'HAS_FILE' | 'HISTORY'>('ACTIVE');
   const [scopeFilter, setScopeFilter] = useState<'ALL' | ReceiptScope>('ALL');
   const [selectedAlbumIds, setSelectedAlbumIds] = useState<string[]>([]);
   const [isExportingBundle, setIsExportingBundle] = useState<boolean>(false);
+  const [expandedLinkItemIds, setExpandedLinkItemIds] = useState<Record<string, boolean>>({});
+  const [expandedLinkFilterByCard, setExpandedLinkFilterByCard] = useState<
+    Record<string, 'ALL' | 'ACTIVE' | 'ARCHIVED'>
+  >({});
+  const [unlinkingTxId, setUnlinkingTxId] = useState<string | null>(null);
+  const [isMergeModalOpen, setIsMergeModalOpen] = useState<boolean>(false);
+  const [mergeTargetId, setMergeTargetId] = useState<string>('');
+  const [mergeReason, setMergeReason] = useState<string>(
+    'Digabung ke 1 Nota Induk untuk mencegah duplikasi berkas'
+  );
+  const [isSubmittingMerge, setIsSubmittingMerge] = useState<boolean>(false);
 
   // State Pratinjau Membesar (HD Zoomable Inspect ala Mobile)
   const [inspectingItem, setInspectingItem] = useState<ProjectReceiptAlbumItem | null>(null);
@@ -379,9 +402,79 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
 
   if (!isOpen) return null;
 
+  const isPageMode = mode === 'page';
+  const mergeableCandidates = visibleAlbumItems.filter(
+    (it) =>
+      selectedAlbumIds.includes(it.id) &&
+      Boolean(it.receiptId) &&
+      !it.is_batal &&
+      !it.is_ganti &&
+      it.status_verifikasi !== 'BATAL' &&
+      it.status_verifikasi !== 'DIGANTI'
+  );
+
+  const handleUnlinkSingleTx = async (kind: 'STOCK' | 'CASH', txId: string, receiptNo: string) => {
+    setUnlinkingTxId(txId);
+    setFeedbackError(null);
+    try {
+      const ok = await unlinkReceiptFromTransaction(kind, txId);
+      if (ok) {
+        setFeedbackNotice(`Tautan transaksi berhasil dilepas dari nota ${receiptNo}.`);
+        if (onDataChanged) await onDataChanged();
+      } else {
+        setFeedbackError('Gagal melepas tautan transaksi.');
+      }
+    } finally {
+      setUnlinkingTxId(null);
+    }
+  };
+
+  const handleConfirmMerge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mergeTargetId || mergeableCandidates.length < 2) return;
+    setIsSubmittingMerge(true);
+    setFeedbackError(null);
+    try {
+      const sourceIds = mergeableCandidates
+        .map((c) => c.receiptId!)
+        .filter((id) => id && id !== mergeTargetId);
+      const ok = await mergeProjectReceipts(
+        mergeTargetId,
+        sourceIds,
+        mergeReason.trim() || 'Digabung ke 1 Nota Induk',
+        currentUser
+      );
+      if (ok) {
+        const target = mergeableCandidates.find((c) => c.receiptId === mergeTargetId);
+        setFeedbackNotice(
+          `${mergeableCandidates.length} nota berhasil digabungkan ke Nota Induk "${target?.receiptNo || ''}". Seluruh transaksi tetap aman & tertaut.`
+        );
+        setIsMergeModalOpen(false);
+        setSelectedAlbumIds([]);
+        if (onDataChanged) await onDataChanged();
+      } else {
+        setFeedbackError('Gagal menggabungkan nota. Pastikan koneksi database aktif.');
+      }
+    } finally {
+      setIsSubmittingMerge(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-slate-950/80 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-6xl max-h-[94vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+    <div
+      className={
+        isPageMode
+          ? 'w-full space-y-4'
+          : 'fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-slate-950/80 animate-in fade-in duration-200'
+      }
+    >
+      <div
+        className={
+          isPageMode
+            ? 'w-full bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden'
+            : 'relative w-full max-w-6xl max-h-[94vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden'
+        }
+      >
         {/* Header Modal */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60">
           <div className="flex items-center gap-3">
@@ -391,25 +484,27 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                  Album Galeri Berkas Nota Resmi Proyek
+                  Album Nota &amp; Kuitansi Resmi Proyek
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800">
-                  {visibleAlbumItems.length} Nota Terdaftar
+                  {visibleAlbumItems.filter((i) => !i.is_batal && !i.is_ganti).length} Aktif · {visibleAlbumItems.length} Total
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Koleksi master bukti fisik nota toko: geser lembar berkas, periksa resolusi tajam, atau kelola koreksi (Ganti / Batal sah).
+                1 berkas induk untuk banyak baris Mutasi Barang &amp; Mutasi Dana — klik rincian terhubung untuk cek baris aktif, batal, maupun ganti.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {!isPageMode && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         {/* Notifikasi Umpan Balik */}
@@ -565,6 +660,20 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                           : `Unduh Bundel PDF (${bundleEval.eligibleItems.length} Nota)`}
                       </span>
                     </button>
+                    {!hideCashDetails && mergeableCandidates.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMergeTargetId(mergeableCandidates[0]?.receiptId || '');
+                          setMergeReason('Digabung ke 1 Nota Induk untuk mencegah duplikasi berkas');
+                          setIsMergeModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold shadow-xs cursor-pointer transition-colors"
+                      >
+                        <GitMerge className="w-3.5 h-3.5" />
+                        <span>Gabungkan {mergeableCandidates.length} Nota Jadi 1 Induk</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setSelectedAlbumIds([])}
@@ -770,11 +879,238 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                           )}
                         </div>
 
-                        {item.sampleItemNames.length > 0 && (
-                          <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-[10px] text-slate-600 dark:text-slate-300 line-clamp-2">
-                            <b>Item Terhubung ({item.linkedMutationsCount}):</b> {item.sampleItemNames.join(', ')}
-                          </div>
-                        )}
+                        {(() => {
+                          const allStock = [...(item.rawMutations || []), ...(item.archivedMutations || [])];
+                          const allCash = hideCashDetails
+                            ? []
+                            : [...(item.rawCashMutations || []), ...(item.archivedCashMutations || [])];
+                          const isArchStock = (m: MutasiBarang) =>
+                            Boolean(m.is_batal || m.is_ganti || m.status_dokumen === 'BATAL' || m.status_dokumen === 'DIGANTI');
+                          const isArchCash = (c: MutasiKas) =>
+                            Boolean(c.is_batal || c.is_ganti || c.status_dokumen === 'BATAL' || c.status_dokumen === 'DIGANTI');
+                          const activeStock = allStock.filter((m) => !isArchStock(m));
+                          const archivedStock = allStock.filter(isArchStock);
+                          const activeCash = allCash.filter((c) => !isArchCash(c));
+                          const archivedCash = allCash.filter(isArchCash);
+                          const activeCount = activeStock.length + activeCash.length;
+                          const archivedCount = archivedStock.length + archivedCash.length;
+                          const totalLinks = activeCount + archivedCount;
+                          const isExpanded = Boolean(expandedLinkItemIds[item.id]);
+                          const linkFilter = expandedLinkFilterByCard[item.id] || 'ALL';
+
+                          if (totalLinks === 0 && item.sampleItemNames.length === 0) return null;
+
+                          return (
+                            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedLinkItemIds((prev) => ({
+                                    ...prev,
+                                    [item.id]: !prev[item.id],
+                                  }));
+                                }}
+                                className="w-full p-2 text-left flex items-center justify-between gap-2 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0 flex-1 text-[10px] text-slate-700 dark:text-slate-200">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                                    <span>Terhubung ({totalLinks}):</span>
+                                    <span className="text-emerald-700 dark:text-emerald-300">{activeCount} Aktif</span>
+                                    {archivedCount > 0 && (
+                                      <span className="text-amber-700 dark:text-amber-300">· {archivedCount} Batal/Ganti</span>
+                                    )}
+                                  </div>
+                                  {item.sampleItemNames.length > 0 && (
+                                    <div className="text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                      {item.sampleItemNames.join(', ')}
+                                    </div>
+                                  )}
+                                </div>
+                                <span className="shrink-0 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
+                                  <span>{isExpanded ? 'Tutup' : 'Rincian'}</span>
+                                  {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                </span>
+                              </button>
+
+                              {isExpanded && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="px-2.5 pb-2.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2 bg-white/70 dark:bg-slate-900/60"
+                                >
+                                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                    {(
+                                      [
+                                        { id: 'ALL', label: `Semua (${totalLinks})` },
+                                        { id: 'ACTIVE', label: `Aktif (${activeCount})` },
+                                        { id: 'ARCHIVED', label: `Batal/Ganti (${archivedCount})` },
+                                      ] as const
+                                    ).map((pill) => (
+                                      <button
+                                        key={pill.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedLinkFilterByCard((prev) => ({
+                                            ...prev,
+                                            [item.id]: pill.id,
+                                          }))
+                                        }
+                                        className={`px-2 py-0.5 rounded-full font-bold cursor-pointer transition-colors ${
+                                          linkFilter === pill.id
+                                            ? 'bg-indigo-600 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                                        }`}
+                                      >
+                                        {pill.label}
+                                      </button>
+                                    ))}
+                                  </div>
+
+                                  <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+                                    {allStock
+                                      .filter((m) =>
+                                        linkFilter === 'ACTIVE'
+                                          ? !isArchStock(m)
+                                          : linkFilter === 'ARCHIVED'
+                                          ? isArchStock(m)
+                                          : true
+                                      )
+                                      .map((m) => {
+                                        const isBatal = Boolean(m.is_batal || m.status_dokumen === 'BATAL');
+                                        const isGanti = Boolean(m.is_ganti || m.status_dokumen === 'DIGANTI');
+                                        return (
+                                          <div
+                                            key={m.id}
+                                            className={`rounded-lg border px-2 py-1.5 text-[10px] flex items-start justify-between gap-2 ${
+                                              isBatal || isGanti
+                                                ? 'border-amber-200/80 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/20 opacity-80'
+                                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                                            }`}
+                                          >
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex flex-wrap items-center gap-1">
+                                                <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200">
+                                                  Barang {m.jenis}
+                                                </span>
+                                                <span
+                                                  className={`px-1.5 py-0.2 rounded font-bold ${
+                                                    isBatal
+                                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200'
+                                                      : isGanti
+                                                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200'
+                                                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200'
+                                                  }`}
+                                                >
+                                                  {isBatal ? 'Batal' : isGanti ? 'Diganti' : 'Aktif'}
+                                                </span>
+                                              </div>
+                                              <div className="font-bold text-slate-800 dark:text-slate-100 truncate mt-0.5">
+                                                {m.nama_barang} ({Number(m.jumlah || 0).toLocaleString('id-ID')} {m.satuan})
+                                              </div>
+                                              <div className="text-slate-500 dark:text-slate-400">
+                                                {m.tanggal ? formatDateTime(m.tanggal).split(',')[0] : '-'}
+                                              </div>
+                                            </div>
+                                            {!hideCashDetails && !isBatal && !isGanti && m.receipt_id && (
+                                              <button
+                                                type="button"
+                                                disabled={unlinkingTxId === m.id}
+                                                onClick={() => handleUnlinkSingleTx('STOCK', m.id, item.receiptNo)}
+                                                title="Lepas tautan baris ini dari nota induk"
+                                                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-1 rounded bg-slate-100 hover:bg-rose-100 dark:bg-slate-800 dark:hover:bg-rose-950/60 text-slate-600 hover:text-rose-700 dark:text-slate-300 dark:hover:text-rose-300 font-semibold cursor-pointer"
+                                              >
+                                                <Unlink2 className="w-3 h-3" />
+                                                <span>Lepas</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+
+                                    {allCash
+                                      .filter((c) =>
+                                        linkFilter === 'ACTIVE'
+                                          ? !isArchCash(c)
+                                          : linkFilter === 'ARCHIVED'
+                                          ? isArchCash(c)
+                                          : true
+                                      )
+                                      .map((c) => {
+                                        const isBatal = Boolean(c.is_batal || c.status_dokumen === 'BATAL');
+                                        const isGanti = Boolean(c.is_ganti || c.status_dokumen === 'DIGANTI');
+                                        return (
+                                          <div
+                                            key={c.id}
+                                            className={`rounded-lg border px-2 py-1.5 text-[10px] flex items-start justify-between gap-2 ${
+                                              isBatal || isGanti
+                                                ? 'border-amber-200/80 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/20 opacity-80'
+                                                : 'border-blue-200/80 dark:border-blue-900/60 bg-blue-50/30 dark:bg-blue-950/20'
+                                            }`}
+                                          >
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex flex-wrap items-center gap-1">
+                                                <span className="px-1.5 py-0.2 rounded bg-blue-100 dark:bg-blue-950/80 font-bold text-blue-800 dark:text-blue-200">
+                                                  Kas {c.jenis}
+                                                </span>
+                                                <span
+                                                  className={`px-1.5 py-0.2 rounded font-bold ${
+                                                    isBatal
+                                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200'
+                                                      : isGanti
+                                                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200'
+                                                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200'
+                                                  }`}
+                                                >
+                                                  {isBatal ? 'Batal' : isGanti ? 'Diganti' : 'Aktif'}
+                                                </span>
+                                              </div>
+                                              <div className="font-bold text-slate-800 dark:text-slate-100 truncate mt-0.5">
+                                                {c.untuk_apa}
+                                              </div>
+                                              <div className="text-slate-500 dark:text-slate-400 font-mono">
+                                                Rp {Number(c.jumlah_rp || 0).toLocaleString('id-ID')} · {c.tanggal ? formatDateTime(c.tanggal).split(',')[0] : '-'}
+                                              </div>
+                                            </div>
+                                            {!isBatal && !isGanti && c.receipt_id && (
+                                              <button
+                                                type="button"
+                                                disabled={unlinkingTxId === c.id}
+                                                onClick={() => handleUnlinkSingleTx('CASH', c.id, item.receiptNo)}
+                                                title="Lepas tautan transaksi kas ini dari kuitansi induk"
+                                                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-1 rounded bg-slate-100 hover:bg-rose-100 dark:bg-slate-800 dark:hover:bg-rose-950/60 text-slate-600 hover:text-rose-700 dark:text-slate-300 dark:hover:text-rose-300 font-semibold cursor-pointer"
+                                              >
+                                                <Unlink2 className="w-3 h-3" />
+                                                <span>Lepas</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+
+                                    {allStock.filter((m) =>
+                                      linkFilter === 'ACTIVE'
+                                        ? !isArchStock(m)
+                                        : linkFilter === 'ARCHIVED'
+                                        ? isArchStock(m)
+                                        : true
+                                    ).length === 0 &&
+                                      allCash.filter((c) =>
+                                        linkFilter === 'ACTIVE'
+                                          ? !isArchCash(c)
+                                          : linkFilter === 'ARCHIVED'
+                                          ? isArchCash(c)
+                                          : true
+                                      ).length === 0 && (
+                                        <div className="py-2 text-center text-[10px] text-slate-400">
+                                          Tidak ada baris pada filter ini.
+                                        </div>
+                                      )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {item.alasan_batal_ganti && (
                           <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-[10px] text-amber-800 dark:text-amber-200">
@@ -857,18 +1193,20 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
         </div>
 
         {/* Footer Modal */}
-        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 flex items-center justify-between text-xs">
-          <div className="text-slate-500 dark:text-slate-400 text-[11px]">
-            💡 Seluruh foto bon tersimpan di entitas master proyek tanpa duplikasi berkas.
+        {!isPageMode && (
+          <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 flex items-center justify-between text-xs">
+            <div className="text-slate-500 dark:text-slate-400 text-[11px]">
+              💡 1 berkas induk di Album dapat dirujuk banyak baris Mutasi Barang &amp; Mutasi Dana tanpa duplikasi.
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-bold transition-colors cursor-pointer"
+            >
+              Tutup Album
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-bold transition-colors cursor-pointer"
-          >
-            Tutup Album
-          </button>
-        </div>
+        )}
       </div>
 
       {/* =========================================================================
@@ -1528,6 +1866,112 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                     <span>{isSubmittingVoid ? 'Membatalkan...' : 'Ya, Batalkan Nota'}</span>
                   </button>
                 )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL GABUNGKAN NOTA TERPILIH JADI 1 NOTA INDUK (Kartu Q/A Interaktif)
+      ========================================================================= */}
+      {isMergeModalOpen && mergeableCandidates.length >= 2 && (
+        <div className="fixed inset-0 z-70 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 animate-in fade-in duration-200">
+          <div className="w-full max-w-xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-amber-500/40 overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-6 py-4 bg-gradient-to-r from-amber-600 to-indigo-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <GitMerge className="w-6 h-6" />
+                <div>
+                  <h3 className="text-base font-extrabold">
+                    Gabungkan {mergeableCandidates.length} Nota Jadi 1 Induk
+                  </h3>
+                  <p className="text-xs text-white/85">
+                    Semua transaksi barang &amp; kas akan dialihkan aman ke Nota Induk pilihan Anda.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMergeModalOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-white/20 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmMerge} className="p-6 space-y-4 overflow-y-auto">
+              <div className="space-y-2">
+                <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  Pilih mana yang menjadi Nota Induk utama?
+                </div>
+                <div className="space-y-2">
+                  {mergeableCandidates.map((cand) => {
+                    const isSelectedTarget = mergeTargetId === cand.receiptId;
+                    return (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        onClick={() => setMergeTargetId(cand.receiptId || '')}
+                        className={`w-full text-left p-3.5 rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                          isSelectedTarget
+                            ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                            : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {cand.receiptNo} · {cand.storeName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            {cand.receiptDate ? formatDateTime(cand.receiptDate).split(',')[0] : '-'} · Rp{' '}
+                            {cand.totalPhysicalAmount.toLocaleString('id-ID')} · {cand.linkedMutationsCount} baris aktif
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
+                            isSelectedTarget
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {isSelectedTarget ? 'Nota Induk' : 'Pilih'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Catatan Jejak Audit Penggabungan
+                </label>
+                <input
+                  type="text"
+                  value={mergeReason}
+                  onChange={(e) => setMergeReason(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                  placeholder="Contoh: 1 slip transfer dirujuk oleh 2 pos kas"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsMergeModalOpen(false)}
+                  disabled={isSubmittingMerge}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={!mergeTargetId || isSubmittingMerge}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                >
+                  <GitMerge className="w-4 h-4" />
+                  <span>{isSubmittingMerge ? 'Menggabungkan...' : 'Ya, Gabungkan Sekarang'}</span>
+                </button>
               </div>
             </form>
           </div>

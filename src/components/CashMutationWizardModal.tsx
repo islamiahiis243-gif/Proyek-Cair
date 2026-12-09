@@ -50,7 +50,14 @@ import {
 } from '../lib/cashflowEngine';
 import { buildOccurredAtIso, formatIndonesianDate } from '../lib/stockMutationEngine';
 import { formatRoleLabel, formatRupiah } from '../lib/formatters';
-import { fetchSupplierStores, saveSupplierStore, uploadReceiptFile } from '../lib/receiptStorage';
+import {
+  buildProjectReceiptAlbum,
+  computeFileSha256,
+  fetchSupplierStores,
+  findDuplicateReceiptMatch,
+  saveSupplierStore,
+  uploadReceiptFile,
+} from '../lib/receiptStorage';
 import {
   areEntitiesEquivalent,
   deduplicateEntities,
@@ -194,6 +201,7 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
     currentCashBalance,
     cashMutations,
     stockMutations,
+    projectReceipts,
     items,
     tenantBranding,
     activeProjectId,
@@ -218,6 +226,58 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
   const [lastSavedSummary, setLastSavedSummary] = useState('');
   const [stores, setStores] = useState<SupplierStore[]>([]);
   const [showExtraNote, setShowExtraNote] = useState(false);
+  const [proofMode, setProofMode] = useState<'UPLOAD' | 'ALBUM'>('UPLOAD');
+  const [albumSearch, setAlbumSearch] = useState('');
+  const [uploadedFileHashes, setUploadedFileHashes] = useState<string[]>([]);
+  const [dismissedDuplicateId, setDismissedDuplicateId] = useState<string | null>(null);
+
+  const activeAlbumReceipts = useMemo(() => {
+    return buildProjectReceiptAlbum(
+      stockMutations,
+      projectReceipts,
+      cashMutations,
+      tenantBranding.clientName
+    ).filter(
+      (it) =>
+        !it.is_batal &&
+        !it.is_ganti &&
+        it.status_verifikasi !== 'BATAL' &&
+        it.status_verifikasi !== 'DIGANTI'
+    );
+  }, [stockMutations, projectReceipts, cashMutations, tenantBranding.clientName]);
+
+  const filteredAlbumForCash = useMemo(() => {
+    const q = albumSearch.trim().toLowerCase();
+    if (!q) return activeAlbumReceipts.slice(0, 12);
+    return activeAlbumReceipts
+      .filter(
+        (it) =>
+          it.receiptNo.toLowerCase().includes(q) ||
+          it.storeName.toLowerCase().includes(q) ||
+          it.sampleItemNames.some((n) => n.toLowerCase().includes(q))
+      )
+      .slice(0, 12);
+  }, [activeAlbumReceipts, albumSearch]);
+
+  const duplicateReceiptMatch = useMemo(() => {
+    if (answers.receipt_id) return null;
+    const match = findDuplicateReceiptMatch(activeAlbumReceipts, {
+      fileHashes: uploadedFileHashes,
+      referenceNo: answers.nomor_kuitansi,
+      storeName: answers.nama_toko,
+      attachmentUrls: answers.lampiran_nota_urls,
+    });
+    if (!match || match.item.id === dismissedDuplicateId) return null;
+    return match;
+  }, [
+    answers.receipt_id,
+    answers.nomor_kuitansi,
+    answers.nama_toko,
+    answers.lampiran_nota_urls,
+    uploadedFileHashes,
+    activeAlbumReceipts,
+    dismissedDuplicateId,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -416,13 +476,19 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
     setStepError(null);
     try {
       const uploaded: string[] = [];
+      const newHashes: string[] = [];
       for (const file of toUpload) {
+        const hash = await computeFileSha256(file);
+        if (hash) newHashes.push(hash);
         const url = await uploadReceiptFile(
           file,
           activeProjectId || tenantBranding.projectId || '',
           answers.nomor_kuitansi || 'kuitansi_kas'
         );
         uploaded.push(url);
+      }
+      if (newHashes.length > 0) {
+        setUploadedFileHashes((prev) => Array.from(new Set([...prev, ...newHashes])));
       }
       setAnswers((prev) => ({
         ...prev,
@@ -1116,52 +1182,203 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
                 />
               </div>
 
-              {/* Pilihan Toggle Status Bukti Kuitansi */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="min-h-[58px] rounded-2xl border-2 border-blue-400 bg-blue-50/70 px-4 py-3 text-sm sm:text-base font-extrabold text-blue-950 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-100 flex items-center justify-between gap-2 cursor-pointer">
-                  <span className="flex items-center gap-2">
-                    <Camera className="h-5 w-5 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span>
-                      {uploadingFiles
-                        ? 'Mengunggah...'
-                        : answers.lampiran_nota_urls.length > 0
-                        ? `Bukti Terlampir (${answers.lampiran_nota_urls.length}/5)`
-                        : 'Unggah Foto / PDF Bukti'}
-                    </span>
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    multiple
-                    disabled={uploadingFiles || answers.lampiran_nota_urls.length >= 5}
-                    onChange={handleUploadProofFiles}
-                    className="hidden"
-                  />
-                </label>
+              {/* Toggle Sumber Bukti: Unggah Baru vs Pilih dari Album */}
+              <div className="space-y-3">
+                <div className="inline-flex rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setProofMode('UPLOAD')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                      proofMode === 'UPLOAD'
+                        ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Unggah Berkas Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProofMode('ALBUM')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                      proofMode === 'ALBUM'
+                        ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Pilih dari Album ({activeAlbumReceipts.length})
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAnswers((p) => ({
-                      ...p,
-                      status_bukti:
-                        p.status_bukti === 'BUKTI_MENYUSUL' ? 'TANPA_BUKTI' : 'BUKTI_MENYUSUL',
-                    }))
-                  }
-                  className={`min-h-[58px] rounded-2xl border-2 px-4 py-3 text-left text-sm sm:text-base font-bold flex items-center justify-between gap-2 cursor-pointer ${
-                    answers.status_bukti === 'BUKTI_MENYUSUL'
-                      ? 'border-sky-500 bg-sky-50 text-sky-950 dark:bg-sky-950/50 dark:text-sky-100'
-                      : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Clock className="h-5 w-5 shrink-0" />
-                    <span>Bukti kuitansi menyusul</span>
-                  </span>
-                  {answers.status_bukti === 'BUKTI_MENYUSUL' && (
-                    <Check className="h-4 w-4 text-sky-600 shrink-0" />
-                  )}
-                </button>
+                {answers.receipt_id && (
+                  <div className="rounded-2xl border border-indigo-300 bg-indigo-50/80 dark:border-indigo-700 dark:bg-indigo-950/40 px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-indigo-900 dark:text-indigo-200">
+                      ✓ Tertaut ke Nota/Kuitansi Induk Album ({answers.nomor_kuitansi || 'Terpilih'})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAnswers((p) => ({
+                          ...p,
+                          receipt_id: undefined,
+                          lampiran_nota_urls: [],
+                          status_bukti: 'TANPA_BUKTI',
+                        }))
+                      }
+                      className="text-rose-600 hover:underline font-bold cursor-pointer"
+                    >
+                      Lepas Tautan
+                    </button>
+                  </div>
+                )}
+
+                {duplicateReceiptMatch && (
+                  <div className="rounded-2xl border-2 border-amber-400 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/40 p-3.5 space-y-2.5 text-xs">
+                    <div className="font-extrabold text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Deteksi Duplikat: {duplicateReceiptMatch.label}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const matched = duplicateReceiptMatch.item;
+                          setAnswers((p) => ({
+                            ...p,
+                            receipt_id: matched.receiptId || undefined,
+                            nomor_kuitansi: matched.receiptNo || p.nomor_kuitansi,
+                            nama_toko: matched.storeName || p.nama_toko,
+                            toko_kontak: matched.storeContact || p.toko_kontak,
+                            lampiran_nota_urls:
+                              matched.attachmentUrls.length > 0
+                                ? [...matched.attachmentUrls]
+                                : p.lampiran_nota_urls,
+                            status_bukti:
+                              matched.attachmentUrls.length > 0 ? 'TERLAMPIR' : p.status_bukti,
+                          }));
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold cursor-pointer"
+                      >
+                        Ya, Tautkan ke Nota Ini
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDismissedDuplicateId(duplicateReceiptMatch.item.id)}
+                        className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      >
+                        Tetap Simpan Terpisah
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {proofMode === 'ALBUM' ? (
+                  <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/40 dark:bg-indigo-950/20 p-3 space-y-2.5">
+                    <input
+                      type="text"
+                      value={albumSearch}
+                      onChange={(e) => setAlbumSearch(e.target.value)}
+                      placeholder="Cari nomor nota/kuitansi atau nama pihak di Album..."
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs text-slate-900 dark:text-white"
+                    />
+                    <div className="max-h-52 overflow-y-auto space-y-1.5">
+                      {filteredAlbumForCash.length === 0 ? (
+                        <div className="py-4 text-center text-xs text-slate-500">
+                          Belum ada nota/kuitansi aktif yang cocok di Album.
+                        </div>
+                      ) : (
+                        filteredAlbumForCash.map((rc) => {
+                          const isSelected = answers.receipt_id && answers.receipt_id === rc.receiptId;
+                          return (
+                            <button
+                              key={rc.id}
+                              type="button"
+                              onClick={() => {
+                                setAnswers((p) => ({
+                                  ...p,
+                                  receipt_id: rc.receiptId || undefined,
+                                  nomor_kuitansi: rc.receiptNo || p.nomor_kuitansi,
+                                  nama_toko: rc.storeName || p.nama_toko,
+                                  toko_kontak: rc.storeContact || p.toko_kontak,
+                                  lampiran_nota_urls:
+                                    rc.attachmentUrls.length > 0
+                                      ? [...rc.attachmentUrls]
+                                      : p.lampiran_nota_urls,
+                                  status_bukti:
+                                    rc.attachmentUrls.length > 0 ? 'TERLAMPIR' : p.status_bukti,
+                                }));
+                              }}
+                              className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 text-xs ${
+                                isSelected
+                                  ? 'border-indigo-600 bg-indigo-100/70 dark:bg-indigo-950/60'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-extrabold text-slate-900 dark:text-white truncate">
+                                  {rc.receiptNo} · {rc.storeName}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {rc.receiptDate ? rc.receiptDate.slice(0, 10) : '-'} · Rp{' '}
+                                  {rc.totalPhysicalAmount.toLocaleString('id-ID')} · {rc.linkedMutationsCount} baris
+                                </div>
+                              </div>
+                              <span className="shrink-0 px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold">
+                                {isSelected ? 'Terpilih' : 'Tautkan'}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="min-h-[58px] rounded-2xl border-2 border-blue-400 bg-blue-50/70 px-4 py-3 text-sm sm:text-base font-extrabold text-blue-950 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-100 flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="flex items-center gap-2">
+                        <Camera className="h-5 w-5 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span>
+                          {uploadingFiles
+                            ? 'Mengunggah...'
+                            : answers.lampiran_nota_urls.length > 0
+                            ? `Bukti Terlampir (${answers.lampiran_nota_urls.length}/5)`
+                            : 'Unggah Foto / PDF Bukti'}
+                        </span>
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        multiple
+                        disabled={uploadingFiles || answers.lampiran_nota_urls.length >= 5}
+                        onChange={handleUploadProofFiles}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAnswers((p) => ({
+                          ...p,
+                          status_bukti:
+                            p.status_bukti === 'BUKTI_MENYUSUL' ? 'TANPA_BUKTI' : 'BUKTI_MENYUSUL',
+                        }))
+                      }
+                      className={`min-h-[58px] rounded-2xl border-2 px-4 py-3 text-left text-sm sm:text-base font-bold flex items-center justify-between gap-2 cursor-pointer ${
+                        answers.status_bukti === 'BUKTI_MENYUSUL'
+                          ? 'border-sky-500 bg-sky-50 text-sky-950 dark:bg-sky-950/50 dark:text-sky-100'
+                          : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Clock className="h-5 w-5 shrink-0" />
+                        <span>Bukti kuitansi menyusul</span>
+                      </span>
+                      {answers.status_bukti === 'BUKTI_MENYUSUL' && (
+                        <Check className="h-4 w-4 text-sky-600 shrink-0" />
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {answers.lampiran_nota_urls.length > 0 && (

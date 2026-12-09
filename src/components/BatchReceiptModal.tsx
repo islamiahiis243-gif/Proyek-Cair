@@ -29,7 +29,15 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { MutasiBarang, SupplierStore, UserProfile, ProjectReceiptAlbumItem } from '../types';
-import { uploadReceiptFile, fetchSupplierStores, saveSupplierStore, buildProjectReceiptAlbum, createProjectReceipt } from '../lib/receiptStorage';
+import {
+  uploadReceiptFile,
+  fetchSupplierStores,
+  saveSupplierStore,
+  buildProjectReceiptAlbum,
+  createProjectReceipt,
+  computeFileSha256,
+  findDuplicateReceiptMatch,
+} from '../lib/receiptStorage';
 import { SignedStorageImage, SignedStorageLink } from './SignedStorageImage';
 import { getSupabaseClient } from '../lib/supabase';
 import { formatDateTime, formatRoleLabel } from '../lib/formatters';
@@ -73,7 +81,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   projectId,
   onSuccess
 }) => {
-  const { activeRole } = useApp();
+  const { activeRole, projectReceipts, cashMutations, tenantBranding } = useApp();
   // State Langkah Alur (Pertanyaan -> Pilih Album / Form Baru)
   const [flowStep, setFlowStep] = useState<ReceiptFlowStep>('QUESTION');
   const [formQaStep, setFormQaStep] = useState<1 | 2 | 3>(1);
@@ -109,14 +117,27 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitProgress, setSubmitProgress] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const [selectedFileHashes, setSelectedFileHashes] = useState<string[]>([]);
+  const [dismissedDuplicateId, setDismissedDuplicateId] = useState<string | null>(null);
 
-  // Bangun Album Nota Proyek dari seluruh mutasi yang ada
+  // Bangun Album Nota Proyek dari seluruh mutasi & master project_receipts
   const albumItems = useMemo(() => {
     const pool = allStockMutations && allStockMutations.length > 0
       ? allStockMutations
       : [...targetMutations, ...availablePendingMutations];
-    return buildProjectReceiptAlbum(pool);
-  }, [allStockMutations, targetMutations, availablePendingMutations]);
+    return buildProjectReceiptAlbum(pool, projectReceipts, cashMutations, tenantBranding.clientName);
+  }, [allStockMutations, targetMutations, availablePendingMutations, projectReceipts, cashMutations, tenantBranding.clientName]);
+
+  const duplicateMatch = useMemo(() => {
+    if (flowStep !== 'FORM_NEW') return null;
+    const match = findDuplicateReceiptMatch(albumItems, {
+      fileHashes: selectedFileHashes,
+      referenceNo: receiptNo,
+      storeName,
+    });
+    if (!match || match.item.id === dismissedDuplicateId) return null;
+    return match;
+  }, [flowStep, albumItems, selectedFileHashes, receiptNo, storeName, dismissedDuplicateId]);
 
   // Filter Album Nota berdasarkan pencarian
   const filteredAlbumItems = useMemo(() => {
@@ -211,7 +232,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   };
 
   // Handle Pilih / Jepret Berkas Foto Nota
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const newFiles = Array.from(e.target.files);
       const combined = [...selectedFiles, ...newFiles].slice(0, 5); // Maksimal 5 lembar
@@ -220,6 +241,10 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
       // Buat preview thumbnail
       const previews = combined.map((file) => URL.createObjectURL(file));
       setFilePreviews(previews);
+
+      // Hitung SHA-256 tiap berkas untuk deteksi duplikat otomatis
+      const hashes = await Promise.all(combined.map((f) => computeFileSha256(f)));
+      setSelectedFileHashes(hashes.filter(Boolean));
     }
   };
 
@@ -228,6 +253,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
     setSelectedFiles(updatedFiles);
     const updatedPreviews = filePreviews.filter((_, idx) => idx !== index);
     setFilePreviews(updatedPreviews);
+    setSelectedFileHashes((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   // Toggle Tambah/Hapus Item Mutasi Lain ke Nota Ini
@@ -396,6 +422,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
           tanggal_nota: receiptDate ? receiptDate : getLocalDateIso(),
           total_nota_fisik: effectiveNotaTotal,
           lampiran_nota_urls: finalAttachmentUrls,
+          file_hashes: selectedFileHashes,
           status_verifikasi: 'TERCATAT',
           created_by: currentUser.id,
           created_by_name: currentUser.name || 'Clerk'
@@ -1157,6 +1184,31 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
                           </div>
                         );
                       })}
+                    </div>
+                  </div>
+                )}
+
+                {duplicateMatch && (
+                  <div className="rounded-2xl border-2 border-amber-400 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/40 p-3.5 space-y-2.5 text-xs">
+                    <div className="font-extrabold text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Deteksi Duplikat: {duplicateMatch.label}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmLinkReceipt(duplicateMatch.item)}
+                        className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold cursor-pointer"
+                      >
+                        Ya, Tautkan ke Nota Ini
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDismissedDuplicateId(duplicateMatch.item.id)}
+                        className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      >
+                        Tetap Buat Nota Baru
+                      </button>
                     </div>
                   </div>
                 )}

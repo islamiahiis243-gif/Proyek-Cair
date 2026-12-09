@@ -461,6 +461,7 @@ export async function createProjectReceipt(
         tanggal_nota: safe.tanggal_nota,
         total_nota_fisik: receipt.total_nota_fisik || 0,
         lampiran_nota_urls: receipt.lampiran_nota_urls || [],
+        file_hashes: receipt.file_hashes || [],
         notes: receipt.notes || null,
         receipt_scope: receipt.receipt_scope || 'BELANJA_BARANG',
         status_verifikasi: receipt.status_verifikasi || 'TERCATAT',
@@ -768,6 +769,275 @@ export async function voidProjectReceipt(
 }
 
 /**
+ * Hitung sidik jari SHA-256 dari berkas gambar/PDF agar deteksi duplikat akurat
+ * meskipun nama file atau nomor nota ditulis berbeda.
+ */
+export async function computeFileSha256(file: Blob): Promise<string> {
+  try {
+    if (typeof crypto === 'undefined' || !crypto.subtle) return '';
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return '';
+  }
+}
+
+export interface DuplicateReceiptMatchResult {
+  item: ProjectReceiptAlbumItem;
+  reason: 'FILE_HASH' | 'REFERENCE_AND_STORE' | 'EXACT_URL';
+  label: string;
+}
+
+const stripUrlToken = (rawUrl: string): string => {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return '';
+  const qIdx = clean.indexOf('?');
+  return qIdx >= 0 ? clean.slice(0, qIdx) : clean;
+};
+
+/**
+ * Deteksi apakah berkas/nomor nota yang sedang diunggah sudah terdaftar di Album aktif
+ * sehingga user bisa langsung menautkan ke Nota Induk tanpa membuat kartu ganda.
+ */
+export function findDuplicateReceiptMatch(
+  albumItems: ProjectReceiptAlbumItem[],
+  candidate: {
+    fileHashes?: string[];
+    referenceNo?: string;
+    storeName?: string;
+    receiptDate?: string;
+    attachmentUrls?: string[];
+  }
+): DuplicateReceiptMatchResult | null {
+  const activeItems = (albumItems || []).filter(
+    (it) =>
+      !it.is_batal &&
+      !it.is_ganti &&
+      it.status_verifikasi !== 'BATAL' &&
+      it.status_verifikasi !== 'DIGANTI'
+  );
+  if (activeItems.length === 0) return null;
+
+  const hashSet = new Set((candidate.fileHashes || []).map((h) => h.trim()).filter(Boolean));
+  if (hashSet.size > 0) {
+    for (const item of activeItems) {
+      if ((item.fileHashes || []).some((h) => hashSet.has(h))) {
+        return {
+          item,
+          reason: 'FILE_HASH',
+          label: `Berkas foto/PDF identik sudah ada pada nota "${item.receiptNo}" (${item.storeName}).`,
+        };
+      }
+    }
+  }
+
+  const candidateUrlPaths = new Set(
+    (candidate.attachmentUrls || []).map(stripUrlToken).filter(Boolean)
+  );
+  if (candidateUrlPaths.size > 0) {
+    for (const item of activeItems) {
+      if ((item.attachmentUrls || []).some((u) => candidateUrlPaths.has(stripUrlToken(u)))) {
+        return {
+          item,
+          reason: 'EXACT_URL',
+          label: `Lampiran berkas yang sama sudah terdaftar pada "${item.receiptNo}" (${item.storeName}).`,
+        };
+      }
+    }
+  }
+
+  const refNorm = normalizeReceiptRef(candidate.referenceNo);
+  const storeNorm = normalizeReceiptStoreName(candidate.storeName);
+  if (refNorm && storeNorm) {
+    for (const item of activeItems) {
+      if (
+        normalizeReceiptRef(item.receiptNo) === refNorm &&
+        doReceiptStoresMatch(item.storeName, candidate.storeName)
+      ) {
+        return {
+          item,
+          reason: 'REFERENCE_AND_STORE',
+          label: `Nomor bukti "${item.receiptNo}" dari "${item.storeName}" sudah tercatat di Album.`,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Gabungkan beberapa kartu nota/kuitansi aktif menjadi 1 Nota Induk tunggal.
+ * Seluruh baris Mutasi Barang & Mutasi Dana dipindahkan ke Nota Induk secara aman tanpa menghapus transaksi.
+ */
+export async function mergeProjectReceipts(
+  targetReceiptId: string,
+  sourceReceiptIds: string[],
+  reason = 'Digabung ke 1 Nota Induk untuk mencegah duplikasi berkas',
+  _currentUser?: { id?: string; name?: string }
+): Promise<boolean> {
+  if (!isUUID(targetReceiptId)) return false;
+  const cleanSources = Array.from(new Set(sourceReceiptIds)).filter(
+    (id) => isUUID(id) && id !== targetReceiptId
+  );
+  if (cleanSources.length === 0) return false;
+
+  try {
+    const client = getSupabaseClient();
+    if (!client) return false;
+
+    const { data: targetRow, error: targetErr } = await client
+      .from('project_receipts')
+      .select('*')
+      .eq('id', targetReceiptId)
+      .single();
+    if (targetErr || !targetRow) return false;
+
+    const { data: sourceRows } = await client
+      .from('project_receipts')
+      .select('*')
+      .in('id', cleanSources);
+
+    const mergedUrls = new Set<string>(
+      Array.isArray(targetRow.lampiran_nota_urls) ? targetRow.lampiran_nota_urls.filter(Boolean) : []
+    );
+    const mergedHashes = new Set<string>(
+      Array.isArray(targetRow.file_hashes) ? targetRow.file_hashes.filter(Boolean) : []
+    );
+    for (const s of sourceRows || []) {
+      if (Array.isArray(s.lampiran_nota_urls)) {
+        s.lampiran_nota_urls.filter(Boolean).forEach((u: string) => mergedUrls.add(u));
+      }
+      if (Array.isArray(s.file_hashes)) {
+        s.file_hashes.filter(Boolean).forEach((h: string) => mergedHashes.add(h));
+      }
+    }
+
+    const finalUrls = Array.from(mergedUrls).slice(0, 8);
+    const finalHashes = Array.from(mergedHashes).slice(0, 12);
+
+    // 1. Pindahkan seluruh mutasi barang dari sourceReceiptIds ke targetReceiptId
+    await client
+      .from('inventory_transactions')
+      .update({
+        receipt_id: targetReceiptId,
+        reference_no: targetRow.reference_no,
+        nama_toko: targetRow.nama_toko,
+        tanggal_nota: targetRow.tanggal_nota,
+        total_nota_fisik: targetRow.total_nota_fisik,
+        lampiran_nota_urls: finalUrls,
+      })
+      .in('receipt_id', cleanSources);
+
+    // 2. Pindahkan seluruh mutasi kas dari sourceReceiptIds ke targetReceiptId
+    await client
+      .from('cash_transactions')
+      .update({
+        receipt_id: targetReceiptId,
+        reference_no: targetRow.reference_no,
+        nama_toko: targetRow.nama_toko,
+        toko_kontak: targetRow.toko_kontak || null,
+        tanggal_nota: targetRow.tanggal_nota,
+        total_nota_fisik: targetRow.total_nota_fisik,
+        lampiran_nota_urls: finalUrls,
+      })
+      .in('receipt_id', cleanSources);
+
+    // 3. Cek apakah targetReceipt kini menampung Barang + Kas -> naikkan scope ke TERPADU
+    const [{ count: stockCnt }, { count: cashCnt }] = await Promise.all([
+      client
+        .from('inventory_transactions')
+        .select('id', { count: 'exact', head: true })
+        .eq('receipt_id', targetReceiptId)
+        .eq('is_batal', false),
+      client
+        .from('cash_transactions')
+        .select('id', { count: 'exact', head: true })
+        .eq('receipt_id', targetReceiptId)
+        .eq('is_batal', false),
+    ]);
+
+    const nextScope: ReceiptScope =
+      (stockCnt || 0) > 0 && (cashCnt || 0) > 0
+        ? 'TERPADU'
+        : (targetRow.receipt_scope as ReceiptScope) || 'BELANJA_BARANG';
+
+    await client
+      .from('project_receipts')
+      .update({
+        lampiran_nota_urls: finalUrls,
+        file_hashes: finalHashes,
+        receipt_scope: nextScope,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', targetReceiptId);
+
+    // 4. Arsipkan kartu duplikat sebagai DIGANTI (merujuk ke Nota Induk)
+    const { error: archiveErr } = await client
+      .from('project_receipts')
+      .update({
+        is_ganti: true,
+        status_verifikasi: 'DIGANTI',
+        referensi_ganti_id: targetReceiptId,
+        alasan_batal_ganti: reason,
+        updated_at: new Date().toISOString(),
+      })
+      .in('id', cleanSources);
+
+    if (archiveErr) throw archiveErr;
+    return true;
+  } catch (err) {
+    console.error('Gagal menggabungkan nota:', err);
+    return false;
+  }
+}
+
+/**
+ * Lepas tautan 1 baris transaksi Barang atau Kas dari Nota Induk tanpa membatalkan transaksinya.
+ */
+export async function unlinkReceiptFromTransaction(
+  kind: 'STOCK' | 'CASH',
+  txId: string
+): Promise<boolean> {
+  if (!txId) return false;
+  try {
+    const client = getSupabaseClient();
+    if (!client) return false;
+    if (kind === 'STOCK') {
+      const { error } = await client
+        .from('inventory_transactions')
+        .update({
+          receipt_id: null,
+          reference_no: null,
+          total_nota_fisik: null,
+          lampiran_nota_urls: [],
+          status_harga: 'NOTA_MENYUSUL',
+        })
+        .eq('id', txId);
+      if (error) throw error;
+    } else {
+      const { error } = await client
+        .from('cash_transactions')
+        .update({
+          receipt_id: null,
+          total_nota_fisik: null,
+          lampiran_nota_urls: [],
+          status_bukti: 'BUKTI_MENYUSUL',
+        })
+        .eq('id', txId);
+      if (error) throw error;
+    }
+    return true;
+  } catch (err) {
+    console.error('Gagal melepas tautan transaksi dari nota:', err);
+    return false;
+  }
+}
+
+/**
  * Membangun Album Nota & Kuitansi Fisik Proyek Terpadu
  * (Hybrid: Master Tabel project_receipts + Mutasi Barang + Mutasi Kas)
  */
@@ -791,10 +1061,13 @@ export function buildProjectReceiptAlbum(
       receiptDate: rc.tanggal_nota,
       totalPhysicalAmount: Number(rc.total_nota_fisik) || 0,
       attachmentUrls: Array.isArray(rc.lampiran_nota_urls) ? rc.lampiran_nota_urls.filter(Boolean) : [],
+      fileHashes: Array.isArray(rc.file_hashes) ? rc.file_hashes.filter(Boolean) : [],
       linkedMutationsCount: 0,
       sampleItemNames: [],
       rawMutations: [],
       rawCashMutations: [],
+      archivedMutations: [],
+      archivedCashMutations: [],
       receiptScope: (rc.receipt_scope as ReceiptScope) || 'BELANJA_BARANG',
       is_batal: rc.is_batal,
       is_ganti: rc.is_ganti,
@@ -805,15 +1078,16 @@ export function buildProjectReceiptAlbum(
     });
   });
 
-  // 2. Petakan mutasi barang ke nota yang bersesuaian
+  // 2. Petakan mutasi barang ke nota yang bersesuaian (pisahkan arsip Batal/Ganti ke archivedMutations)
   (mutations || []).forEach((m) => {
-    if (m.is_batal && !m.is_ganti) return;
+    const isStockArchived = Boolean(m.is_batal || m.is_ganti || m.status_dokumen === 'BATAL' || m.status_dokumen === 'DIGANTI');
+    if (m.is_batal && !m.is_ganti && !(m.receipt_id && map.has(m.receipt_id))) return;
 
     let targetItem: ProjectReceiptAlbumItem | undefined;
 
     if (m.receipt_id && map.has(m.receipt_id)) {
       targetItem = map.get(m.receipt_id);
-    } else if (!m.receipt_id) {
+    } else if (!m.receipt_id && !m.is_batal) {
       const rNo = normalizeReceiptRef(m.nomor_nota || m.nomor_surat_jalan);
       const rawStore = m.nama_toko || m.source_name;
       if (rNo) {
@@ -831,12 +1105,15 @@ export function buildProjectReceiptAlbum(
     }
 
     if (targetItem) {
-      targetItem.rawMutations.push(m);
-      if (!m.is_ganti) {
+      if (isStockArchived) {
+        if (!targetItem.archivedMutations) targetItem.archivedMutations = [];
+        targetItem.archivedMutations.push(m);
+      } else {
+        targetItem.rawMutations.push(m);
         targetItem.linkedMutationsCount += 1;
-      }
-      if (m.nama_barang && !targetItem.sampleItemNames.includes(m.nama_barang) && targetItem.sampleItemNames.length < 5) {
-        targetItem.sampleItemNames.push(m.nama_barang);
+        if (m.nama_barang && !targetItem.sampleItemNames.includes(m.nama_barang) && targetItem.sampleItemNames.length < 5) {
+          targetItem.sampleItemNames.push(m.nama_barang);
+        }
       }
       return;
     }
@@ -888,17 +1165,19 @@ export function buildProjectReceiptAlbum(
     }
   });
 
-  // 3. Petakan mutasi kas ke nota/kuitansi yang bersesuaian (termasuk penggabungan TERPADU berbasis toko)
+  // 3. Petakan mutasi kas ke nota/kuitansi yang bersesuaian (termasuk penggabungan TERPADU berbasis toko & arsip Batal/Ganti yang tertaut receipt_id)
   (cashMutations || []).forEach((c) => {
-    if (c.is_batal || c.status_dokumen === 'BATAL') return;
+    const isCashArchived = Boolean(c.is_batal || c.is_ganti || c.status_dokumen === 'BATAL' || c.status_dokumen === 'DIGANTI');
 
     const cashReceiptId =
       c.receipt_id || (c.source_module === 'MUTASI_BARANG' ? c.source_entity_id : undefined);
 
+    if (isCashArchived && !(cashReceiptId && map.has(cashReceiptId))) return;
+
     let targetItem: ProjectReceiptAlbumItem | undefined;
     if (cashReceiptId && map.has(cashReceiptId)) {
       targetItem = map.get(cashReceiptId);
-    } else if (!cashReceiptId) {
+    } else if (!cashReceiptId && !isCashArchived) {
       const rNo = normalizeReceiptRef(c.nomor_kuitansi || c.nomor_nota || c.source_entity_no);
       const cashStoreNorm = normalizeReceiptStoreName(c.nama_toko);
       if (rNo) {
@@ -941,9 +1220,12 @@ export function buildProjectReceiptAlbum(
     }
 
     if (targetItem) {
-      if (!targetItem.rawCashMutations) targetItem.rawCashMutations = [];
-      targetItem.rawCashMutations.push(c);
-      if (!c.is_ganti && c.status_dokumen !== 'DIGANTI') {
+      if (isCashArchived) {
+        if (!targetItem.archivedCashMutations) targetItem.archivedCashMutations = [];
+        targetItem.archivedCashMutations.push(c);
+      } else {
+        if (!targetItem.rawCashMutations) targetItem.rawCashMutations = [];
+        targetItem.rawCashMutations.push(c);
         targetItem.linkedMutationsCount += 1;
         // Jika ada mutasi barang MASUK Kontraktor DAN kas KELUAR aktif pada nota yang sama -> TERPADU
         const hasContractorStock = targetItem.rawMutations.some(
@@ -958,14 +1240,14 @@ export function buildProjectReceiptAlbum(
         if (c.jenis === 'KELUAR' && hasContractorStock) {
           targetItem.receiptScope = 'TERPADU';
         }
+        if (c.untuk_apa && !targetItem.sampleItemNames.includes(c.untuk_apa) && targetItem.sampleItemNames.length < 5) {
+          targetItem.sampleItemNames.push(c.untuk_apa);
+        }
+        const urls = Array.isArray(c.lampiran_nota_urls) ? c.lampiran_nota_urls.filter(Boolean) : [];
+        urls.forEach((u) => {
+          if (!targetItem!.attachmentUrls.includes(u)) targetItem!.attachmentUrls.push(u);
+        });
       }
-      if (c.untuk_apa && !targetItem.sampleItemNames.includes(c.untuk_apa) && targetItem.sampleItemNames.length < 5) {
-        targetItem.sampleItemNames.push(c.untuk_apa);
-      }
-      const urls = Array.isArray(c.lampiran_nota_urls) ? c.lampiran_nota_urls.filter(Boolean) : [];
-      urls.forEach((u) => {
-        if (!targetItem!.attachmentUrls.includes(u)) targetItem!.attachmentUrls.push(u);
-      });
       return;
     }
 

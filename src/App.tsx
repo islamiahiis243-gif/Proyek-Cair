@@ -42,6 +42,9 @@ const VerificationPortal = lazy(() =>
 const LandingPageView = lazy(() =>
   import('./components/LandingPageView').then((m) => ({ default: m.LandingPageView }))
 );
+const ReceiptAlbumView = lazy(() =>
+  import('./components/ReceiptAlbumView').then((m) => ({ default: m.ReceiptAlbumView }))
+);
 
 const ViewFallback: React.FC = () => (
   <div className="flex flex-col items-center justify-center min-h-[360px] p-8 text-center animate-in fade-in duration-100">
@@ -154,6 +157,8 @@ const MainApp: React.FC = () => {
                     onOpenStockModal={canWriteStock ? handleOpenStockModal : undefined}
                     onOpenCashModal={hasFinancialAccess ? handleOpenCashModal : undefined}
                   />
+                ) : currentView === 'receipt-album' ? (
+                  <ReceiptAlbumView />
                 ) : currentView === 'reports' ? (
                   <ReportsView />
                 ) : currentView === 'settings' ? (
