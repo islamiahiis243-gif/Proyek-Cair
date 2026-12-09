@@ -1795,6 +1795,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             tanggal_nota: extractLocalDateFromIso(data.tanggal_nota || data.tanggal) || getLocalDateIso(),
             total_nota_fisik: data.total_nota_fisik || data.jumlah_rp,
             lampiran_nota_urls: urls,
+            file_hashes: data.lampiran_file_hashes || [],
             notes: data.catatan || data.untuk_apa,
             receipt_scope: 'KAS_OPERASIONAL',
             created_by: user.id || undefined,

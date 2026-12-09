@@ -551,6 +551,7 @@ export const CashMutationWizardModal: React.FC<CashMutationWizardModalProps> = (
         ...answers,
         pic: canonicalPic,
         nama_toko: canonicalStore,
+        lampiran_file_hashes: uploadedFileHashes.length > 0 ? [...uploadedFileHashes] : undefined,
       };
       const occurredAtIso = buildOccurredAtIso(normalizedAnswers.tanggal);
       const payload = buildCashMutationPayloadFromWizard(normalizedAnswers, occurredAtIso);

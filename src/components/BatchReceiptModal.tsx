@@ -66,6 +66,7 @@ interface BatchReceiptModalProps {
   allStockMutations?: MutasiBarang[];
   currentUser: UserProfile;
   projectId?: string;
+  preselectedAlbumReceipt?: ProjectReceiptAlbumItem | null;
   onSuccess: (updatedCount: number, receiptNo: string) => Promise<void> | void;
 }
 
@@ -79,6 +80,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   allStockMutations = [],
   currentUser,
   projectId,
+  preselectedAlbumReceipt = null,
   onSuccess
 }) => {
   const { activeRole, projectReceipts, cashMutations, tenantBranding } = useApp();
@@ -120,12 +122,18 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   const [selectedFileHashes, setSelectedFileHashes] = useState<string[]>([]);
   const [dismissedDuplicateId, setDismissedDuplicateId] = useState<string | null>(null);
 
-  // Bangun Album Nota Proyek dari seluruh mutasi & master project_receipts
+  // Bangun Album Nota Proyek dari seluruh mutasi & master project_receipts (hanya nota aktif)
   const albumItems = useMemo(() => {
     const pool = allStockMutations && allStockMutations.length > 0
       ? allStockMutations
       : [...targetMutations, ...availablePendingMutations];
-    return buildProjectReceiptAlbum(pool, projectReceipts, cashMutations, tenantBranding.clientName);
+    return buildProjectReceiptAlbum(pool, projectReceipts, cashMutations, tenantBranding.clientName).filter(
+      (item) =>
+        !item.is_batal &&
+        !item.is_ganti &&
+        item.status_verifikasi !== 'BATAL' &&
+        item.status_verifikasi !== 'DIGANTI'
+    );
   }, [allStockMutations, targetMutations, availablePendingMutations, projectReceipts, cashMutations, tenantBranding.clientName]);
 
   const duplicateMatch = useMemo(() => {
@@ -155,17 +163,6 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   // Inisialisasi data saat modal dibuka
   useEffect(() => {
     if (isOpen && targetMutations.length > 0) {
-      // Jika ada nota yang sudah tersimpan di album proyek, mulai dari kartu pertanyaan
-      if (albumItems.length > 0) {
-        setFlowStep('QUESTION');
-      } else {
-        // Jika belum ada nota apapun di album proyek, langsung ke form unggah baru
-        setFlowStep('FORM_NEW');
-      }
-      setSelectedAlbumReceipt(null);
-      setAlbumSearchQuery('');
-      setFormQaStep(1);
-
       // Ambil data default dari mutasi pertama
       const first = targetMutations[0];
       setStoreName(first.nama_toko || first.source_name || '');
@@ -197,13 +194,39 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
       // Load toko langganan
       fetchSupplierStores(projectId).then(setKnownStores);
 
-      // Bersihkan berkas
+      // Bersihkan berkas & revoke blob URL lama jika ada
       setSelectedFiles([]);
-      setFilePreviews([]);
+      setFilePreviews((prev) => {
+        prev.forEach((u) => {
+          if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+        });
+        return [];
+      });
+      setSelectedFileHashes([]);
+      setDismissedDuplicateId(null);
       setErrorMessage('');
       setSubmitProgress('');
+
+      if (
+        preselectedAlbumReceipt &&
+        !preselectedAlbumReceipt.is_batal &&
+        !preselectedAlbumReceipt.is_ganti
+      ) {
+        handleConfirmLinkReceipt(preselectedAlbumReceipt);
+      } else {
+        // Jika ada nota yang sudah tersimpan di album proyek, mulai dari kartu pertanyaan
+        if (albumItems.length > 0) {
+          setFlowStep('QUESTION');
+        } else {
+          // Jika belum ada nota apapun di album proyek, langsung ke form unggah baru
+          setFlowStep('FORM_NEW');
+        }
+        setSelectedAlbumReceipt(null);
+        setAlbumSearchQuery('');
+        setFormQaStep(1);
+      }
     }
-  }, [isOpen, targetMutations, projectId, albumItems.length]);
+  }, [isOpen, targetMutations, projectId, albumItems.length, preselectedAlbumReceipt]);
 
   // Buka Pratinjau Membesar Nota dari Album ("Klik langsung membesar")
   const handleOpenInspectReceipt = (nota: ProjectReceiptAlbumItem) => {
@@ -238,9 +261,14 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
       const combined = [...selectedFiles, ...newFiles].slice(0, 5); // Maksimal 5 lembar
       setSelectedFiles(combined);
 
-      // Buat preview thumbnail
+      // Buat preview thumbnail (revoke preview lama jika ada)
       const previews = combined.map((file) => URL.createObjectURL(file));
-      setFilePreviews(previews);
+      setFilePreviews((prev) => {
+        prev.forEach((u) => {
+          if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+        });
+        return previews;
+      });
 
       // Hitung SHA-256 tiap berkas untuk deteksi duplikat otomatis
       const hashes = await Promise.all(combined.map((f) => computeFileSha256(f)));
@@ -251,6 +279,10 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   const handleRemoveFile = (index: number) => {
     const updatedFiles = selectedFiles.filter((_, idx) => idx !== index);
     setSelectedFiles(updatedFiles);
+    const removedUrl = filePreviews[index];
+    if (removedUrl && removedUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(removedUrl);
+    }
     const updatedPreviews = filePreviews.filter((_, idx) => idx !== index);
     setFilePreviews(updatedPreviews);
     setSelectedFileHashes((prev) => prev.filter((_, idx) => idx !== index));

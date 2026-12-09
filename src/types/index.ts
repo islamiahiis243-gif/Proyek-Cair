@@ -126,6 +126,7 @@ export interface MutasiBarang {
   toko_kontak?: string;
   total_nota_fisik?: number;
   lampiran_nota_urls?: string[];
+  lampiran_file_hashes?: string[];
   receipt_id?: string;
   po_id?: string;
   po_item_id?: string;
@@ -279,6 +280,7 @@ export interface MutasiKas {
   toko_kontak?: string;
   total_nota_fisik?: number;
   lampiran_nota_urls?: string[];
+  lampiran_file_hashes?: string[];
   receipt_id?: string;
 }
 
@@ -336,6 +338,7 @@ export interface DokumenLaporan {
   toko_kontak?: string;
   total_nota_fisik?: number;
   lampiran_nota_urls?: string[];
+  lampiran_file_hashes?: string[];
   receipt_id?: string;
 }
 

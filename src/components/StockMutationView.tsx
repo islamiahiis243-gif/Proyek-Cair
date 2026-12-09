@@ -15,6 +15,7 @@ import {
   JenisMutasiBarang,
   MutasiBarang,
   MutasiKas,
+  ProjectReceiptAlbumItem,
   ReceiptScope,
   StatusDokumenWorkflow,
   BebanBiaya
@@ -176,6 +177,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   const [selectedMutationIds, setSelectedMutationIds] = useState<string[]>([]);
   const [isBatchReceiptModalOpen, setIsBatchReceiptModalOpen] = useState<boolean>(false);
   const [batchReceiptTargets, setBatchReceiptTargets] = useState<MutasiBarang[]>([]);
+  const [preselectedAlbumNota, setPreselectedAlbumNota] = useState<ProjectReceiptAlbumItem | null>(null);
 
   // State Aksi Massal Gudang (Tab 1: Catat Masuk / Pakai Sekaligus)
   const [selectedWarehouseIds, setSelectedWarehouseIds] = useState<string[]>([]);
@@ -5233,12 +5235,16 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       {isBatchReceiptModalOpen && (
         <BatchReceiptModal
           isOpen={isBatchReceiptModalOpen}
-          onClose={() => setIsBatchReceiptModalOpen(false)}
+          onClose={() => {
+            setIsBatchReceiptModalOpen(false);
+            setPreselectedAlbumNota(null);
+          }}
           targetMutations={batchReceiptTargets}
           availablePendingMutations={stockMutations.filter((m) => m.jenis === 'MASUK' && !m.is_batal && !m.is_ganti)}
           allStockMutations={stockMutations}
           currentUser={user}
           projectId={activeProjectId || tenantBranding.projectId || ''}
+          preselectedAlbumReceipt={preselectedAlbumNota}
           onSuccess={async (count, receiptNo) => {
             await refreshData();
             setSelectedMutationIds([]);
@@ -5286,11 +5292,12 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         }}
         onSelectForLinking={
           rolePermissions.canIssue && !isFinancialHidden
-            ? (_nota) => {
+            ? (nota) => {
                 setIsProjectAlbumOpen(false);
                 // Jika ada item mutasi masuk yang aktif, buka BatchReceiptModal langsung ke nota ini
                 const pendingIn = stockMutations.filter((m) => m.jenis === 'MASUK' && !m.is_batal && !m.is_ganti);
                 if (pendingIn.length > 0) {
+                  setPreselectedAlbumNota(nota);
                   setBatchReceiptTargets([pendingIn[0]]);
                   setIsBatchReceiptModalOpen(true);
                 }

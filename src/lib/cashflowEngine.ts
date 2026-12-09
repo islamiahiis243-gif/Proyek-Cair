@@ -247,6 +247,7 @@ export interface CashWizardAnswers {
   nomor_kuitansi: string;
   status_bukti: StatusBuktiKas;
   lampiran_nota_urls: string[];
+  lampiran_file_hashes?: string[];
   catatan: string;
 }
 
@@ -2440,6 +2441,10 @@ export function buildCashMutationPayloadFromWizard(
     tanggal_nota: answers.linked_stock_receipt?.receiptDate || occurredAtIso,
     total_nota_fisik: answers.linked_stock_receipt?.totalAmountRp || Math.round(Number(answers.jumlah_rp) || 0),
     lampiran_nota_urls: hasAttachments ? [...answers.lampiran_nota_urls] : [],
+    lampiran_file_hashes:
+      answers.lampiran_file_hashes && answers.lampiran_file_hashes.length > 0
+        ? [...answers.lampiran_file_hashes]
+        : undefined,
     receipt_id: answers.receipt_id || answers.linked_stock_receipt?.receiptId || undefined,
     boq_item_id: answers.boq_item_id || undefined,
     is_kasbon: isPanjar,

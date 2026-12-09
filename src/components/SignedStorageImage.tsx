@@ -191,7 +191,8 @@ export const SignedStorageLink: React.FC<SignedStorageLinkProps> = ({
       href={resolvedUrl || href}
       onClick={(e) => {
         onClick?.(e);
-        if (!resolvedUrl || !isSignedUrlStillValid(resolvedUrl)) {
+        const targetUrl = resolvedUrl || href;
+        if (!targetUrl || needsAsyncResolution(targetUrl)) {
           e.preventDefault();
           void refreshUrl().then((fresh) => {
             if (fresh) window.open(fresh, '_blank', 'noopener,noreferrer');

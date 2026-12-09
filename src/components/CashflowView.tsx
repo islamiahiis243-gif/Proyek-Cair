@@ -3304,17 +3304,18 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
         targets={proofTargets}
         activeRole={activeRole}
         storeSuggestions={cashStoreSuggestions}
+        albumReceipts={projectAlbumItems}
         submitting={submitting}
         uploading={proofUploading}
         onUploadFiles={(files) => handleUploadCashModalFiles(files, 'bukti_kas')}
         onClose={() => setProofTargets([])}
-        onConfirm={async ({ receiptNo, storeName, proofDate, urls }) => {
+        onConfirm={async ({ receiptNo, storeName, proofDate, urls, receiptId, fileHashes }) => {
           setSubmitting(true);
           setErrorMessage(null);
           try {
             const prId = activeProjectId || tenantBranding.projectId;
-            let sharedReceiptId: string | undefined;
-            if (urls.length > 0 && prId) {
+            let sharedReceiptId: string | undefined = receiptId;
+            if (!sharedReceiptId && urls.length > 0 && prId) {
               const totalPhysical = proofTargets.reduce((s, t) => s + (Number(t.jumlah_rp) || 0), 0);
               const created = await createProjectReceipt(
                 {
@@ -3324,6 +3325,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                   tanggal_nota: proofDate,
                   total_nota_fisik: totalPhysical,
                   lampiran_nota_urls: urls,
+                  file_hashes: fileHashes || [],
                   notes: `Bukti kuitansi ${proofTargets.length} transaksi kas`,
                   receipt_scope: 'KAS_OPERASIONAL',
                   created_by: user.id || undefined,

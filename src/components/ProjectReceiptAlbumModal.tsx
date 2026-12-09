@@ -94,7 +94,9 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
   onDataChanged,
   hideCashDetails = false,
 }) => {
-  const { tenantBranding, activeRole } = useApp();
+  const { tenantBranding, activeRole, rolePermissions } = useApp();
+  const canManageReceiptFiles = rolePermissions.canIssue && !hideCashDetails;
+  const canVoidReceipt = (rolePermissions.canApprove || rolePermissions.canIssue) && !hideCashDetails;
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'HAS_FILE' | 'HISTORY'>('ACTIVE');
   const [scopeFilter, setScopeFilter] = useState<'ALL' | ReceiptScope>('ALL');
@@ -331,16 +333,20 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
       setIsSubmittingReplace(true);
       setFeedbackError(null);
 
-      // Upload berkas baru jika ada yang dipilih
+      // Upload berkas baru jika ada yang dipilih + hitung SHA-256 untuk cegah duplikasi
       let uploadedUrls: string[] = [];
+      let replaceFileHashes: string[] = [];
       if (replaceFiles.length > 0) {
+        const computedHashes = await Promise.all(replaceFiles.map((f) => computeFileSha256(f)));
+        replaceFileHashes = computedHashes.filter(Boolean);
         for (const file of replaceFiles) {
           const url = await uploadReceiptFile(file, projectId, replaceReceiptNo || 'nota');
           uploadedUrls.push(url);
         }
       } else {
-        // Pertahankan berkas lama jika hanya mengoreksi data teks
+        // Pertahankan berkas & hash lama jika hanya mengoreksi data teks
         uploadedUrls = replacingReceipt.attachmentUrls || [];
+        replaceFileHashes = replacingReceipt.fileHashes || [];
       }
 
       const oldId = replacingReceipt.receiptId || replacingReceipt.id;
@@ -356,6 +362,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
           tanggal_nota: replaceReceiptDate || getLocalDateIso(),
           total_nota_fisik: Number(replacePhysicalTotal) || replacingReceipt.totalPhysicalAmount,
           lampiran_nota_urls: uploadedUrls,
+          file_hashes: replaceFileHashes,
           receipt_scope: replacingReceipt.receiptScope || 'BELANJA_BARANG',
           status_verifikasi: 'TERCATAT'
         },
@@ -460,7 +467,12 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     setAddPhysicalTotal('');
     setAddNotes('');
     setAddFiles([]);
-    setAddFilePreviews([]);
+    setAddFilePreviews((prev) => {
+      prev.forEach((u) => {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+      });
+      return [];
+    });
     setAddFileHashes([]);
     setAddDismissedDupId(null);
     setFeedbackError(null);
@@ -475,7 +487,12 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
     const previews = combined.map((file) =>
       file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
     );
-    setAddFilePreviews(previews);
+    setAddFilePreviews((prev) => {
+      prev.forEach((u) => {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+      });
+      return previews;
+    });
 
     const hashes = await Promise.all(combined.map((f) => computeFileSha256(f)));
     setAddFileHashes(hashes.filter(Boolean));
@@ -612,7 +629,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!hideCashDetails && Boolean(projectId) && (
+            {canManageReceiptFiles && Boolean(projectId) && (
               <button
                 type="button"
                 onClick={handleOpenAddModal}
@@ -787,7 +804,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                           : `Unduh Bundel PDF (${bundleEval.eligibleItems.length} Nota)`}
                       </span>
                     </button>
-                    {!hideCashDetails && mergeableCandidates.length >= 2 && (
+                    {canManageReceiptFiles && mergeableCandidates.length >= 2 && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1138,7 +1155,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                                                 {m.tanggal ? formatDateTime(m.tanggal).split(',')[0] : '-'}
                                               </div>
                                             </div>
-                                            {!hideCashDetails && !isBatal && !isGanti && m.receipt_id && (
+                                            {canManageReceiptFiles && !isBatal && !isGanti && m.receipt_id && (
                                               <button
                                                 type="button"
                                                 disabled={unlinkingTxId === m.id}
@@ -1198,7 +1215,7 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                                                 Rp {Number(c.jumlah_rp || 0).toLocaleString('id-ID')} · {c.tanggal ? formatDateTime(c.tanggal).split(',')[0] : '-'}
                                               </div>
                                             </div>
-                                            {!isBatal && !isGanti && c.receipt_id && (
+                                            {canManageReceiptFiles && !isBatal && !isGanti && c.receipt_id && (
                                               <button
                                                 type="button"
                                                 disabled={unlinkingTxId === c.id}
@@ -1287,28 +1304,32 @@ export const ProjectReceiptAlbumModal: React.FC<ProjectReceiptAlbumModalProps> =
                         )}
                       </div>
 
-                      {/* Tombol Koreksi CRU: Ganti & Batal (Hanya untuk nota aktif & non-Pengamat) */}
-                      {!hideCashDetails && !isVoid && !isReplaced && (
+                      {/* Tombol Koreksi CRU: Ganti & Batal (Hanya untuk nota aktif & peran berwenang) */}
+                      {(canManageReceiptFiles || canVoidReceipt) && !isVoid && !isReplaced && (
                         <div className="flex items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/60 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={(e) => handleOpenReplaceModal(item, e)}
-                            className="flex-1 py-1 px-2 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 border border-amber-200 dark:border-amber-800"
-                            title="Ganti berkas foto buram atau koreksi no faktur nota ini"
-                          >
-                            <FileEdit className="w-3 h-3" />
-                            <span>Ganti Nota</span>
-                          </button>
+                          {canManageReceiptFiles && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleOpenReplaceModal(item, e)}
+                              className="flex-1 py-1 px-2 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 border border-amber-200 dark:border-amber-800"
+                              title="Ganti berkas foto buram atau koreksi no faktur nota ini"
+                            >
+                              <FileEdit className="w-3 h-3" />
+                              <span>Ganti Nota</span>
+                            </button>
+                          )}
 
-                          <button
-                            type="button"
-                            onClick={(e) => handleOpenVoidModal(item, e)}
-                            className="py-1 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-300 font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 border border-rose-200 dark:border-rose-800"
-                            title="Batalkan nota sah jika transaksi batal"
-                          >
-                            <Ban className="w-3 h-3" />
-                            <span>Batal</span>
-                          </button>
+                          {canVoidReceipt && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleOpenVoidModal(item, e)}
+                              className="py-1 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-300 font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 border border-rose-200 dark:border-rose-800"
+                              title="Batalkan nota sah jika transaksi batal"
+                            >
+                              <Ban className="w-3 h-3" />
+                              <span>Batal</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

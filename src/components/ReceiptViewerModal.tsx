@@ -18,6 +18,7 @@ import {
 import { MutasiBarang, MutasiKas, ReceiptScope } from '../types';
 import { PAYMENT_METHOD_LABELS } from '../lib/cashflowEngine';
 import { getReceiptSignedUrl } from '../lib/receiptStorage';
+import { SignedStorageLink } from './SignedStorageImage';
 
 interface ReceiptViewerModalProps {
   isOpen: boolean;
@@ -294,7 +295,7 @@ export const ReceiptViewerModal: React.FC<ReceiptViewerModalProps> = ({
                     title={`Pratinjau Berkas PDF Nota ${receiptNo}`}
                   />
                   <div className="absolute top-4 right-4 z-20">
-                    <a
+                    <SignedStorageLink
                       href={effectiveDisplayUrl}
                       target="_blank"
                       rel="noreferrer"
@@ -302,7 +303,7 @@ export const ReceiptViewerModal: React.FC<ReceiptViewerModalProps> = ({
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Buka di Tab Baru</span>
-                    </a>
+                    </SignedStorageLink>
                   </div>
                 </div>
               ) : (
