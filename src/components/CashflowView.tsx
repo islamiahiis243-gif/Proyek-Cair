@@ -491,12 +491,19 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
 
   const cashRecordCounts = useMemo(() => {
     let active = 0;
+    let activeMasuk = 0;
+    let activeKeluar = 0;
     let excluded = 0;
     cashMutations.forEach((c) => {
-      if (isCashRowExcluded(c)) excluded++;
-      else active++;
+      if (isCashRowExcluded(c)) {
+        excluded++;
+      } else {
+        active++;
+        if (c.jenis === 'MASUK') activeMasuk++;
+        else if (c.jenis === 'KELUAR') activeKeluar++;
+      }
     });
-    return { active, excluded, total: cashMutations.length };
+    return { active, activeMasuk, activeKeluar, excluded, total: cashMutations.length };
   }, [cashMutations]);
 
   // Filter & Sortir Tab 3 Jurnal Kas
@@ -878,6 +885,13 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       const startDate = dates.length > 0 ? getLocalDateIso(new Date(Math.min(...dates))) : today;
       const endDate = dates.length > 0 ? getLocalDateIso(new Date(Math.max(...dates))) : today;
 
+      const scopeLabel =
+        config.filterScope.onlyActive
+          ? 'Aktif Saja'
+          : recordStatusFilter === 'EXCLUDED'
+          ? 'Batal / Ganti'
+          : 'Semua (+Audit)';
+
       await generateCashflowPDF({
         docId,
         startDate,
@@ -886,7 +900,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
         signer: user,
         projectName: tenantBranding.projectName,
         branding: tenantBranding,
-        filterSummary: `${cashToExport.length} transaksi terpilih`,
+        filterSummary: `${scopeLabel} · ${cashToExport.length} transaksi terpilih`,
         customTitle: config.customTitle,
         customNotes: config.customNotes,
         selectedColumns: config.selectedColumns,
@@ -1249,7 +1263,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                 id: 'JOURNAL' as CashflowTabKey,
                 label: 'Jurnal Transaksi Kas',
                 icon: History,
-                badge: `${cashMutations.length} Baris`,
+                badge: `${cashRecordCounts.active} Aktif`,
                 activeCls: 'border-blue-600 text-blue-700 dark:text-blue-400 bg-blue-50/60 dark:bg-blue-950/25',
                 badgeCls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200',
               },
@@ -2069,9 +2083,9 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {[
-                      { id: 'ALL', label: `Semua (${cashMutations.length})` },
-                      { id: 'MASUK', label: `Masuk (${cashMutations.filter((m) => m.jenis === 'MASUK').length})` },
-                      { id: 'KELUAR', label: `Keluar (${cashMutations.filter((m) => m.jenis === 'KELUAR').length})` },
+                      { id: 'ALL', label: `Semua (${cashRecordCounts.active})` },
+                      { id: 'MASUK', label: `Masuk (${cashRecordCounts.activeMasuk})` },
+                      { id: 'KELUAR', label: `Keluar (${cashRecordCounts.activeKeluar})` },
                     ].map((t) => (
                       <button
                         key={t.id}
@@ -2313,9 +2327,9 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                 </div>
               </div>
 
-              {/* Bilah Seleksi Kolektif: Sahkan Massal & Lengkapi Bukti Bersama */}
+              {/* Bilah Seleksi Kolektif: Sahkan Massal, Lengkapi Bukti Bersama & Batal Sekaligus */}
               {selectedRowIds.length > 0 &&
-                (cashEvalContext.authority === 'EKSEKUTOR' || batchCashApprovalEval.canApprove) && (
+                (cashEvalContext.authority === 'EKSEKUTOR' || batchCashApprovalEval.canApprove || canCorrectCashRow) && (
                 <div className="p-3 rounded-xl bg-slate-900 dark:bg-slate-950 text-white border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs shadow-lg animate-in slide-in-from-top-1 duration-150">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-600 text-white">
@@ -2388,26 +2402,31 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold uppercase tracking-wider text-[10px]">
                         <th className="py-3 px-3 text-center w-9">
-                          <input
-                            type="checkbox"
-                            aria-label="Pilih semua transaksi aktif"
-                            checked={
-                              sortedCashList.filter((c) => !isCashRowExcluded(c)).length > 0 &&
-                              sortedCashList
-                                .filter((c) => !isCashRowExcluded(c))
-                                .every((c) => selectedRowIds.includes(c.id))
-                            }
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedRowIds(
-                                  sortedCashList.filter((c) => !isCashRowExcluded(c)).map((c) => c.id)
-                                );
-                              } else {
-                                setSelectedRowIds([]);
-                              }
-                            }}
-                            className="rounded border-slate-300 text-blue-600"
-                          />
+                          {canViewFinancials &&
+                            (cashEvalContext.authority === 'EKSEKUTOR' ||
+                              canCorrectCashRow ||
+                              Boolean(rolePermissions.canCheck || rolePermissions.canApprove || rolePermissions.canAcknowledge)) && (
+                              <input
+                                type="checkbox"
+                                aria-label="Pilih semua transaksi aktif"
+                                checked={
+                                  sortedCashList.filter((c) => !isCashRowExcluded(c)).length > 0 &&
+                                  sortedCashList
+                                    .filter((c) => !isCashRowExcluded(c))
+                                    .every((c) => selectedRowIds.includes(c.id))
+                                }
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedRowIds(
+                                      sortedCashList.filter((c) => !isCashRowExcluded(c)).map((c) => c.id)
+                                    );
+                                  } else {
+                                    setSelectedRowIds([]);
+                                  }
+                                }}
+                                className="rounded border-slate-300 text-blue-600 cursor-pointer"
+                              />
+                            )}
                         </th>
                         <th
                           onClick={() => toggleSort('tanggal')}
@@ -2478,21 +2497,25 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                             >
                               {/* 1. Checkbox */}
                               <td className="py-3 px-3 text-center">
-                                {!ev.isExcluded && (
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`Pilih transaksi ${c.untuk_apa}`}
-                                    checked={isSelected}
-                                    onChange={(e) => {
-                                      setSelectedRowIds((prev) =>
-                                        e.target.checked
-                                          ? [...prev, c.id]
-                                          : prev.filter((id) => id !== c.id)
-                                      );
-                                    }}
-                                    className="rounded border-slate-300 text-blue-600"
-                                  />
-                                )}
+                                {!ev.isExcluded &&
+                                  canViewFinancials &&
+                                  (cashEvalContext.authority === 'EKSEKUTOR' ||
+                                    canCorrectCashRow ||
+                                    Boolean(rolePermissions.canCheck || rolePermissions.canApprove || rolePermissions.canAcknowledge)) && (
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Pilih transaksi ${c.untuk_apa}`}
+                                      checked={isSelected}
+                                      onChange={(e) => {
+                                        setSelectedRowIds((prev) =>
+                                          e.target.checked
+                                            ? [...prev, c.id]
+                                            : prev.filter((id) => id !== c.id)
+                                        );
+                                      }}
+                                      className="rounded border-slate-300 text-blue-600 cursor-pointer"
+                                    />
+                                  )}
                               </td>
 
                               {/* 2. Tanggal & Arus */}
