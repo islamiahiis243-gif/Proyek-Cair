@@ -57,6 +57,7 @@ import {
   CashProofQaModal,
   OfficialDocBatalQaModal,
   OfficialDocGantiQaModal,
+  BatchBatalQaModal,
 } from './MutationQaModals';
 import { formatRupiah, formatDateTime, generateCashflowPDF } from '../lib/pdfGenerator';
 import { formatDateTimeSeconds } from '../lib/formatters';
@@ -293,6 +294,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   // Modal Batal & Ganti Kas (mempertahankan tanggal asli!)
   const [batalTarget, setBatalTarget] = useState<MutasiKas | null>(null);
   const [batalReason, setBatalReason] = useState('');
+  const [isBatchBatalCashOpen, setIsBatchBatalCashOpen] = useState(false);
   const [gantiTarget, setGantiTarget] = useState<MutasiKas | null>(null);
   const [gantiReason, setGantiReason] = useState('');
   const [gantiJenis, setGantiJenis] = useState<JenisMutasiKas>('KELUAR');
@@ -2356,6 +2358,17 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                         <span>Lengkapi Kuitansi ({selectedRowIds.length})</span>
                       </button>
                     )}
+                    {canCorrectCashRow && (
+                      <button
+                        type="button"
+                        disabled={isBatchApprovingCash}
+                        onClick={() => setIsBatchBatalCashOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shadow-xs transition-colors"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                        <span>Batal Sekaligus ({selectedRowIds.length})</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isBatchApprovingCash}
@@ -3481,6 +3494,49 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
             setNoticeMessage(`Bukti kuitansi untuk ${proofTargets.length} transaksi kas berhasil dilengkapi!`);
             setProofTargets([]);
             setSelectedRowIds([]);
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
+
+      {/* KARTU Q/A KONFIRMASI BATAL MASSAL KAS */}
+      <BatchBatalQaModal
+        isOpen={isBatchBatalCashOpen}
+        mode="CASH"
+        items={cashMutations
+          .filter((c) => selectedRowIdSet.has(c.id) && !isCashRowExcluded(c))
+          .map((c) => ({
+            id: c.id,
+            label: c.untuk_apa,
+            jenis: c.jenis,
+            detail: `${c.jenis === 'MASUK' ? '+' : '-'}${formatRupiah(c.jumlah_rp)}`,
+          }))}
+        activeRole={activeRole}
+        submitting={submitting}
+        onClose={() => setIsBatchBatalCashOpen(false)}
+        onConfirm={async (reason) => {
+          const targets = cashMutations.filter((c) => selectedRowIdSet.has(c.id) && !isCashRowExcluded(c));
+          if (targets.length === 0) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          let okCount = 0;
+          const failed: string[] = [];
+          try {
+            for (const tx of targets) {
+              const res = await batalCashMutation(tx.id, reason);
+              if (res.success) okCount++;
+              else failed.push(`${tx.untuk_apa.slice(0, 28)} (${res.message})`);
+            }
+            setSelectedRowIds([]);
+            setIsBatchBatalCashOpen(false);
+            if (failed.length === 0) {
+              setNoticeMessage(`${okCount} transaksi kas berhasil dibatalkan sekaligus (saldo kas dihitung ulang).`);
+            } else if (okCount > 0) {
+              setNoticeMessage(`${okCount} dibatalkan, ${failed.length} gagal: ${failed.join('; ')}`);
+            } else {
+              setErrorMessage(`Pembatalan massal kas gagal: ${failed.join('; ')}`);
+            }
           } finally {
             setSubmitting(false);
           }

@@ -2786,3 +2786,245 @@ export const OfficialDocGantiQaModal: React.FC<{
     </div>
   );
 };
+
+export interface BatchBatalQaItemSummary {
+  id: string;
+  label: string;
+  jenis: 'MASUK' | 'KELUAR';
+  detail?: string;
+}
+
+interface BatchBatalQaModalProps {
+  isOpen: boolean;
+  mode: 'STOCK' | 'CASH';
+  items: BatchBatalQaItemSummary[];
+  activeRole: ImpersonateRole;
+  submitting: boolean;
+  onClose: () => void;
+  onConfirm: (reason: string) => Promise<void>;
+}
+
+const BATCH_BATAL_REASON_PRESETS: Record<'STOCK' | 'CASH', string[]> = {
+  STOCK: [
+    'Salah input massal / ganda',
+    'Salah pilih pos BOQ atau tanggal',
+    'Pencatatan paralel keliru',
+    'Transaksi batal di lapangan',
+  ],
+  CASH: [
+    'Salah input massal / ganda',
+    'Salah nominal atau kategori kas',
+    'Transaksi batal dilaksanakan',
+    'Koreksi pencatatan batch kas',
+  ],
+};
+
+export const BatchBatalQaModal: React.FC<BatchBatalQaModalProps> = ({
+  isOpen,
+  mode,
+  items,
+  activeRole,
+  submitting,
+  onClose,
+  onConfirm,
+}) => {
+  const [step, setStep] = useState<1 | 2>(1);
+  const [selectedReasons, setSelectedReasons] = useState<string[]>([BATCH_BATAL_REASON_PRESETS[mode][0]]);
+  const [useCustom, setUseCustom] = useState(false);
+  const [customText, setCustomText] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setStep(1);
+    setSelectedReasons([BATCH_BATAL_REASON_PRESETS[mode][0]]);
+    setUseCustom(false);
+    setCustomText('');
+  }, [isOpen, mode]);
+
+  if (!isOpen || items.length === 0) return null;
+
+  const finalReason = composeFinalReason(selectedReasons, customText, useCustom);
+  const isReasonValid = finalReason.length >= 5;
+  const inCount = items.filter((i) => i.jenis === 'MASUK').length;
+  const outCount = items.filter((i) => i.jenis === 'KELUAR').length;
+  const entityLabel = mode === 'STOCK' ? 'mutasi barang' : 'transaksi kas';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-5 overflow-y-auto">
+      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 my-auto">
+        <div className="border-b border-slate-200 bg-slate-50/90 px-6 py-4 sm:px-7 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="rounded-xl bg-rose-600 px-3 py-1 text-xs sm:text-sm font-extrabold text-white">
+                Kartu {step} / 2
+              </span>
+              <span className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                {formatRoleLabel(activeRole)}
+              </span>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+                {step === 1
+                  ? `Mengapa ${items.length} ${entityLabel} ini dibatalkan?`
+                  : `Yakin batalkan ${items.length} ${entityLabel} sekaligus?`}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="rounded-xl p-2 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-6 py-6 sm:px-7 space-y-5">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-700 dark:bg-slate-800/60 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                {items.length} Baris Terpilih untuk Dinolkan
+              </span>
+              <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                {inCount > 0 && (
+                  <span className="rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 px-2.5 py-0.5">
+                    {inCount} Masuk
+                  </span>
+                )}
+                {outCount > 0 && (
+                  <span className="rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 px-2.5 py-0.5">
+                    {outCount} Keluar
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="max-h-32 overflow-y-auto space-y-1 text-xs text-slate-700 dark:text-slate-300 pr-1">
+              {items.slice(0, 8).map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-2 py-0.5 border-b border-slate-200/60 dark:border-slate-700/60 last:border-0">
+                  <span className="font-semibold truncate">{item.label}</span>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                    {item.detail || item.jenis}
+                  </span>
+                </div>
+              ))}
+              {items.length > 8 && (
+                <div className="text-[11px] font-semibold text-slate-500 pt-1">
+                  ...dan {items.length - 8} baris lainnya.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {step === 1 ? (
+            <div className="space-y-3">
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                Pilih satu atau lebih alasan pembatalan (bisa di-toggle):
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {BATCH_BATAL_REASON_PRESETS[mode].map((preset) => {
+                  const active = selectedReasons.includes(preset);
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() =>
+                        setSelectedReasons((prev) =>
+                          prev.includes(preset) ? prev.filter((r) => r !== preset) : [...prev, preset]
+                        )
+                      }
+                      className={`text-left px-4 py-3 rounded-2xl border-2 text-sm font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'border-rose-500 bg-rose-50 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setUseCustom((prev) => !prev)}
+                className={`w-full text-left px-4 py-3 rounded-2xl border-2 text-sm font-bold transition-all cursor-pointer ${
+                  useCustom
+                    ? 'border-blue-500 bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {useCustom ? '✓ Tambah Catatan Khusus' : '+ Tambah Catatan Khusus (Opsional)'}
+              </button>
+
+              {useCustom && (
+                <textarea
+                  rows={2}
+                  value={customText}
+                  onChange={(e) => setCustomText(e.target.value)}
+                  placeholder="Tuliskan alasan singkat pembatalan massal..."
+                  className="w-full rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-rose-500/30"
+                />
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-4 dark:border-rose-900 dark:bg-rose-950/40 text-sm text-rose-900 dark:text-rose-200 space-y-1.5">
+                <div className="font-extrabold">Dampak Otomatis Sistem:</div>
+                <p>
+                  {mode === 'STOCK'
+                    ? 'Semua baris terpilih akan dinolkan (status BATAL), stok gudang & pemakaian pos BOQ disesuaikan otomatis, dan jejak audit tetap tersimpan.'
+                    : 'Semua baris terpilih akan dinolkan (status BATAL), saldo kas berjalan dihitung ulang otomatis, dan jejak audit tetap tersimpan.'}
+                </p>
+                <div className="pt-1 text-xs font-semibold">
+                  Alasan tercatat: <span className="underline">{finalReason}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-slate-200 bg-slate-50 px-6 py-4 sm:px-7 dark:border-slate-800 dark:bg-slate-900/95 flex items-center justify-between gap-3">
+          {step === 1 ? (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-2xl border border-slate-300 px-5 py-3 text-sm sm:text-base font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                disabled={!isReasonValid}
+                onClick={() => setStep(2)}
+                className="inline-flex items-center gap-2 rounded-2xl bg-rose-600 px-6 py-3 text-sm sm:text-base font-extrabold text-white hover:bg-rose-700 disabled:opacity-40 cursor-pointer"
+              >
+                <span>Lanjut Konfirmasi</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                disabled={submitting}
+                className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 px-5 py-3 text-sm sm:text-base font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Kembali</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void onConfirm(finalReason)}
+                className="rounded-2xl bg-rose-600 px-6 py-3 text-sm sm:text-base font-extrabold text-white hover:bg-rose-700 disabled:opacity-45 cursor-pointer"
+              >
+                {submitting ? 'Membatalkan...' : `Ya, Batalkan ${items.length} Baris`}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -5,6 +5,7 @@ import {
   OfficialDocGantiQaModal,
   StockBatalQaModal,
   StockGantiQaModal,
+  BatchBatalQaModal,
 } from './MutationQaModals';
 import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp } from '../context/AppContext';
@@ -513,6 +514,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   // Modal Batal & Ganti States
   const [batalTarget, setBatalTarget] = useState<MutasiBarang | null>(null);
   const [batalReason, setBatalReason] = useState('');
+  const [isBatchBatalModalOpen, setIsBatchBatalModalOpen] = useState(false);
   const [gantiTarget, setGantiTarget] = useState<MutasiBarang | null>(null);
   const [gantiReason, setGantiReason] = useState('');
   const [gantiHargaSatuan, setGantiHargaSatuan] = useState<number | ''>('');
@@ -4084,40 +4086,65 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                 </div>
               </div>
 
-              {/* Bar Tindakan Seleksi Kolektif Nota (Batch Link 1 Nota -> Banyak Item) */}
-              {selectedMutationIds.length > 0 && (
-                <div className="bg-blue-50/90 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-900/80 p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
-                  <div className="flex items-center gap-2.5 text-xs text-blue-900 dark:text-blue-100 font-semibold">
-                    <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
-                      <Receipt className="w-4 h-4" />
+              {/* Bar Tindakan Seleksi Kolektif Kontekstual (Nota Bersama untuk Masuk / Batal Sekaligus untuk Masuk & Keluar) */}
+              {selectedMutationIds.length > 0 && (() => {
+                const selectedTargets = stockMutations.filter((m) => selectedMutationIds.includes(m.id) && !m.is_batal && !m.is_ganti && m.status_dokumen !== 'BATAL' && m.status_dokumen !== 'DIGANTI');
+                const hasOutRows = selectedTargets.some((m) => m.jenis === 'KELUAR');
+                const canCorrectAny = rolePermissions.canInitiateBatalGanti || rolePermissions.canInstructBatalGanti;
+                if (selectedTargets.length === 0) return null;
+                return (
+                  <div className="bg-blue-50/90 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-900/80 p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
+                    <div className="flex items-center gap-2.5 text-xs text-blue-900 dark:text-blue-100 font-semibold">
+                      <div className={`w-7 h-7 rounded-lg text-white flex items-center justify-center shrink-0 ${hasOutRows ? 'bg-rose-600' : 'bg-blue-600'}`}>
+                        {hasOutRows ? <Ban className="w-4 h-4" /> : <Receipt className="w-4 h-4" />}
+                      </div>
+                      <span>
+                        {hasOutRows ? (
+                          <>
+                            <b>{selectedTargets.length} item mutasi</b> dipilih (termasuk barang <b>KELUAR</b> — siap dibatalkan sekaligus bila ada salah catat).
+                          </>
+                        ) : (
+                          <>
+                            <b>{selectedTargets.length} item masuk</b> dipilih untuk disatukan ke <b>1 nota toko</b> atau dibatalkan sekaligus.
+                          </>
+                        )}
+                      </span>
                     </div>
-                    <span>
-                      <b>{selectedMutationIds.length} item mutasi</b> dipilih untuk dikelompokkan ke dalam <b>1 lembar nota fisik toko</b> yang sama.
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMutationIds([])}
+                        className="px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                      >
+                        Batal Pilih
+                      </button>
+                      {!hasOutRows && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBatchReceiptTargets(selectedTargets);
+                            setIsBatchReceiptModalOpen(true);
+                          }}
+                          className="px-4 py-1.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                          <span>Lengkapi Nota Bersama ({selectedTargets.length})</span>
+                        </button>
+                      )}
+                      {canCorrectAny && (
+                        <button
+                          type="button"
+                          onClick={() => setIsBatchBatalModalOpen(true)}
+                          className="px-4 py-1.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                          <span>Batal Sekaligus ({selectedTargets.length})</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMutationIds([])}
-                      className="px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-                    >
-                      Batal Pilih
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targets = stockMutations.filter((m) => selectedMutationIds.includes(m.id));
-                        setBatchReceiptTargets(targets);
-                        setIsBatchReceiptModalOpen(true);
-                      }}
-                      className="px-4 py-1.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Receipt className="w-3.5 h-3.5" />
-                      <span>🧾 Lengkapi Nota Bersama ({selectedMutationIds.length} Item)</span>
-                    </button>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Tabel Riwayat Baris Transaksi (Tanpa Kolom Persetujuan per Baris!) */}
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden transition-colors">
@@ -4126,26 +4153,27 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold uppercase tracking-wider text-[10px]">
                         <th className="py-3 px-3 w-8 text-center">
-                          <input
-                            type="checkbox"
-                            aria-label="Pilih semua mutasi masuk aktif"
-                            title="Pilih semua mutasi masuk aktif untuk disatukan notanya"
-                            checked={
-                              selectedMutationIds.length > 0 &&
-                              selectedMutationIds.length === filteredMutations.filter((m) => m.jenis === 'MASUK' && !m.is_batal && !m.is_ganti).length
-                            }
-                            onChange={() => {
-                              const activeIn = filteredMutations
-                                .filter((m) => m.jenis === 'MASUK' && !m.is_batal && !m.is_ganti)
-                                .map((m) => m.id);
-                              if (selectedMutationIds.length === activeIn.length) {
-                                setSelectedMutationIds([]);
-                              } else {
-                                setSelectedMutationIds(activeIn);
-                              }
-                            }}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                          />
+                          {!isFinancialHidden && (
+                            <input
+                              type="checkbox"
+                              aria-label="Pilih semua mutasi aktif di layar"
+                              title="Pilih semua mutasi aktif untuk aksi massal (Lengkapi Nota / Batal Sekaligus)"
+                              checked={(() => {
+                                const activeRows = filteredMutations.filter(
+                                  (m) => !m.is_batal && !m.is_ganti && m.status_dokumen !== 'BATAL' && m.status_dokumen !== 'DIGANTI'
+                                );
+                                return activeRows.length > 0 && activeRows.every((m) => selectedMutationIds.includes(m.id));
+                              })()}
+                              onChange={() => {
+                                const activeIds = filteredMutations
+                                  .filter((m) => !m.is_batal && !m.is_ganti && m.status_dokumen !== 'BATAL' && m.status_dokumen !== 'DIGANTI')
+                                  .map((m) => m.id);
+                                const allChecked = activeIds.length > 0 && activeIds.every((id) => selectedMutationIds.includes(id));
+                                setSelectedMutationIds(allChecked ? [] : activeIds);
+                              }}
+                              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                            />
+                          )}
                         </th>
                         <th className="py-3 px-3.5 w-10 text-center">No</th>
                         <th className="py-3 px-3.5">
@@ -4197,7 +4225,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                           const rowDiscrepancy = analyzeIncomingProviderDiscrepancy(mut, physicalMaterials, stockMutations, providerLabels);
                           const isSelected = selectedMutationIds.includes(mut.id);
                           const isHighlighted = highlightedMutationId === mut.id;
-                          const canSelectForReceipt = mut.jenis === 'MASUK' && !isVoid && !isReplaced;
+                          const canSelectRow = !isVoid && !isReplaced && !isFinancialHidden;
                           const hasReceiptAttachment = mut.lampiran_nota_urls && mut.lampiran_nota_urls.length > 0;
                           const replacementMutation = mut.referensi_ganti_id
                             ? stockMutations.find((m) => m.id === mut.referensi_ganti_id)
@@ -4222,7 +4250,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                               }`}
                             >
                               <td className="py-3 px-3 text-center">
-                                {canSelectForReceipt ? (
+                                {canSelectRow ? (
                                   <input
                                     type="checkbox"
                                     checked={isSelected}
@@ -4232,7 +4260,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                       );
                                     }}
                                     className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                                    title="Pilih item ini untuk disatukan ke dalam 1 nota toko"
+                                    title={mut.jenis === 'MASUK' ? 'Pilih untuk gabung nota atau batal sekaligus' : 'Pilih untuk batal sekaligus'}
                                   />
                                 ) : (
                                   <span className="text-slate-300 dark:text-slate-700">·</span>
@@ -5628,6 +5656,51 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* KARTU Q/A KONFIRMASI BATAL MASSAL MUTASI BARANG */}
+      <BatchBatalQaModal
+        isOpen={isBatchBatalModalOpen}
+        mode="STOCK"
+        items={stockMutations
+          .filter((m) => selectedMutationIds.includes(m.id) && !m.is_batal && !m.is_ganti && m.status_dokumen !== 'BATAL' && m.status_dokumen !== 'DIGANTI')
+          .map((m) => ({
+            id: m.id,
+            label: m.nama_barang,
+            jenis: m.jenis,
+            detail: `${m.jenis === 'MASUK' ? '+' : '-'}${m.jumlah} ${m.satuan}`,
+          }))}
+        activeRole={activeRole}
+        submitting={submitting}
+        onClose={() => setIsBatchBatalModalOpen(false)}
+        onConfirm={async (reason) => {
+          const targets = stockMutations.filter(
+            (m) => selectedMutationIds.includes(m.id) && !m.is_batal && !m.is_ganti && m.status_dokumen !== 'BATAL' && m.status_dokumen !== 'DIGANTI'
+          );
+          if (targets.length === 0) return;
+          setSubmitting(true);
+          setErrorMessage(null);
+          let okCount = 0;
+          const failed: string[] = [];
+          try {
+            for (const item of targets) {
+              const res = await batalStockMutation(item.id, reason);
+              if (res.success) okCount++;
+              else failed.push(`${item.nama_barang} (${res.message})`);
+            }
+            setSelectedMutationIds([]);
+            setIsBatchBatalModalOpen(false);
+            if (failed.length === 0) {
+              setNoticeMessage(`${okCount} baris mutasi barang berhasil dibatalkan sekaligus (stok & BOQ disesuaikan).`);
+            } else if (okCount > 0) {
+              setNoticeMessage(`${okCount} dibatalkan, ${failed.length} gagal: ${failed.join('; ')}`);
+            } else {
+              setErrorMessage(`Pembatalan massal gagal: ${failed.join('; ')}`);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
 
       {/* KARTU Q/A KONFIRMASI BATAL MUTASI BARANG (BESAR & TOGGLEABLE) */}
       <StockBatalQaModal
