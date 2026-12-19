@@ -298,10 +298,23 @@ export async function generateDailyProgressPDF(
         : '',
     ].filter(Boolean);
 
+    const dayInWeek = report.day_number ? ((report.day_number - 1) % 7) + 1 : null;
+    const weekEndPoint =
+      weekNumber && options.curveChartData?.points
+        ? options.curveChartData.points.find((p) => p.week === weekNumber)
+        : undefined;
+    const weekEndPlanned = weekEndPoint ? Number(weekEndPoint.plannedCumPct) : null;
+    const weekEndDev =
+      weekEndPlanned !== null ? Math.round((actual - weekEndPlanned) * 100) / 100 : null;
+    const weekEndSummary =
+      weekEndPlanned !== null && weekNumber
+        ? `   |   Target Akhir M${weekNumber}: ${weekEndPlanned.toFixed(2)}% (${weekEndDev! >= 0 ? '+' : ''}${weekEndDev!.toFixed(2)}%)`
+        : '';
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     const scurveLines = doc.splitTextToSize(
-      `Progres Kurva "S":   Rencana: ${planned.toFixed(2)}%   |   Realisasi Kontraktor: ${actual.toFixed(2)}%   |   Deviasi: ${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%${clientEstLine}`,
+      `Progres Kurva "S":   Target Harian${weekNumber && dayInWeek ? ` (M${weekNumber} H-${dayInWeek})` : ''}: ${planned.toFixed(2)}%   |   Realisasi Kontraktor: ${actual.toFixed(2)}% (${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%)${weekEndSummary}${clientEstLine}`,
       pageWidth - 34
     );
     const noteLines =

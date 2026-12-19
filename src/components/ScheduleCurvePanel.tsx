@@ -681,13 +681,19 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
 
         <div className="rounded-2xl border border-blue-200/80 bg-blue-50/40 p-3.5 dark:border-blue-900/60 dark:bg-blue-950/20">
           <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300">
-            Rencana Kurva "S" Hari Ini
+            Target Harian Kurva "S"{evaluation.currentWeek > 0 ? ` (M${evaluation.currentWeek})` : ''}
           </div>
           <div className="mt-1 font-mono text-lg font-extrabold text-blue-700 dark:text-blue-300">
             {evaluation.plannedCumPct.toFixed(2)}%
           </div>
           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            Target rencana per {todayIso}
+            Per {todayIso}
+            {evaluation.currentWeek > 0
+              ? ` · Akhir M${evaluation.currentWeek}: ${(
+                  evaluation.curvePoints.find((p) => p.week === evaluation.currentWeek)
+                    ?.plannedCumPct ?? evaluation.plannedCumPct
+                ).toFixed(2)}%`
+              : ''}
           </div>
         </div>
 
