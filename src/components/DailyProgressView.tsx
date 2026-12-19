@@ -74,6 +74,7 @@ import {
 } from '../lib/projectMediaEngine';
 import {
   computeDailyReportScheduleSyncPreview,
+  evaluateAutoLiveCurve,
   evaluateContractorClientMitigation,
   evaluateLookAheadMaterialAlerts,
   evaluateReportCorrectionAccess,
@@ -529,10 +530,40 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
     setBusyId(report.id);
     try {
       const matSummary = extractDailyMaterialSummary(stockMutations, report.report_date, clientLabel);
+      let curveChartData:
+        | {
+            title: string;
+            subtitle: string;
+            points: ReturnType<typeof evaluateScheduleProgress>['curvePoints'];
+            currentWeek: number;
+            autoLivePoints?: Array<{ week: number; autoLiveCumPct: number | null }>;
+            isClientViewer: boolean;
+          }
+        | undefined;
+      if (projectSchedule) {
+        const evalCurve = evaluateScheduleProgress(
+          projectSchedule,
+          dailyProgressReports,
+          projectWeatherLogs,
+          report.report_date
+        );
+        const autoLiveCurve = !isViewer
+          ? evaluateAutoLiveCurve(projectSchedule, items, stockMutations, report.report_date)
+          : null;
+        curveChartData = {
+          title: projectSchedule.title || 'Grafik Kurva "S" — Rencana, Realisasi & Deviasi (%)',
+          subtitle: `Posisi s.d. ${report.report_date} (Minggu M${evalCurve.currentWeek}) · Rencana ${evalCurve.plannedCumPct.toFixed(2)}% · Realisasi ${evalCurve.actualCumPct.toFixed(2)}% · Deviasi ${evalCurve.deviationPct >= 0 ? '+' : ''}${evalCurve.deviationPct.toFixed(2)}%`,
+          points: evalCurve.curvePoints,
+          currentWeek: evalCurve.currentWeek,
+          autoLivePoints: autoLiveCurve?.points,
+          isClientViewer: isViewer,
+        };
+      }
       await generateDailyProgressPDF(report, matSummary, tenantBranding, {
         printedBy: user.name || activeRole,
         mediaAssets: projectMediaAssets,
         weatherLogs: projectWeatherLogs,
+        curveChartData,
       });
     } catch (err: any) {
       showToast('err', err?.message || 'Gagal membuat PDF Laporan Harian.');

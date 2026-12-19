@@ -17,11 +17,21 @@ import {
 } from './dailyProgressEngine';
 import { formatDateTime } from './pdfGenerator';
 import { getReceiptSignedUrl } from './receiptStorage';
+import { renderScheduleCurveToCanvas } from './curveExporter';
+import type { ScheduleCurvePoint } from './scheduleEngine';
 
 export interface DailyProgressPdfOptions {
   printedBy?: string;
   mediaAssets?: ProjectMediaAsset[];
   weatherLogs?: ProjectWeatherLog[];
+  curveChartData?: {
+    title: string;
+    subtitle: string;
+    points: ScheduleCurvePoint[];
+    currentWeek: number;
+    autoLivePoints?: Array<{ week: number; autoLiveCumPct: number | null }>;
+    isClientViewer: boolean;
+  };
 }
 
 function addOneDayIso(dateStr?: string | null): string {
@@ -241,6 +251,26 @@ export async function generateDailyProgressPDF(
       doc.text(noteLines, 17, y + 5.2 + scurveLines.length * 4);
     }
     y += boxH + 4;
+  }
+
+  // Sematkan Grafik Kurva "S" + Tabel Angka Mingguan (mode Terang untuk kertas PDF)
+  if (options?.curveChartData && options.curveChartData.points.length > 0) {
+    const renderedCurve = renderScheduleCurveToCanvas({
+      ...options.curveChartData,
+      showAllPointLabels: false,
+      showWeeklyTable: true,
+      isDark: false,
+    });
+    if (renderedCurve) {
+      const targetW = pageWidth - 28;
+      const targetH = (renderedCurve.height / renderedCurve.width) * targetW;
+      if (y + targetH + 6 > pageHeight - 16) {
+        doc.addPage();
+        y = 18;
+      }
+      doc.addImage(renderedCurve.dataUrl, 'PNG', 14, y, targetW, targetH);
+      y += targetH + 5;
+    }
   }
 
   // ============================================================================

@@ -14,14 +14,21 @@ export interface ExportScheduleCurveParams {
   isDark: boolean;
 }
 
+export interface RenderedScheduleCurve {
+  dataUrl: string;
+  width: number;
+  height: number;
+  canvas: HTMLCanvasElement;
+}
+
 /**
- * Merender Grafik Kurva S beserta Tabel Angka Mingguan ke Canvas HD (2x)
- * lalu mengunduhnya sebagai gambar PNG atau dokumen PDF A4 Lanskap.
+ * Merender Grafik Kurva S beserta Tabel Angka Mingguan ke Canvas HD (2x).
  * Tidak memakai html2canvas sehingga bebas dari bug CSS oklch/oklab Tailwind v4.
  */
-export async function exportScheduleCurve(params: ExportScheduleCurveParams): Promise<void> {
+export function renderScheduleCurveToCanvas(
+  params: Omit<ExportScheduleCurveParams, 'format'>
+): RenderedScheduleCurve | null {
   const {
-    format,
     title,
     subtitle,
     points,
@@ -33,7 +40,7 @@ export async function exportScheduleCurve(params: ExportScheduleCurveParams): Pr
     isDark,
   } = params;
 
-  if (!points || points.length === 0) return;
+  if (!points || points.length === 0) return null;
 
   const showAutoLive = !isClientViewer && autoLivePoints.length > 0;
   const tableRowsCount = showAutoLive ? 4 : 3;
@@ -407,10 +414,23 @@ export async function exportScheduleCurve(params: ExportScheduleCurveParams): Pr
     }
   }
 
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    width: w,
+    height: h,
+    canvas,
+  };
+}
+
+export async function exportScheduleCurve(params: ExportScheduleCurveParams): Promise<void> {
+  const rendered = renderScheduleCurveToCanvas(params);
+  if (!rendered) return;
+  const { canvas, dataUrl, width: w, height: h } = rendered;
+
   const dateTag = getLocalDateIso();
   const safeBase = `Kurva_S_${dateTag}`;
 
-  if (format === 'png') {
+  if (params.format === 'png') {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('Gagal membuat berkas PNG.');
     const url = URL.createObjectURL(blob);
@@ -440,7 +460,6 @@ export async function exportScheduleCurve(params: ExportScheduleCurveParams): Pr
   const imgH = h * ratio;
   const xPos = (pageW - imgW) / 2;
   const yPos = (pageH - imgH) / 2;
-  const dataUrl = canvas.toDataURL('image/png');
   doc.addImage(dataUrl, 'PNG', xPos, yPos, imgW, imgH);
   doc.save(`${safeBase}.pdf`);
 }
