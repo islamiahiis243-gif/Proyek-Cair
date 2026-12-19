@@ -1466,7 +1466,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                         }
                       }}
                       placeholder="Contoh: pasang keramik, batako, atap spandek, pipa, plafon..."
-                      className="w-full rounded-2xl border-2 border-slate-300 bg-slate-50 py-3 pl-10 pr-4 text-sm font-semibold text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-blue-400"
+                      className="w-full rounded-2xl border-2 border-slate-300 bg-slate-50 py-3 pl-10 pr-4 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-blue-400 dark:focus:bg-slate-900"
                     />
                   </div>
                   {workSearchQuery.trim() && (
