@@ -8,8 +8,11 @@ import {
   ChevronDown,
   ChevronRight,
   CloudRain,
+  Download,
   FileSpreadsheet,
+  FileText,
   History,
+  Image as ImageIcon,
   Package,
   Pause,
   Play,
@@ -63,6 +66,7 @@ import {
   recalculateScheduleWeightsFromBoq,
   stepWbsPctByHalfSchedule,
 } from '../lib/scheduleEngine';
+import { exportScheduleCurve } from '../lib/curveExporter';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { formatRoleLabel } from '../lib/formatters';
 import { ScheduleSetupModal } from './ScheduleSetupModal';
@@ -153,6 +157,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
   const [showAllPointLabels, setShowAllPointLabels] = useState<boolean>(false);
   const [showWeeklyNumbersTable, setShowWeeklyNumbersTable] = useState<boolean>(true);
+  const [curveExportMenuOpen, setCurveExportMenuOpen] = useState<boolean>(false);
+  const [exportingCurve, setExportingCurve] = useState<'png' | 'pdf' | null>(null);
   const [voPanelOpen, setVoPanelOpen] = useState(false);
   const [promotingVo, setPromotingVo] = useState<NonBoqVoSummaryItem | null>(null);
   const [addendumQaStep, setAddendumQaStep] = useState<1 | 2 | 3>(1);
@@ -1050,6 +1056,79 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
               >
                 Tabel Angka
               </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  disabled={exportingCurve !== null || pts.length === 0}
+                  onClick={() => setCurveExportMenuOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-0.5 text-[10px] font-bold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                  title="Unduh grafik Kurva S & tabel angkanya sebagai PNG atau PDF"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>{exportingCurve ? 'Menyiapkan...' : 'Ekspor'}</span>
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+                {curveExportMenuOpen && (
+                  <div className="absolute right-0 top-full z-30 mt-1.5 w-44 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setCurveExportMenuOpen(false);
+                        setExportingCurve('png');
+                        try {
+                          const isDark = document.documentElement.classList.contains('dark');
+                          await exportScheduleCurve({
+                            format: 'png',
+                            title: schedule?.title || 'Grafik Kurva "S" — Rencana, Realisasi & Deviasi (%)',
+                            subtitle: `Minggu Aktif: M${evaluation.currentWeek} · Rencana ${evaluation.plannedCumPct.toFixed(1)}% · Realisasi ${evaluation.actualCumPct.toFixed(1)}% · Deviasi ${evaluation.deviationPct >= 0 ? '+' : ''}${evaluation.deviationPct.toFixed(1)}%`,
+                            points: pts,
+                            currentWeek: evaluation.currentWeek,
+                            autoLivePoints: autoLive?.points,
+                            isClientViewer,
+                            showAllPointLabels,
+                            showWeeklyTable: showWeeklyNumbersTable,
+                            isDark,
+                          });
+                        } finally {
+                          setExportingCurve(null);
+                        }
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Unduh Gambar (.png)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setCurveExportMenuOpen(false);
+                        setExportingCurve('pdf');
+                        try {
+                          const isDark = document.documentElement.classList.contains('dark');
+                          await exportScheduleCurve({
+                            format: 'pdf',
+                            title: schedule?.title || 'Grafik Kurva "S" — Rencana, Realisasi & Deviasi (%)',
+                            subtitle: `Minggu Aktif: M${evaluation.currentWeek} · Rencana ${evaluation.plannedCumPct.toFixed(1)}% · Realisasi ${evaluation.actualCumPct.toFixed(1)}% · Deviasi ${evaluation.deviationPct >= 0 ? '+' : ''}${evaluation.deviationPct.toFixed(1)}%`,
+                            points: pts,
+                            currentWeek: evaluation.currentWeek,
+                            autoLivePoints: autoLive?.points,
+                            isClientViewer,
+                            showAllPointLabels,
+                            showWeeklyTable: showWeeklyNumbersTable,
+                            isDark,
+                          });
+                        } finally {
+                          setExportingCurve(null);
+                        }
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                      <span>Unduh Dokumen (.pdf)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
