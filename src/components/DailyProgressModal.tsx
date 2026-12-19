@@ -1885,7 +1885,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   <span>
                     {showResourceDetail
                       ? 'Sembunyikan Rincian Peran & Alat'
-                      : 'Opsional: Rinci Keahlian Tukang / Lembur / Alat Kerja'}
+                      : `Opsional: Rinci Keahlian Tukang / Lembur / Alat Kerja${equipmentLogs.length > 0 ? ` (${equipmentLogs.length} Alat)` : ''}`}
                   </span>
                 </button>
                 {activeLoanedEquipment.length > 0 && (
@@ -1918,6 +1918,49 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     + Tarik Alat Pinjaman {clientLabel} ({activeLoanedEquipment.length})
                   </button>
                 )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-700/80 dark:bg-slate-800/40">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mr-1">
+                  Alat Kerja Hari Ini (klik toggle):
+                </span>
+                {['Genset', 'Molen / Mixer', 'Scaffolding', 'Gerinda & Bor', 'Pompa Air', 'Mesin Las'].map((eqName) => {
+                  const isAdded = equipmentLogs.some(
+                    (e) => e.nama_alat.trim().toLowerCase() === eqName.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={eqName}
+                      type="button"
+                      onClick={() => {
+                        if (isAdded) {
+                          setEquipmentLogs((prev) =>
+                            prev.filter((e) => e.nama_alat.trim().toLowerCase() !== eqName.toLowerCase())
+                          );
+                        } else {
+                          setShowResourceDetail(true);
+                          setEquipmentLogs((prev) => [
+                            ...prev,
+                            {
+                              id: makeId('eq'),
+                              nama_alat: eqName,
+                              jumlah_unit: 1,
+                              status: 'BEROPERASI',
+                              jam_operasi: 8,
+                            },
+                          ]);
+                        }
+                      }}
+                      className={`rounded-xl px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer ${
+                        isAdded
+                          ? 'bg-teal-600 text-white shadow-2xs'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:border-teal-400 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {isAdded ? `✓ ${eqName}` : `+ ${eqName}`}
+                    </button>
+                  );
+                })}
               </div>
 
               {showResourceDetail && (
@@ -2769,6 +2812,157 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Rencana Kerja Operasional Esok Hari — Selalu tersedia meski hari ini Lancar Normal */}
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 dark:border-indigo-800/70 dark:bg-indigo-950/20 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-100">
+                      Rencana Kerja Operasional Esok Hari ({effectiveNextPlanForSave.length}):
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Klik saran pekerjaan lanjutan di bawah atau tambah rencana manual agar Bagian 8 laporan terisi otomatis.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNextDayPlan((prev) => [
+                        ...prev,
+                        {
+                          id: makeId('np'),
+                          area_zona: 'Area Proyek',
+                          rencana_pekerjaan: '',
+                          target_output: '',
+                          kebutuhan_sumber_daya: '',
+                        },
+                      ])
+                    }
+                    className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                  >
+                    + Tambah Rencana Besok
+                  </button>
+                </div>
+
+                {/* Smart-Suggestion dari pekerjaan berjalan hari ini (< 100%) */}
+                {(() => {
+                  const ongoingSuggestions = workItems
+                    .filter((w) => w.uraian_pekerjaan.trim() !== '' && w.progress_persen < 100)
+                    .slice(0, 6);
+                  if (ongoingSuggestions.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 mr-1">
+                        Saran Lanjutan:
+                      </span>
+                      {ongoingSuggestions.map((w) => {
+                        const planText = `Lanjutkan ${w.uraian_pekerjaan.trim()}`;
+                        const isPicked = nextDayPlan.some(
+                          (np) => np.rencana_pekerjaan.trim().toLowerCase() === planText.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => {
+                              if (isPicked) {
+                                setNextDayPlan((prev) =>
+                                  prev.filter((np) => np.rencana_pekerjaan.trim().toLowerCase() !== planText.toLowerCase())
+                                );
+                              } else {
+                                setNextDayPlan((prev) => [
+                                  ...prev,
+                                  {
+                                    id: makeId('np'),
+                                    area_zona: w.area_zona || 'Area Proyek',
+                                    rencana_pekerjaan: planText,
+                                    target_output: `Target lanjutan (> ${w.progress_persen}%)`,
+                                    kebutuhan_sumber_daya: `${manpowerTotals.totalWorkers || 1} personel`,
+                                  },
+                                ]);
+                              }
+                            }}
+                            className={`rounded-xl px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer max-w-[260px] truncate ${
+                              isPicked
+                                ? 'bg-indigo-600 text-white shadow-2xs'
+                                : 'bg-white text-indigo-800 border border-indigo-200 hover:border-indigo-400 dark:bg-slate-900 dark:text-indigo-200 dark:border-indigo-800'
+                            }`}
+                            title={planText}
+                          >
+                            {isPicked ? `✓ ${planText}` : `+ ${planText}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                {nextDayPlan.length > 0 && (
+                  <div className="space-y-2">
+                    {nextDayPlan.map((np, idx) => (
+                      <div
+                        key={np.id}
+                        className="grid grid-cols-1 gap-2 sm:grid-cols-12 rounded-xl border border-indigo-200/80 bg-white p-2.5 dark:border-indigo-800/60 dark:bg-slate-900"
+                      >
+                        <input
+                          type="text"
+                          value={np.area_zona}
+                          onChange={(e) =>
+                            setNextDayPlan((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, area_zona: e.target.value } : x))
+                            )
+                          }
+                          placeholder="Area / Zona"
+                          className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-3 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          value={np.rencana_pekerjaan}
+                          onChange={(e) =>
+                            setNextDayPlan((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, rencana_pekerjaan: e.target.value } : x))
+                            )
+                          }
+                          placeholder="Rencana pekerjaan esok hari..."
+                          className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-4 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          value={np.target_output}
+                          onChange={(e) =>
+                            setNextDayPlan((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, target_output: e.target.value } : x))
+                            )
+                          }
+                          placeholder="Target output"
+                          className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                        <div className="flex items-center gap-1.5 sm:col-span-3">
+                          <input
+                            type="text"
+                            value={np.kebutuhan_sumber_daya}
+                            onChange={(e) =>
+                              setNextDayPlan((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, kebutuhan_sumber_daya: e.target.value } : x))
+                              )
+                            }
+                            placeholder="Sumber daya"
+                            className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setNextDayPlan((prev) => prev.filter((_, i) => i !== idx))}
+                            className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                            title="Hapus baris rencana"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -2784,12 +2978,22 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                   <div className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white">
                     {validWorkCount} Pos
                   </div>
+                  {effectiveNextPlanForSave.length > 0 && (
+                    <div className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                      +{effectiveNextPlanForSave.length} Rencana Besok
+                    </div>
+                  )}
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
                   <div className="text-[11px] font-semibold text-slate-500">Tenaga Kerja</div>
                   <div className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white">
                     {manpowerTotals.totalWorkers} Orang
                   </div>
+                  {equipmentLogs.filter((e) => e.nama_alat.trim() !== '').length > 0 && (
+                    <div className="text-[10px] font-semibold text-teal-600 dark:text-teal-400">
+                      +{equipmentLogs.filter((e) => e.nama_alat.trim() !== '').length} Alat Kerja
+                    </div>
+                  )}
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
                   <div className="text-[11px] font-semibold text-slate-500">Status K3</div>
