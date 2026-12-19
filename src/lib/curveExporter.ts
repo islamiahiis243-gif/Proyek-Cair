@@ -105,17 +105,7 @@ export function renderScheduleCurveToCanvas(
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, w - 2, h - 2);
 
-  // 2. Judul & Subjudul
-  ctx.fillStyle = c.title;
-  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(title, 28, 38);
-
-  ctx.fillStyle = c.sub;
-  ctx.font = '500 13px system-ui, -apple-system, sans-serif';
-  ctx.fillText(subtitle, 28, 60);
-
-  // 3. Legenda kanan atas
+  // 2. Legenda kanan atas (digambar lebih dulu agar batas kiri legenda diketahui untuk judul)
   let legX = w - 28;
   ctx.font = '600 13px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'right';
@@ -155,6 +145,34 @@ export function renderScheduleCurveToCanvas(
   ctx.beginPath();
   ctx.arc(legX - planW - 12, 34, 5, 0, Math.PI * 2);
   ctx.fill();
+
+  const legendLeftEdge = legX - planW - 22;
+
+  // 3. Judul & Subjudul (dipotong rapi dengan elipsis jika mendekati legenda)
+  ctx.fillStyle = c.title;
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'left';
+  const maxTitleW = Math.max(180, legendLeftEdge - 28 - 20);
+  let displayTitle = title;
+  if (ctx.measureText(displayTitle).width > maxTitleW) {
+    while (displayTitle.length > 3 && ctx.measureText(`${displayTitle}...`).width > maxTitleW) {
+      displayTitle = displayTitle.slice(0, -1);
+    }
+    displayTitle = `${displayTitle.trimEnd()}...`;
+  }
+  ctx.fillText(displayTitle, 28, 38);
+
+  ctx.fillStyle = c.sub;
+  ctx.font = '500 13px system-ui, -apple-system, sans-serif';
+  const maxSubW = w - 56;
+  let displaySub = subtitle;
+  if (ctx.measureText(displaySub).width > maxSubW) {
+    while (displaySub.length > 3 && ctx.measureText(`${displaySub}...`).width > maxSubW) {
+      displaySub = displaySub.slice(0, -1);
+    }
+    displaySub = `${displaySub.trimEnd()}...`;
+  }
+  ctx.fillText(displaySub, 28, 60);
 
   // 4. Area Grafik
   const padL = 68;

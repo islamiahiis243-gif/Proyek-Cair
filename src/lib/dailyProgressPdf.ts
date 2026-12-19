@@ -144,28 +144,74 @@ export async function generateDailyProgressPDF(
   const clientName = (branding.clientName || 'Pemilik Proyek / Klien').trim();
   const projectName = (branding.projectName || 'Proyek Aktif').trim();
   const overallLabel = OVERALL_STATUS_META[report.overall_status]?.label || report.overall_status;
+  const weekNumber = report.day_number
+    ? Math.ceil(report.day_number / 7)
+    : options.curveChartData?.currentWeek || null;
+  const showLocation =
+    Boolean(report.location) &&
+    report.location!.trim().toLowerCase() !== projectName.toLowerCase();
 
   // ============================================================================
-  // HEADER KOP RESMI (POIN #1: IDENTITAS PROYEK & NO. REFERENSI)
+  // HEADER KOP RESMI (POIN #1: IDENTITAS PROYEK, LOGO TENANT & PROYEK CAIR)
   // ============================================================================
   doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, pageWidth, 32, 'F');
+  doc.rect(0, 0, pageWidth, 36, 'F');
+
+  let textStartX = 14;
+  if (branding.contractorLogoUrl) {
+    const logoDataUrl = await fetchImageAsDataUrl(branding.contractorLogoUrl);
+    if (logoDataUrl) {
+      const logoFormat = logoDataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+      try {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(14, 6.5, 18, 18, 2, 2, 'F');
+        doc.addImage(logoDataUrl, logoFormat, 15, 7.5, 16, 16, undefined, 'FAST');
+        textStartX = 36;
+      } catch {
+        textStartX = 14;
+      }
+    }
+  }
+
+  // Identitas Aplikasi (Marketing & Trust Badge kanan atas)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(96, 165, 250);
+  doc.text('PROYEK CAIR', pageWidth - 14, 10.5, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(203, 213, 225);
+  doc.text('Sistem Kendali Proyek Konstruksi', pageWidth - 14, 14.5, { align: 'right' });
+
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.text('LAPORAN PROGRES HARIAN PROYEK', 14, 12);
+  doc.setFontSize(13);
+  doc.text('LAPORAN PROGRES HARIAN PROYEK', textStartX, 12);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text(`Pelaksana: ${contractorName}   |   Pemilik Proyek / Klien: ${clientName}`, 14, 18.5);
-  doc.text(`Proyek: ${projectName}${report.location ? ` (${report.location})` : ''}`, 14, 23.5);
+  doc.setFontSize(8.2);
   doc.text(
-    `No. Laporan: ${report.report_no}   ·   Tanggal: ${formatIndoDate(report.report_date)}${report.day_number ? `   ·   Hari ke-${report.day_number}` : ''}`,
+    `Pelaksana: ${contractorName}   |   Pemilik Proyek / Klien: ${clientName}`,
+    textStartX,
+    18.5,
+    { maxWidth: pageWidth - textStartX - 14 }
+  );
+  doc.text(
+    `Proyek: ${projectName}${showLocation ? ` (${report.location})` : ''}`,
+    textStartX,
+    24,
+    { maxWidth: pageWidth - textStartX - 14 }
+  );
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(191, 219, 254);
+  doc.text(
+    `No. Laporan: ${report.report_no}   ·   Tanggal: ${formatIndoDate(report.report_date)}${report.day_number ? `   ·   Hari ke-${report.day_number}` : ''}${weekNumber ? `   ·   Minggu ke-${weekNumber} (M${weekNumber})` : ''}`,
     14,
-    28.5
+    31.5
   );
 
-  let y = 37;
+  let y = 41;
 
   // ============================================================================
   // POIN #2: RINGKASAN EKSEKUTIF & STATUS LAPANGAN HARIAN
@@ -774,7 +820,7 @@ export async function generateDailyProgressPDF(
     doc.setFontSize(7);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `${report.report_no}  ·  ${projectName}  ·  Halaman ${p} dari ${totalPages}`,
+      `${report.report_no}  ·  ${projectName}  ·  Diterbitkan melalui Proyek Cair  ·  Halaman ${p} dari ${totalPages}`,
       pageWidth / 2,
       pageHeight - 8,
       { align: 'center' }

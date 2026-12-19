@@ -1293,7 +1293,9 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                           · {report.report_date}
-                          {report.day_number ? ` (Hari ke-${report.day_number})` : ''}
+                          {report.day_number
+                            ? ` (Hari ke-${report.day_number} · Minggu ke-${Math.ceil(report.day_number / 7)})`
+                            : ''}
                         </span>
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${overall.badgeClass}`}>
                           {overall.shortLabel}
