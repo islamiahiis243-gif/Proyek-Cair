@@ -173,15 +173,38 @@ export async function generateDailyProgressPDF(
     }
   }
 
-  // Identitas Aplikasi (Marketing & Trust Badge kanan atas)
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(96, 165, 250);
-  doc.text('PROYEK CAIR', pageWidth - 14, 10.5, { align: 'right' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.5);
-  doc.setTextColor(203, 213, 225);
-  doc.text('Sistem Kendali Proyek Konstruksi', pageWidth - 14, 14.5, { align: 'right' });
+  // Identitas Aplikasi (Logo resmi Proyek Cair kanan atas, dengan fallback teks)
+  const appLogoDataUrl = await fetchImageAsDataUrl('/wordsJPEG.JPG');
+  let appLogoRendered = false;
+  if (appLogoDataUrl) {
+    try {
+      const appLogoW = 36.3;
+      const appLogoH = 10.5;
+      doc.addImage(
+        appLogoDataUrl,
+        'JPEG',
+        pageWidth - 14 - appLogoW,
+        5.5,
+        appLogoW,
+        appLogoH,
+        undefined,
+        'FAST'
+      );
+      appLogoRendered = true;
+    } catch {
+      appLogoRendered = false;
+    }
+  }
+  if (!appLogoRendered) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(96, 165, 250);
+    doc.text('PROYEK CAIR', pageWidth - 14, 10.5, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(203, 213, 225);
+    doc.text('Platform Operasional Proyek Konstruksi', pageWidth - 14, 14.5, { align: 'right' });
+  }
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
