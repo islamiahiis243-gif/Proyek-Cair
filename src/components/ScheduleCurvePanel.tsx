@@ -151,6 +151,8 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
   const [syncingBaseline, setSyncingBaseline] = useState(false);
   const [expandedWbsIds, setExpandedWbsIds] = useState<Set<string>>(new Set());
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
+  const [showAllPointLabels, setShowAllPointLabels] = useState<boolean>(false);
+  const [showWeeklyNumbersTable, setShowWeeklyNumbersTable] = useState<boolean>(true);
   const [voPanelOpen, setVoPanelOpen] = useState(false);
   const [promotingVo, setPromotingVo] = useState<NonBoqVoSummaryItem | null>(null);
   const [addendumQaStep, setAddendumQaStep] = useState<1 | 2 | 3>(1);
@@ -1005,7 +1007,7 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 : 'Arahkan kursor ke titik minggu untuk melihat rentang tanggal, target akhir minggu, realisasi, & deviasi.'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
+          <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-semibold">
             <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
               <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
               Rencana (Kurva S)
@@ -1023,6 +1025,32 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 Info Gudang ({autoLive.autoLiveCumPct.toFixed(1)}%)
               </span>
             )}
+            <div className="inline-flex items-center gap-1 border-l border-slate-200 pl-2.5 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setShowAllPointLabels((prev) => !prev)}
+                className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                  showAllPointLabels
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+                title="Tampilkan atau sembunyikan angka % pada semua titik grafik"
+              >
+                {showAllPointLabels ? 'Angka Titik: Semua' : 'Angka Titik: Aktif'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWeeklyNumbersTable((prev) => !prev)}
+                className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                  showWeeklyNumbersTable
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+                title="Tampilkan atau sembunyikan tabel angka mingguan di bawah grafik"
+              >
+                Tabel Angka
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1110,6 +1138,20 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             {/* Titik & Label Minggu */}
             {pts.map((p, i) => {
               const cx = xFor(i);
+              const isFocusNode =
+                showAllPointLabels ||
+                hoveredWeek === p.week ||
+                p.week === evaluation.currentWeek ||
+                i === pts.length - 1;
+              const yPlan = yFor(p.plannedCumPct);
+              const yAct = p.actualCumPct !== null ? yFor(p.actualCumPct) : null;
+              const planAbove = p.actualCumPct === null || p.plannedCumPct >= p.actualCumPct;
+              const planLabelY = Math.max(10, planAbove ? yPlan - 7 : yPlan + 12);
+              const actLabelY =
+                yAct !== null
+                  ? Math.min(svgH - padB - 2, Math.max(10, planAbove ? yAct + 12 : yAct - 7))
+                  : null;
+
               return (
                 <g
                   key={p.week}
@@ -1119,17 +1161,39 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
                 >
                   <circle
                     cx={cx}
-                    cy={yFor(p.plannedCumPct)}
+                    cy={yPlan}
                     r={hoveredWeek === p.week ? 5 : 3.5}
                     className="fill-blue-500 dark:fill-blue-400"
                   />
-                  {p.actualCumPct !== null && (
-                    <circle
-                      cx={cx}
-                      cy={yFor(p.actualCumPct)}
-                      r={hoveredWeek === p.week ? 5.5 : 4}
-                      className="fill-emerald-500 dark:fill-emerald-400"
-                    />
+                  {isFocusNode && (
+                    <text
+                      x={cx}
+                      y={planLabelY}
+                      textAnchor={i === pts.length - 1 ? 'end' : i === 0 ? 'start' : 'middle'}
+                      className="fill-blue-600 dark:fill-blue-300 text-[8.5px] font-mono font-bold select-none"
+                    >
+                      {p.plannedCumPct.toFixed(1)}%
+                    </text>
+                  )}
+                  {p.actualCumPct !== null && yAct !== null && (
+                    <>
+                      <circle
+                        cx={cx}
+                        cy={yAct}
+                        r={hoveredWeek === p.week ? 5.5 : 4}
+                        className="fill-emerald-500 dark:fill-emerald-400"
+                      />
+                      {isFocusNode && actLabelY !== null && Math.abs(actLabelY - planLabelY) >= 9 && (
+                        <text
+                          x={cx}
+                          y={actLabelY}
+                          textAnchor={i === pts.length - 1 ? 'end' : i === 0 ? 'start' : 'middle'}
+                          className="fill-emerald-600 dark:fill-emerald-300 text-[8.5px] font-mono font-bold select-none"
+                        >
+                          {p.actualCumPct.toFixed(1)}%
+                        </text>
+                      )}
+                    </>
                   )}
                   <text
                     x={cx}
@@ -1148,6 +1212,127 @@ export const ScheduleCurvePanel: React.FC<ScheduleCurvePanelProps> = ({
             })}
           </svg>
         </div>
+
+        {/* Tabel Angka Mingguan Ringkas Sejajar Kolom Minggu (Rencana, Realisasi, Deviasi) */}
+        {showWeeklyNumbersTable && pts.length > 0 && (
+          <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/50">
+            <table className="w-full min-w-[560px] border-collapse text-[10px] font-mono">
+              <thead>
+                <tr className="border-b border-slate-200/80 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <th className="py-1.5 px-2.5 text-left font-sans font-bold uppercase tracking-wider">
+                    Indikator (%)
+                  </th>
+                  {pts.map((p) => {
+                    const isCurrent = p.week === evaluation.currentWeek;
+                    const isHovered = hoveredWeek === p.week;
+                    return (
+                      <th
+                        key={p.week}
+                        onMouseEnter={() => setHoveredWeek(p.week)}
+                        onMouseLeave={() => setHoveredWeek(null)}
+                        className={`py-1.5 px-1.5 text-center font-bold cursor-pointer transition-colors ${
+                          isHovered
+                            ? 'bg-blue-100/80 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                            : isCurrent
+                            ? 'bg-amber-100/70 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                            : ''
+                        }`}
+                      >
+                        {p.label}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                <tr>
+                  <td className="py-1.5 px-2.5 font-sans font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                    Rencana
+                  </td>
+                  {pts.map((p) => (
+                    <td
+                      key={p.week}
+                      onMouseEnter={() => setHoveredWeek(p.week)}
+                      onMouseLeave={() => setHoveredWeek(null)}
+                      className={`py-1.5 px-1.5 text-center text-blue-700 dark:text-blue-300 cursor-pointer ${
+                        hoveredWeek === p.week ? 'bg-blue-50/70 dark:bg-blue-950/30 font-bold' : ''
+                      }`}
+                    >
+                      {p.plannedCumPct.toFixed(1)}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-2.5 font-sans font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                    Realisasi
+                  </td>
+                  {pts.map((p) => (
+                    <td
+                      key={p.week}
+                      onMouseEnter={() => setHoveredWeek(p.week)}
+                      onMouseLeave={() => setHoveredWeek(null)}
+                      className={`py-1.5 px-1.5 text-center cursor-pointer ${
+                        p.actualCumPct !== null
+                          ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
+                          : 'text-slate-400 dark:text-slate-600'
+                      } ${hoveredWeek === p.week ? 'bg-emerald-50/70 dark:bg-emerald-950/30' : ''}`}
+                    >
+                      {p.actualCumPct !== null ? p.actualCumPct.toFixed(1) : '—'}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="py-1.5 px-2.5 font-sans font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    Deviasi
+                  </td>
+                  {pts.map((p) => {
+                    const dev = p.actualCumPct !== null ? p.actualCumPct - p.plannedCumPct : null;
+                    return (
+                      <td
+                        key={p.week}
+                        onMouseEnter={() => setHoveredWeek(p.week)}
+                        onMouseLeave={() => setHoveredWeek(null)}
+                        className={`py-1.5 px-1.5 text-center font-semibold cursor-pointer ${
+                          dev === null
+                            ? 'text-slate-400 dark:text-slate-600'
+                            : dev >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {dev === null ? '—' : `${dev >= 0 ? '+' : ''}${dev.toFixed(1)}`}
+                      </td>
+                    );
+                  })}
+                </tr>
+                {!isClientViewer && autoLive && (
+                  <tr>
+                    <td className="py-1.5 px-2.5 font-sans font-bold text-purple-600 dark:text-purple-400 whitespace-nowrap">
+                      Info Gudang
+                    </td>
+                    {pts.map((p) => {
+                      const g = autoLive.points.find((ap) => ap.week === p.week)?.autoLiveCumPct ?? null;
+                      return (
+                        <td
+                          key={p.week}
+                          onMouseEnter={() => setHoveredWeek(p.week)}
+                          onMouseLeave={() => setHoveredWeek(null)}
+                          className={`py-1.5 px-1.5 text-center cursor-pointer ${
+                            g !== null
+                              ? 'text-purple-700 dark:text-purple-300'
+                              : 'text-slate-400 dark:text-slate-600'
+                          }`}
+                        >
+                          {g !== null ? g.toFixed(1) : '—'}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {/* Panel Rincian VO Non-BOQ (Di Luar 100% Kontrak) + Aksi 1-Klik "Jadikan Addendum BOQ" */}
         {voPanelOpen && nonBoqVoItems.length > 0 && (
