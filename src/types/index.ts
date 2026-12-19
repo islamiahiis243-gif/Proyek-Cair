@@ -103,6 +103,7 @@ export interface MutasiBarang {
   pic_penerima_penyerah: string;
   nomor_surat_jalan?: string;
   tanggal: string; // ISO String
+  created_at?: string;
   stok_sebelum: number;
   stok_sesudah: number;
   catatan?: string;

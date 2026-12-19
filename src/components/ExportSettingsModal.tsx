@@ -76,6 +76,7 @@ export interface ExportSettingsModalProps {
   title: string;
   totalOriginalCount: number;
   initialIncludeFinancials?: boolean;
+  initialOnlyActive?: boolean;
   initialCashPreset?: CashExportPresetKey;
   currentFilterLabel?: string;
   currentSortLabel?: string;
@@ -89,6 +90,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
   title,
   totalOriginalCount,
   initialIncludeFinancials = true,
+  initialOnlyActive = true,
   initialCashPreset,
   currentFilterLabel,
   currentSortLabel,
@@ -240,7 +242,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
   const [transactionType, setTransactionType] = useState<'ALL' | 'MASUK' | 'KELUAR'>('ALL');
   const [onlyRemaining, setOnlyRemaining] = useState<boolean>(false);
   const [onlyMismatch, setOnlyMismatch] = useState<boolean>(false);
-  const [onlyActive, setOnlyActive] = useState<boolean>(true);
+  const [onlyActive, setOnlyActive] = useState<boolean>(initialOnlyActive);
   const [onlyPendingInvoice, setOnlyPendingInvoice] = useState<boolean>(false);
   const [onlyKasbon, setOnlyKasbon] = useState<boolean>(false);
   const [onlyClientClaim, setOnlyClientClaim] = useState<boolean>(false);
@@ -273,8 +275,10 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
         .filter((c) => c.defaultSelected && !(!effectiveInitFinancial && c.isFinancial))
         .map((c) => c.key)
     );
+    setOnlyActive(initialOnlyActive);
     if (targetType === 'CASH') {
       applyCashPresetProfile(initialCashPreset || 'CASH_FULL');
+      setOnlyActive(initialOnlyActive);
     } else {
       setOnlyKasbon(false);
       setOnlyClientClaim(false);
@@ -284,7 +288,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
       setCustomTitle('');
       setCustomNotes('');
     }
-  }, [isOpen, targetType, initialCashPreset, initialIncludeFinancials, isViewer, availableColumns]);
+  }, [isOpen, targetType, initialCashPreset, initialIncludeFinancials, initialOnlyActive, isViewer, availableColumns]);
 
   const applyCashPresetProfile = (presetKey: CashExportPresetKey) => {
     setActiveProfile(presetKey);

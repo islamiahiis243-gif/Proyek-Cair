@@ -59,6 +59,7 @@ import {
   OfficialDocGantiQaModal,
 } from './MutationQaModals';
 import { formatRupiah, formatDateTime, generateCashflowPDF } from '../lib/pdfGenerator';
+import { formatDateTimeSeconds } from '../lib/formatters';
 import { formatRoleLabel } from '../lib/formatters';
 import type {
   ExportSettingsConfig,
@@ -209,7 +210,8 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   const [filterMethod, setFilterMethod] = useState<'ALL' | MetodePembayaran>('ALL');
   const [filterPeriod, setFilterPeriod] = useState<PeriodFilter>('ALL');
   const [filterSpecial, setFilterSpecial] = useState<'NONE' | 'PENDING_RECEIPT' | 'PENDING_APPROVAL'>('NONE');
-  const [sortField, setSortField] = useState<'tanggal' | 'nominal' | 'untuk_apa'>('tanggal');
+  const [recordStatusFilter, setRecordStatusFilter] = useState<'ACTIVE' | 'ALL' | 'EXCLUDED'>('ACTIVE');
+  const [sortField, setSortField] = useState<'created_at' | 'tanggal' | 'nominal' | 'untuk_apa'>('created_at');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [showGovernanceGuide, setShowGovernanceGuide] = useState(false);
 
@@ -485,6 +487,16 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     return 'Clerk';
   };
 
+  const cashRecordCounts = useMemo(() => {
+    let active = 0;
+    let excluded = 0;
+    cashMutations.forEach((c) => {
+      if (isCashRowExcluded(c)) excluded++;
+      else active++;
+    });
+    return { active, excluded, total: cashMutations.length };
+  }, [cashMutations]);
+
   // Filter & Sortir Tab 3 Jurnal Kas
   const filteredCashList = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
@@ -492,6 +504,9 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     const todayIso = getTodayLocalDate();
 
     return cashMutations.filter((c) => {
+      const excluded = isCashRowExcluded(c);
+      if (recordStatusFilter === 'ACTIVE' && excluded) return false;
+      if (recordStatusFilter === 'EXCLUDED' && !excluded) return false;
       if (filterType !== 'ALL' && c.jenis !== filterType) return false;
       if (filterCategory !== 'ALL' && c.kategori_keperluan !== filterCategory) return false;
       if (filterMethod !== 'ALL' && (c.payment_method || 'TUNAI') !== filterMethod) return false;
@@ -545,6 +560,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   }, [
     cashMutations,
     deferredSearch,
+    recordStatusFilter,
     filterType,
     filterCategory,
     filterMethod,
@@ -557,6 +573,11 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
   const sortedCashList = useMemo(() => {
     const list = [...filteredCashList];
     list.sort((a, b) => {
+      if (sortField === 'created_at') {
+        const tA = new Date(a.created_at || a.tanggal).getTime();
+        const tB = new Date(b.created_at || b.tanggal).getTime();
+        return sortDir === 'asc' ? tA - tB : tB - tA;
+      }
       if (sortField === 'tanggal') {
         const tA = new Date(a.tanggal).getTime();
         const tB = new Date(b.tanggal).getTime();
@@ -605,7 +626,13 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
 
   // Lompat ke Baris Pengganti (2-arah)
   const jumpToRow = (targetId: string) => {
+    const targetRow = cashMutations.find((c) => c.id === targetId);
     setActiveTab('JOURNAL');
+    if (targetRow) {
+      const targetExcluded = isCashRowExcluded(targetRow);
+      if (targetExcluded && recordStatusFilter === 'ACTIVE') setRecordStatusFilter('ALL');
+      else if (!targetExcluded && recordStatusFilter === 'EXCLUDED') setRecordStatusFilter('ACTIVE');
+    }
     setSearchQuery('');
     setFilterType('ALL');
     setFilterCategory('ALL');
@@ -826,6 +853,18 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
             return (a.kategori_keperluan || '').localeCompare(b.kategori_keperluan || '') * dirMul;
           return 0;
         });
+      } else {
+        const dirMul = sortDir === 'desc' ? -1 : 1;
+        cashToExport.sort((a, b) => {
+          if (sortField === 'created_at') {
+            return (new Date(a.created_at || a.tanggal).getTime() - new Date(b.created_at || b.tanggal).getTime()) * dirMul;
+          }
+          if (sortField === 'tanggal') {
+            return (new Date(a.tanggal).getTime() - new Date(b.tanggal).getTime()) * dirMul;
+          }
+          if (sortField === 'nominal') return (a.jumlah_rp - b.jumlah_rp) * dirMul;
+          return (a.untuk_apa || '').localeCompare(b.untuk_apa || '') * dirMul;
+        });
       }
 
       const dates = cashToExport
@@ -1003,6 +1042,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
 
   const hasActiveJournalFilter =
     searchQuery.trim() !== '' ||
+    recordStatusFilter !== 'ACTIVE' ||
     filterType !== 'ALL' ||
     filterCategory !== 'ALL' ||
     filterMethod !== 'ALL' ||
@@ -1011,6 +1051,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
 
   const resetJournalFilters = () => {
     setSearchQuery('');
+    setRecordStatusFilter('ACTIVE');
     setFilterType('ALL');
     setFilterCategory('ALL');
     setFilterMethod('ALL');
@@ -1018,7 +1059,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     setFilterSpecial('NONE');
   };
 
-  const toggleSort = (field: 'tanggal' | 'nominal' | 'untuk_apa') => {
+  const toggleSort = (field: 'created_at' | 'tanggal' | 'nominal' | 'untuk_apa') => {
     if (sortField === field) {
       setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -2192,6 +2233,78 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                 </div>
               </div>
 
+              {/* Toggle Cepat: Status Baris Data & Urutan Waktu (Seragam dengan Mutasi Barang) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                    Tampilkan:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRecordStatusFilter('ACTIVE')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                      recordStatusFilter === 'ACTIVE'
+                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Aktif Saja ({cashRecordCounts.active})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecordStatusFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                      recordStatusFilter === 'ALL'
+                        ? 'bg-indigo-600 text-white shadow-2xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Semua (+Audit) ({cashRecordCounts.total})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecordStatusFilter('EXCLUDED')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                      recordStatusFilter === 'EXCLUDED'
+                        ? 'bg-rose-600 text-white shadow-2xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Batal / Ganti ({cashRecordCounts.excluded})
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                    Urutkan:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('created_at')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                      sortField === 'created_at'
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                    title="Urutkan berdasarkan waktu input oleh petugas (sampai detik)"
+                  >
+                    Waktu Input {sortField === 'created_at' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('tanggal')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                      sortField === 'tanggal'
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                    title="Urutkan berdasarkan tanggal transaksi / kuitansi"
+                  >
+                    Tanggal Kuitansi {sortField === 'tanggal' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+                  </button>
+                </div>
+              </div>
+
               {/* Bilah Seleksi Kolektif: Sahkan Massal & Lengkapi Bukti Bersama */}
               {selectedRowIds.length > 0 &&
                 (cashEvalContext.authority === 'EKSEKUTOR' || batchCashApprovalEval.canApprove) && (
@@ -2368,6 +2481,14 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                                 <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200 font-semibold">
                                   {formatDateTime(c.tanggal)}
                                 </div>
+                                {c.created_at && (
+                                  <div
+                                    className="font-mono text-[10px] text-slate-500 dark:text-slate-400 mt-0.5"
+                                    title="Waktu sistem mencatat baris ini (sampai detik)"
+                                  >
+                                    Dicatat {formatDateTimeSeconds(c.created_at)}
+                                  </div>
+                                )}
                                 <span
                                   className={`mt-1 inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${
                                     c.jenis === 'MASUK'
@@ -3526,9 +3647,18 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
           onClose={() => setIsExportModalOpen(false)}
           targetType="CASH"
           title="Buku Mutasi Kas & Rekonsiliasi Dana Proyek"
-          totalOriginalCount={cashMutations.length}
+          totalOriginalCount={recordStatusFilter === 'ACTIVE' ? cashRecordCounts.active : cashMutations.length}
           initialIncludeFinancials={true}
+          initialOnlyActive={recordStatusFilter === 'ACTIVE'}
           initialCashPreset={exportInitialPreset}
+          currentFilterLabel={
+            recordStatusFilter === 'ACTIVE'
+              ? 'Aktif Saja'
+              : recordStatusFilter === 'EXCLUDED'
+              ? 'Batal / Ganti'
+              : 'Semua (+Audit)'
+          }
+          currentSortLabel={`Urut: ${sortField === 'created_at' ? 'Waktu Input' : sortField === 'tanggal' ? 'Tanggal Kuitansi' : sortField} (${sortDir === 'desc' ? 'Terbaru' : 'Terlama'})`}
           onConfirmExport={handleConfirmExportCash}
         />
       )}

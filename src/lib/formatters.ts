@@ -26,6 +26,24 @@ export function formatDateTime(isoString: string): string {
   }
 }
 
+export function formatDateTimeSeconds(isoString?: string | null): string {
+  if (!isoString) return '-';
+  try {
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return isoString;
+    return d.toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+  } catch {
+    return isoString;
+  }
+}
+
 export function formatDateOnly(dateString: string): string {
   try {
     const d = new Date(dateString);

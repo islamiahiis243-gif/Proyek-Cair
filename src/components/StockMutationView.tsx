@@ -76,6 +76,7 @@ import {
   Package
 } from 'lucide-react';
 import { formatDateTime, formatRupiah, generateBOQReportPDF, generateStockMutationPDF, generateWarehouseSummaryPDF } from '../lib/pdfGenerator';
+import { formatDateTimeSeconds } from '../lib/formatters';
 import {
   analyzeIncomingProviderDiscrepancy,
   buildOccurredAtIso,
@@ -301,10 +302,14 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterType, setFilterType] = useState<'ALL' | 'MASUK' | 'KELUAR' | 'BEDA_PENYEDIA' | 'PROYEK_BOQ' | 'PERMINTAAN_KLIEN' | 'BONUS_KLIEN' | 'OPERASIONAL'>('ALL');
   const deferredFilterType = useDeferredValue(filterType);
+  const [recordStatusFilter, setRecordStatusFilter] = useState<'ACTIVE' | 'ALL' | 'EXCLUDED'>('ACTIVE');
+  const deferredRecordStatusFilter = useDeferredValue(recordStatusFilter);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
 
-  // Rekapitulasi metrik transaksi mutasi untuk kartu filter interaktif
+  // Rekapitulasi metrik transaksi mutasi (hanya baris aktif agar tidak tercampur baris batal/ganti)
   const mutationStats = useMemo(() => {
+    let totalActive = 0;
+    let totalExcluded = 0;
     let masuk = 0;
     let keluar = 0;
     let boq = 0;
@@ -313,6 +318,15 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     let ops = 0;
 
     stockMutations.forEach((m) => {
+      const isExcluded = Boolean(
+        m.is_batal || m.is_ganti || m.status_dokumen === 'BATAL' || m.status_dokumen === 'DIGANTI'
+      );
+      if (isExcluded) {
+        totalExcluded++;
+        return;
+      }
+      totalActive++;
+
       if (m.jenis === 'MASUK') masuk++;
       else if (m.jenis === 'KELUAR') keluar++;
 
@@ -322,7 +336,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       else if (m.beban_biaya === 'OPERASIONAL') ops++;
     });
 
-    return { masuk, keluar, boq, klien, bonus, ops };
+    return { totalActive, totalExcluded, masuk, keluar, boq, klien, bonus, ops };
   }, [stockMutations]);
 
   const activeFilterLabel = useMemo(() => {
@@ -388,7 +402,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   const deferredWarehouseSort = useDeferredValue(warehouseSort);
   const [boqSort, setBoqSort] = useState<{ key: string; dir: SortDir } | null>(null);
   const deferredBoqSort = useDeferredValue(boqSort);
-  const [journalSort, setJournalSort] = useState<{ key: string; dir: SortDir }>({ key: 'tanggal', dir: 'desc' });
+  const [journalSort, setJournalSort] = useState<{ key: string; dir: SortDir }>({ key: 'created_at', dir: 'desc' });
   const deferredJournalSort = useDeferredValue(journalSort);
   const [docSort, setDocSort] = useState<{ key: string; dir: SortDir }>({ key: 'tanggal', dir: 'desc' });
   const deferredDocSort = useDeferredValue(docSort);
@@ -561,6 +575,12 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
   const filteredMutations = useMemo(() => {
     const q = deferredSearchQuery.toLowerCase();
     const list = stockMutations.filter((m) => {
+      const isExcludedRow = Boolean(
+        m.is_batal || m.is_ganti || m.status_dokumen === 'BATAL' || m.status_dokumen === 'DIGANTI'
+      );
+      if (deferredRecordStatusFilter === 'ACTIVE' && isExcludedRow) return false;
+      if (deferredRecordStatusFilter === 'EXCLUDED' && !isExcludedRow) return false;
+
       const matchSearch =
         (m.nama_barang || '').toLowerCase().includes(q) ||
         (m.nama_item_aktual || '').toLowerCase().includes(q) ||
@@ -598,6 +618,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
     return [...list].sort((a, b) => {
       switch (deferredJournalSort.key) {
+        case 'created_at':
+          return (new Date(a.created_at || a.tanggal).getTime() - new Date(b.created_at || b.tanggal).getTime()) * mult;
         case 'tanggal':
           return (new Date(a.tanggal).getTime() - new Date(b.tanggal).getTime()) * mult;
         case 'jenis':
@@ -612,7 +634,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           return 0;
       }
     });
-  }, [stockMutations, deferredSearchQuery, deferredFilterType, deferredJournalSort, physicalMaterials, providerLabels]);
+  }, [stockMutations, deferredSearchQuery, deferredFilterType, deferredRecordStatusFilter, deferredJournalSort, physicalMaterials, providerLabels]);
 
   const providerMismatchCount = useMemo(
     () =>
@@ -1405,6 +1427,14 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
     startTransition(() => {
       setActiveTab('MUTATION_HISTORY');
+      const isExcludedTarget = Boolean(
+        target.is_batal || target.is_ganti || target.status_dokumen === 'BATAL' || target.status_dokumen === 'DIGANTI'
+      );
+      if (isExcludedTarget && recordStatusFilter === 'ACTIVE') {
+        setRecordStatusFilter('ALL');
+      } else if (!isExcludedTarget && recordStatusFilter === 'EXCLUDED') {
+        setRecordStatusFilter('ACTIVE');
+      }
       if (filterType !== 'ALL' && filterType !== target.jenis) {
         setFilterType('ALL');
       }
@@ -1777,6 +1807,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     title: string;
     itemCount: number;
     initialIncludeFinancials?: boolean;
+    initialOnlyActive?: boolean;
     currentFilterLabel?: string;
     currentSortLabel?: string;
   }>({
@@ -1844,9 +1875,21 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           setErrorMessage('Tidak ada baris transaksi di layar untuk diekspor ke PDF.');
           return;
         }
+        const statusScopeLabel =
+          deferredRecordStatusFilter === 'ACTIVE'
+            ? 'Aktif Saja'
+            : deferredRecordStatusFilter === 'EXCLUDED'
+            ? 'Batal / Ganti'
+            : 'Semua (+Audit)';
         const typeLabel = deferredFilterType === 'ALL' ? 'Semua Jenis' : deferredFilterType;
         const searchPart = deferredSearchQuery.trim() ? ` · Cari: "${deferredSearchQuery.trim()}"` : '';
-        const sortLabel = `Urut: ${deferredJournalSort.key} (${deferredJournalSort.dir === 'asc' ? 'Naik' : 'Turun'})`;
+        const sortKeyLabel =
+          deferredJournalSort.key === 'created_at'
+            ? 'Waktu Input'
+            : deferredJournalSort.key === 'tanggal'
+            ? 'Tanggal Nota'
+            : deferredJournalSort.key;
+        const sortLabel = `Urut: ${sortKeyLabel} (${deferredJournalSort.dir === 'asc' ? 'Terlama' : 'Terbaru'})`;
 
         setExportModalState({
           isOpen: true,
@@ -1854,7 +1897,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           title: 'Buku Jurnal Mutasi Barang Proyek',
           itemCount: filteredMutations.length,
           initialIncludeFinancials: false,
-          currentFilterLabel: `${typeLabel}${searchPart}`,
+          initialOnlyActive: deferredRecordStatusFilter === 'ACTIVE',
+          currentFilterLabel: `${statusScopeLabel} · ${typeLabel}${searchPart}`,
           currentSortLabel: sortLabel
         });
       }
@@ -2383,7 +2427,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
               <History className="w-4 h-4" />
               <span>📋 Riwayat Mutasi</span>
               <span className="text-[10px] py-0.5 px-2 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 font-bold">
-                {stockMutations.length} Transaksi
+                {mutationStats.totalActive} Transaksi
               </span>
             </button>
 
@@ -3680,7 +3724,12 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                           <span>Arus Mutasi Fisik</span>
                         </div>
                         <div className="text-xl font-black text-slate-900 dark:text-white mt-1">
-                          {stockMutations.length} <span className="text-xs font-normal text-slate-500">Transaksi</span>
+                          {mutationStats.totalActive} <span className="text-xs font-normal text-slate-500">Transaksi Aktif</span>
+                          {mutationStats.totalExcluded > 0 && (
+                            <span className="ml-1.5 text-[10px] font-semibold text-slate-400">
+                              ({mutationStats.totalExcluded} Batal/Ganti)
+                            </span>
+                          )}
                         </div>
                       </div>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200">
@@ -3699,7 +3748,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                         }`}
                       >
                         <span className="text-[10px] font-medium opacity-80">Semua</span>
-                        <span className="font-extrabold">{stockMutations.length}</span>
+                        <span className="font-extrabold">{mutationStats.totalActive}</span>
                       </button>
 
                       <button
@@ -3899,58 +3948,135 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                 </div>
               )}
 
-              {/* Toolbar Pencarian & Aksi Dokumen (Lega & Tidak Berdesakan) */}
-              <div className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors">
-                <div className="relative flex-1 min-w-0">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    aria-label="Cari transaksi mutasi barang"
-                    placeholder="Cari transaksi, material, keperluan, PIC, toko, atau no surat jalan..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-blue-500/20"
-                  />
-                </div>
+              {/* Toolbar Pencarian, Filter Status Baris, Urutan Cepat & Aksi Dokumen */}
+              <div className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-2.5 transition-colors">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      aria-label="Cari transaksi mutasi barang"
+                      placeholder="Cari transaksi, material, keperluan, PIC, toko, atau no surat jalan..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {filterType !== 'ALL' && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(filterType !== 'ALL' || recordStatusFilter !== 'ACTIVE') && (
+                      <button
+                        type="button"
+                        onClick={() => startTransition(() => {
+                          setFilterType('ALL');
+                          setRecordStatusFilter('ACTIVE');
+                        })}
+                        className="px-3 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title="Kembalikan ke tampilan default (Aktif Saja)"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Atur Ulang</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => startTransition(() => setFilterType('ALL'))}
-                      className="px-3 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer"
-                      title="Kembalikan ke semua transaksi"
+                      onClick={() => openExportModal('STOCK_JOURNAL')}
+                      disabled={isExportingJournal || filteredMutations.length === 0}
+                      title="Ekspor PDF sesuai filter & urutan sortir di layar"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-40"
                     >
-                      <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Atur Ulang Filter</span>
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>{isExportingJournal ? 'Menyiapkan...' : 'Ekspor PDF'}</span>
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => openExportModal('STOCK_JOURNAL')}
-                    disabled={isExportingJournal || filteredMutations.length === 0}
-                    title="Ekspor PDF sesuai filter & urutan sortir di layar"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-40"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>{isExportingJournal ? 'Menyiapkan...' : 'Ekspor PDF'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsProjectAlbumOpen(true)}
+                      title="Buka Album Galeri Seluruh Berkas Nota Resmi Proyek"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <Images className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>Album Nota</span>
+                      {projectAlbumItems.length > 0 && (
+                        <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-extrabold">
+                          {projectAlbumItems.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsProjectAlbumOpen(true)}
-                    title="Buka Album Galeri Seluruh Berkas Nota Resmi Proyek"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-2xs transition-colors cursor-pointer"
-                  >
-                    <Images className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    <span>Album Nota</span>
-                    {projectAlbumItems.length > 0 && (
-                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-extrabold">
-                        {projectAlbumItems.length}
-                      </span>
-                    )}
-                  </button>
+                {/* Toggle Cepat: Status Baris Data & Urutan Waktu */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                      Tampilkan:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => startTransition(() => setRecordStatusFilter('ACTIVE'))}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                        recordStatusFilter === 'ACTIVE'
+                          ? 'bg-emerald-600 text-white shadow-2xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      Aktif Saja ({mutationStats.totalActive})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startTransition(() => setRecordStatusFilter('ALL'))}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                        recordStatusFilter === 'ALL'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      Semua (+Audit) ({stockMutations.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startTransition(() => setRecordStatusFilter('EXCLUDED'))}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                        recordStatusFilter === 'EXCLUDED'
+                          ? 'bg-rose-600 text-white shadow-2xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      Batal / Ganti ({mutationStats.totalExcluded})
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                      Urutkan:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => startTransition(() => setJournalSort((prev) => toggleSort(prev, 'created_at', 'desc')))}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                        journalSort.key === 'created_at'
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                      title="Urutkan berdasarkan waktu input oleh petugas (sampai detik)"
+                    >
+                      Waktu Input {journalSort.key === 'created_at' ? (journalSort.dir === 'desc' ? '↓' : '↑') : ''}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startTransition(() => setJournalSort((prev) => toggleSort(prev, 'tanggal', 'desc')))}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                        journalSort.key === 'tanggal'
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                      title="Urutkan berdasarkan tanggal transaksi / nota"
+                    >
+                      Tanggal Nota {journalSort.key === 'tanggal' ? (journalSort.dir === 'desc' ? '↓' : '↑') : ''}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -4113,7 +4239,12 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                 </div>
                               </td>
                               <td className="py-3 px-3.5 text-slate-700 dark:text-slate-200 font-mono text-[11px] whitespace-nowrap">
-                                {formatDateTime(mut.tanggal)}
+                                <div>{formatDateTime(mut.tanggal)}</div>
+                                {mut.created_at && (
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5" title="Waktu sistem mencatat baris ini (sampai detik)">
+                                    Dicatat {formatDateTimeSeconds(mut.created_at)}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3 px-3.5 text-center">
                                 <span
@@ -4486,7 +4617,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                     className="inline-flex items-center gap-1 rounded-full bg-amber-100 hover:bg-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950 dark:hover:bg-amber-900 dark:text-amber-300 cursor-pointer transition-all shadow-2xs active:scale-95"
                                     title="Klik untuk melompat ke baris transaksi pengganti"
                                   >
-                                    <FileEdit className="h-3 w-3" /> DIGANTI (Dinolkan) ↗
+                                    <FileEdit className="h-3 w-3" /> Diganti (Dinolkan) ↗
                                   </button>
                                 ) : isVoid ? (
                                   <button
@@ -4495,13 +4626,72 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                     className="inline-flex items-center gap-1 rounded-full bg-rose-100 hover:bg-rose-200 px-2.5 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-950 dark:hover:bg-rose-900 dark:text-rose-300 cursor-pointer transition-all shadow-2xs active:scale-95"
                                     title="Klik untuk melihat alasan & rincian pembatalan"
                                   >
-                                    <Ban className="h-3 w-3" /> BATAL (Dinolkan)
+                                    <Ban className="h-3 w-3" /> Batal (Dinolkan)
                                   </button>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                                    <CheckCircle2 className="h-3 w-3" /> TERCATAT AKTIF
-                                  </span>
-                                )}
+                                ) : (() => {
+                                  const hasNota = Boolean(mut.receipt_id || hasReceiptAttachment);
+                                  const isClientProvided =
+                                    mut.beban_biaya === 'KLIEN' ||
+                                    mut.owner_type === 'IMK' ||
+                                    mut.owner_type === 'KLIEN' ||
+                                    isClientProvidedRemark(mut.source_name, tenantBranding.clientName);
+                                  const needsPriceOrSource =
+                                    mut.jenis === 'MASUK'
+                                      ? mut.status_harga === 'BELUM_DIKETAHUI' ||
+                                        mut.status_harga === 'NOTA_MENYUSUL' ||
+                                        (!isClientProvided && (mut.harga_satuan_beli == null || mut.harga_satuan_beli <= 0)) ||
+                                        (mut.source_name || '').toLowerCase().includes('belum dipastikan')
+                                      : !mut.tujuan_keperluan ||
+                                        mut.tujuan_keperluan.trim() === '-' ||
+                                        !mut.pic_penerima_penyerah ||
+                                        mut.pic_penerima_penyerah.trim() === '-';
+
+                                  if (mut.jenis === 'MASUK' && !hasNota) {
+                                    return canCorrectRow ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setBatchReceiptTargets([mut]);
+                                          setIsBatchReceiptModalOpen(true);
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-full bg-amber-100 hover:bg-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:hover:bg-amber-900 dark:text-amber-300 cursor-pointer transition-all shadow-2xs active:scale-95"
+                                        title="Masuk kalkulasi gudang, tetapi nota fisik belum ditautkan. Klik untuk melengkapi."
+                                      >
+                                        <AlertTriangle className="h-3 w-3" /> Sah · Belum Ada Nota
+                                      </button>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                                        <AlertTriangle className="h-3 w-3" /> Sah · Belum Ada Nota
+                                      </span>
+                                    );
+                                  }
+
+                                  if (needsPriceOrSource) {
+                                    return canCorrectRow && mut.jenis === 'MASUK' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setBatchReceiptTargets([mut]);
+                                          setIsBatchReceiptModalOpen(true);
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-full bg-amber-100 hover:bg-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:hover:bg-amber-900 dark:text-amber-300 cursor-pointer transition-all shadow-2xs active:scale-95"
+                                        title="Masuk kalkulasi gudang, tetapi harga atau asal barang masih perlu dilengkapi. Klik untuk melengkapi."
+                                      >
+                                        <Clock className="h-3 w-3" /> Sah · Perlu Dilengkapi
+                                      </button>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                                        <Clock className="h-3 w-3" /> Sah · Perlu Dilengkapi
+                                      </span>
+                                    );
+                                  }
+
+                                  return (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                      <CheckCircle2 className="h-3 w-3" /> Sah &amp; Lengkap
+                                    </span>
+                                  );
+                                })()}
                               </td>
 
                               <td className="py-3 px-3.5 text-center whitespace-nowrap">
@@ -5206,6 +5396,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           title={exportModalState.title}
           totalOriginalCount={exportModalState.itemCount}
           initialIncludeFinancials={exportModalState.initialIncludeFinancials}
+          initialOnlyActive={exportModalState.initialOnlyActive}
           onConfirmExport={handleConfirmExport}
           currentFilterLabel={exportModalState.currentFilterLabel}
           currentSortLabel={exportModalState.currentSortLabel}

@@ -915,6 +915,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pic_penerima_penyerah: t.counterparty || '-',
         nomor_surat_jalan: t.reference_no || undefined,
         tanggal: t.occurred_at || t.created_at,
+        created_at: t.created_at || undefined,
         stok_sebelum: beforePhysical,
         stok_sesudah: afterPhysical,
         catatan: t.notes || undefined,
