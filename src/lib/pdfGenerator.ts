@@ -5,7 +5,9 @@ import { DokumenLaporan, MutasiBarang, MutasiKas, UserProfile, ItemBarang, Physi
 import { PO_PAYMENT_TERMS_LABELS } from './procurementEngine';
 import {
   analyzeIncomingProviderDiscrepancy,
+  CustomNonBoqSummaryItem,
   isClientProvidedRemark,
+  summarizeCustomNonBoqItems,
   summarizeMaterialIncomingDiscrepancy
 } from './stockMutationEngine';
 import { resolveEvalContext, evaluateBoqPos, evaluateWarehouseMaterial } from './boqExecutionEngine';
@@ -1172,6 +1174,114 @@ export async function generateCashflowPDF(params: {
 /**
  * Generate PDF for Official BOQ & Material Tracking Report
  */
+function appendCustomNonBoqPdfSection(
+  doc: jsPDF,
+  params: {
+    startY: number;
+    pageWidth: number;
+    pageHeight: number;
+    rows: CustomNonBoqSummaryItem[];
+    hideFinancials: boolean;
+    sectionTitle?: string;
+  }
+): number {
+  const { startY, pageWidth, pageHeight, rows, hideFinancials, sectionTitle } = params;
+  if (!rows || rows.length === 0) return startY;
+
+  let y = startY + 8;
+  if (y + 38 > pageHeight) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.setFillColor(245, 243, 255);
+  doc.setDrawColor(196, 181, 253);
+  doc.roundedRect(14, y, pageWidth - 28, 11, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(91, 33, 182);
+  doc.text(
+    sectionTitle || `BAGIAN B: ITEM MASUK DI LUAR BOQ (KUSTOM / NON-BOQ) — ${rows.length} ITEM`,
+    17,
+    y + 4.8
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(76, 29, 149);
+  doc.text(
+    'Item di bawah ini tercatat masuk/keluar di gudang proyek namun tidak tercantum pada kontrak BOQ awal.',
+    17,
+    y + 8.8
+  );
+
+  const headCols = hideFinancials
+    ? ['No', 'Nama Item (Non-BOQ)', 'Klasifikasi', 'Target BOQ', 'Sudah Masuk', 'Sudah Dipakai', 'Sisa Gudang', 'Peruntukan / Catatan']
+    : ['No', 'Nama Item (Non-BOQ)', 'Klasifikasi', 'Target BOQ', 'Sudah Masuk', 'Sudah Dipakai', 'Sisa Gudang', 'Harga Rata-Rata', 'Total Belanja Riil', 'Peruntukan / Catatan'];
+
+  const bodyRows = rows.map((r, idx) => {
+    const base = [
+      String(idx + 1),
+      r.nama_barang,
+      r.kategoriLabel,
+      `0 ${r.satuan}`,
+      `${r.qtyMasuk.toLocaleString('id-ID', { maximumFractionDigits: 3 })} ${r.satuan}`,
+      `${r.qtyKeluar.toLocaleString('id-ID', { maximumFractionDigits: 3 })} ${r.satuan}`,
+      `${r.sisaStok.toLocaleString('id-ID', { maximumFractionDigits: 3 })} ${r.satuan}`,
+    ];
+    if (!hideFinancials) {
+      base.push(
+        r.hargaRataRata != null ? formatRupiah(r.hargaRataRata) : '-',
+        r.nilaiBelanjaRiil > 0 ? formatRupiah(r.nilaiBelanjaRiil) : '-'
+      );
+    }
+    base.push(r.peruntukan);
+    return base;
+  });
+
+  autoTable(doc, {
+    startY: y + 13,
+    head: [headCols],
+    body: bodyRows,
+    theme: 'grid',
+    headStyles: {
+      fillColor: [91, 33, 182],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8.2,
+    },
+    styles: {
+      font: 'helvetica',
+      fontSize: 8,
+      cellPadding: 2.2,
+      textColor: [15, 23, 42],
+      lineColor: [203, 213, 225],
+      lineWidth: 0.15,
+    },
+    columnStyles: hideFinancials
+      ? {
+          0: { halign: 'center', cellWidth: 10 },
+          3: { halign: 'right' },
+          4: { halign: 'right' },
+          5: { halign: 'right' },
+          6: { halign: 'right' },
+        }
+      : {
+          0: { halign: 'center', cellWidth: 10 },
+          3: { halign: 'right' },
+          4: { halign: 'right' },
+          5: { halign: 'right' },
+          6: { halign: 'right' },
+          7: { halign: 'right' },
+          8: { halign: 'right' },
+        },
+    margin: { left: 14, right: 14 },
+  });
+
+  return (doc as any).lastAutoTable?.finalY || y + 28;
+}
+
 export async function generateBOQReportPDF(params: {
   docId: string;
   items: ItemBarang[];
@@ -1188,6 +1298,8 @@ export async function generateBOQReportPDF(params: {
   mutations?: MutasiBarang[];
   physicalMaterials?: PhysicalMaterialItem[];
   role?: ImpersonateRole;
+  includeCustomNonBoq?: boolean;
+  providerScope?: 'ALL' | 'KONTRAKTOR' | 'KLIEN';
 }): Promise<DokumenLaporan> {
   const {
     docId,
@@ -1204,8 +1316,17 @@ export async function generateBOQReportPDF(params: {
     orientation: requestedOrientation,
     mutations,
     physicalMaterials,
-    role
+    role,
+    includeCustomNonBoq = true,
+    providerScope = 'ALL'
   } = params;
+  const customNonBoqRows =
+    includeCustomNonBoq && mutations
+      ? summarizeCustomNonBoqItems(mutations, {
+          hideContractorInternal: hideFinancials || role === 'Viewer/Pengamat',
+          providerScope,
+        })
+      : [];
   const b = resolvePdfBranding(rawBranding, projectName);
   const evalContext = resolveEvalContext(role || (hideFinancials ? 'Viewer/Pengamat' : 'Foreman'), false, b);
   const doc = new jsPDF({
@@ -1542,7 +1663,14 @@ export async function generateBOQReportPDF(params: {
     margin: { left: 14, right: 14 },
   });
 
-  const finalY = (doc as any).lastAutoTable?.finalY || 160;
+  const finalBoqY = (doc as any).lastAutoTable?.finalY || 160;
+  const finalY = appendCustomNonBoqPdfSection(doc, {
+    startY: finalBoqY,
+    pageWidth,
+    pageHeight,
+    rows: customNonBoqRows,
+    hideFinancials,
+  });
   let signY = finalY + 8;
 
   if (signY + 45 > pageHeight) {
@@ -1681,6 +1809,7 @@ export async function generateWarehouseSummaryPDF(params: {
   providerScope?: 'ALL' | 'KONTRAKTOR' | 'KLIEN';
   orientation?: 'portrait' | 'landscape';
   role?: ImpersonateRole;
+  includeCustomNonBoq?: boolean;
 }): Promise<DokumenLaporan> {
   const {
     docId,
@@ -1695,8 +1824,18 @@ export async function generateWarehouseSummaryPDF(params: {
     selectedColumns,
     providerScope = 'ALL',
     orientation: requestedOrientation,
-    role
+    role,
+    includeCustomNonBoq = true
   } = params;
+  const hideWarehouseFinancials =
+    role === 'Viewer/Pengamat' ||
+    (!selectedColumns?.includes('harga_beli_rata_rata') && !selectedColumns?.includes('total_nilai_belanja_riil'));
+  const customNonBoqRows = includeCustomNonBoq
+    ? summarizeCustomNonBoqItems(stockMutations, {
+        hideContractorInternal: role === 'Viewer/Pengamat',
+        providerScope,
+      })
+    : [];
   const b = resolvePdfBranding(rawBranding, projectName);
   const evalContext = resolveEvalContext(role || 'Foreman', false, b);
   const providerLabels = { contractorName: b.contractorName, clientName: b.clientName };
@@ -1919,7 +2058,15 @@ export async function generateWarehouseSummaryPDF(params: {
     margin: { left: 14, right: 14 },
   });
 
-  const finalY = (doc as any).lastAutoTable?.finalY || 150;
+  const finalWhY = (doc as any).lastAutoTable?.finalY || 150;
+  const finalY = appendCustomNonBoqPdfSection(doc, {
+    startY: finalWhY,
+    pageWidth,
+    pageHeight,
+    rows: customNonBoqRows,
+    hideFinancials: hideWarehouseFinancials,
+    sectionTitle: `BAGIAN B: STOK ITEM DI LUAR BOQ (KUSTOM / NON-BOQ) — ${customNonBoqRows.length} ITEM`,
+  });
   let signY = finalY + 8;
   if (signY + 35 > pageHeight) {
     doc.addPage();

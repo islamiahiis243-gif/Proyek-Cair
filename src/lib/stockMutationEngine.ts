@@ -1562,3 +1562,143 @@ export const buildStockMutationPayloads = (
 
   return results;
 };
+
+export interface CustomNonBoqSummaryItem {
+  nama_barang: string;
+  satuan: string;
+  qtyMasuk: number;
+  qtyKeluar: number;
+  sisaStok: number;
+  nilaiBelanjaRiil: number;
+  hargaRataRata: number | null;
+  kategoriLabel: string;
+  peruntukan: string;
+  jumlahTransaksi: number;
+}
+
+/**
+ * Mengagregasi item kustom / Non-BOQ (di luar kontrak BOQ) dari transaksi mutasi aktif
+ * untuk ditampilkan sebagai Bagian B pada laporan perbandingan BOQ vs Masuk & Rekap Gudang PDF.
+ */
+export function summarizeCustomNonBoqItems(
+  mutations: MutasiBarang[],
+  options?: {
+    hideContractorInternal?: boolean;
+    providerScope?: 'ALL' | 'KONTRAKTOR' | 'KLIEN';
+  }
+): CustomNonBoqSummaryItem[] {
+  const hideInternal = Boolean(options?.hideContractorInternal);
+  const providerScope = options?.providerScope || 'ALL';
+
+  type Acc = {
+    nama_barang: string;
+    satuan: string;
+    qtyMasuk: number;
+    qtyKeluar: number;
+    nilaiBelanjaRiil: number;
+    qtyMasukBerharga: number;
+    purposes: Set<string>;
+    labels: Set<string>;
+    jumlahTransaksi: number;
+  };
+
+  const map = new Map<string, Acc>();
+
+  for (const m of mutations || []) {
+    if (m.is_batal || m.is_ganti || m.status_dokumen === 'BATAL' || m.status_dokumen === 'DIGANTI') {
+      continue;
+    }
+    if (!m.is_custom_item && !m.is_non_boq) {
+      continue;
+    }
+
+    const isClientScopeRow =
+      m.non_boq_billing_type === 'TAGIH_KLIEN' ||
+      m.beban_biaya === 'KLIEN' ||
+      m.beban_biaya === 'BONUS_KLIEN' ||
+      m.owner_type === 'IMK' ||
+      m.owner_type === 'KLIEN';
+    const isContractorInternalRow =
+      m.non_boq_billing_type === 'BEBAN_KONTRAKTOR' || m.beban_biaya === 'OPERASIONAL';
+
+    if (hideInternal && isContractorInternalRow && !isClientScopeRow) {
+      continue;
+    }
+    if (providerScope === 'KLIEN' && !isClientScopeRow) {
+      continue;
+    }
+    if (providerScope === 'KONTRAKTOR' && isClientScopeRow) {
+      continue;
+    }
+
+    const nama = (m.nama_barang || 'Item Non-BOQ').trim();
+    const satuan = (m.satuan || 'Unit').trim();
+    const key = `${nama.toLowerCase()}|${satuan.toLowerCase()}`;
+
+    if (!map.has(key)) {
+      map.set(key, {
+        nama_barang: nama,
+        satuan,
+        qtyMasuk: 0,
+        qtyKeluar: 0,
+        nilaiBelanjaRiil: 0,
+        qtyMasukBerharga: 0,
+        purposes: new Set<string>(),
+        labels: new Set<string>(),
+        jumlahTransaksi: 0,
+      });
+    }
+
+    const acc = map.get(key)!;
+    const qty = Number(m.jumlah) || 0;
+    acc.jumlahTransaksi += 1;
+
+    if (m.jenis === 'MASUK') {
+      acc.qtyMasuk += qty;
+      const unitPrice = m.harga_satuan_beli != null ? Number(m.harga_satuan_beli) : 0;
+      if (unitPrice > 0) {
+        acc.nilaiBelanjaRiil += unitPrice * qty;
+        acc.qtyMasukBerharga += qty;
+      }
+    } else {
+      acc.qtyKeluar += qty;
+    }
+
+    if (m.non_boq_billing_type === 'TAGIH_KLIEN' || m.beban_biaya === 'KLIEN') {
+      acc.labels.add('Tagih Klien (VO)');
+    } else if (m.beban_biaya === 'BONUS_KLIEN') {
+      acc.labels.add('Bonus Klien');
+    } else if (m.non_boq_billing_type === 'BEBAN_KONTRAKTOR' || m.beban_biaya === 'OPERASIONAL') {
+      acc.labels.add('Beban Kontraktor');
+    } else {
+      acc.labels.add('Kustom Non-BOQ');
+    }
+
+    const p = (m.tujuan_keperluan || '').trim();
+    if (p && p !== '-') {
+      acc.purposes.add(p);
+    }
+  }
+
+  return Array.from(map.values())
+    .map((acc) => {
+      const qtyMasuk = Math.round(acc.qtyMasuk * 1000) / 1000;
+      const qtyKeluar = Math.round(acc.qtyKeluar * 1000) / 1000;
+      const sisaStok = Math.max(0, Math.round((qtyMasuk - qtyKeluar) * 1000) / 1000);
+      const hargaRataRata =
+        acc.qtyMasukBerharga > 0 ? Math.round(acc.nilaiBelanjaRiil / acc.qtyMasukBerharga) : null;
+      return {
+        nama_barang: acc.nama_barang,
+        satuan: acc.satuan,
+        qtyMasuk,
+        qtyKeluar,
+        sisaStok,
+        nilaiBelanjaRiil: Math.round(acc.nilaiBelanjaRiil),
+        hargaRataRata,
+        kategoriLabel: Array.from(acc.labels).join(' / ') || 'Kustom Non-BOQ',
+        peruntukan: Array.from(acc.purposes).slice(0, 2).join('; ') || '-',
+        jumlahTransaksi: acc.jumlahTransaksi,
+      };
+    })
+    .sort((a, b) => a.nama_barang.localeCompare(b.nama_barang));
+}

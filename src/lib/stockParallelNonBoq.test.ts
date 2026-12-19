@@ -4,6 +4,7 @@ import {
   buildStockMutationPayloads,
   createInitialWizardAnswers,
   distributeWizardAllocations,
+  summarizeCustomNonBoqItems,
   toggleWizardBoqLine,
   toggleWizardNonBoq,
   validateWizardAllocations,
@@ -204,4 +205,93 @@ test('Non-BOQ withdrawals do NOT distort Kurva S progress or WBS BOQ drilldown',
   assert.ok(sync);
   assert.equal(sync.status, 'SINKRON');
   assert.equal(sync.qtyKeluarHariIni, 20);
+});
+
+test('summarizeCustomNonBoqItems aggregates Non-BOQ items accurately and isolates contractor internal rows for client POV', () => {
+  const rows: MutasiBarang[] = [
+    {
+      id: 'm-1',
+      barang_id: '',
+      nama_barang: 'GRC 6mm',
+      jenis: 'MASUK',
+      jumlah: 50,
+      satuan: 'lbr',
+      tujuan_keperluan: 'Dinding partisi ruang rapat',
+      pic_penerima_penyerah: 'Sumarlin',
+      tanggal: '2026-12-08T10:00:00.000Z',
+      stok_sebelum: 0,
+      stok_sesudah: 50,
+      is_custom_item: true,
+      is_non_boq: true,
+      non_boq_billing_type: 'TAGIH_KLIEN',
+      beban_biaya: 'KLIEN',
+      harga_satuan_beli: 110000,
+    },
+    {
+      id: 'm-2',
+      barang_id: '',
+      nama_barang: 'GRC 6mm',
+      jenis: 'KELUAR',
+      jumlah: 15,
+      satuan: 'lbr',
+      tujuan_keperluan: 'Dinding partisi ruang rapat',
+      pic_penerima_penyerah: 'Islamiah',
+      tanggal: '2026-12-09T10:00:00.000Z',
+      stok_sebelum: 50,
+      stok_sesudah: 35,
+      is_custom_item: true,
+      is_non_boq: true,
+      non_boq_billing_type: 'TAGIH_KLIEN',
+      beban_biaya: 'KLIEN',
+    },
+    {
+      id: 'm-3',
+      barang_id: '',
+      nama_barang: 'Ring TASO',
+      jenis: 'MASUK',
+      jumlah: 10,
+      satuan: 'ea',
+      tujuan_keperluan: 'Penunjang internal kuda-kuda',
+      pic_penerima_penyerah: 'Sumarlin',
+      tanggal: '2026-12-08T11:00:00.000Z',
+      stok_sebelum: 0,
+      stok_sesudah: 10,
+      is_custom_item: true,
+      is_non_boq: true,
+      non_boq_billing_type: 'BEBAN_KONTRAKTOR',
+      beban_biaya: 'OPERASIONAL',
+      harga_satuan_beli: 53000,
+    },
+    {
+      id: 'm-void',
+      barang_id: '',
+      nama_barang: 'GRC 6mm',
+      jenis: 'MASUK',
+      jumlah: 99,
+      satuan: 'lbr',
+      tujuan_keperluan: 'Salah input',
+      pic_penerima_penyerah: 'Sumarlin',
+      tanggal: '2026-12-08T12:00:00.000Z',
+      stok_sebelum: 0,
+      stok_sesudah: 99,
+      is_custom_item: true,
+      is_batal: true,
+      status_dokumen: 'BATAL',
+    },
+  ];
+
+  const fullSummary = summarizeCustomNonBoqItems(rows);
+  assert.equal(fullSummary.length, 2);
+  const grc = fullSummary.find((r) => r.nama_barang === 'GRC 6mm')!;
+  assert.equal(grc.qtyMasuk, 50);
+  assert.equal(grc.qtyKeluar, 15);
+  assert.equal(grc.sisaStok, 35);
+  assert.equal(grc.nilaiBelanjaRiil, 5_500_000);
+  assert.equal(grc.hargaRataRata, 110_000);
+  assert.equal(grc.kategoriLabel, 'Tagih Klien (VO)');
+
+  // Client POV hides internal contractor Non-BOQ items
+  const clientSummary = summarizeCustomNonBoqItems(rows, { hideContractorInternal: true });
+  assert.equal(clientSummary.length, 1);
+  assert.equal(clientSummary[0].nama_barang, 'GRC 6mm');
 });

@@ -51,6 +51,7 @@ export interface ExportFilterScope {
   onlyClientClaim?: boolean;
   onlyPendingReceipt?: boolean;
   hideRunningBalance?: boolean;
+  includeCustomNonBoq?: boolean;
   cashPreset?: CashExportPresetKey;
 }
 
@@ -248,6 +249,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
   const [onlyClientClaim, setOnlyClientClaim] = useState<boolean>(false);
   const [onlyPendingReceipt, setOnlyPendingReceipt] = useState<boolean>(false);
   const [hideRunningBalance, setHideRunningBalance] = useState<boolean>(false);
+  const [includeCustomNonBoq, setIncludeCustomNonBoq] = useState<boolean>(true);
   const [cashPreset, setCashPreset] = useState<CashExportPresetKey | undefined>(initialCashPreset);
 
   // State 4: Sortir Kolom & Arah
@@ -276,6 +278,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
         .map((c) => c.key)
     );
     setOnlyActive(initialOnlyActive);
+    setIncludeCustomNonBoq(true);
     if (targetType === 'CASH') {
       applyCashPresetProfile(initialCashPreset || 'CASH_FULL');
       setOnlyActive(initialOnlyActive);
@@ -484,6 +487,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           onlyClientClaim,
           onlyPendingReceipt,
           hideRunningBalance,
+          includeCustomNonBoq,
           cashPreset
         },
         sortConfig: {
@@ -855,6 +859,17 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
                       );
                     })}
                   </div>
+                  <label className="flex items-center gap-2 pt-1 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeCustomNonBoq}
+                      onChange={(e) => setIncludeCustomNonBoq(e.target.checked)}
+                      className="rounded border-slate-300 text-purple-600 focus:ring-purple-500"
+                    />
+                    <span className="font-semibold text-purple-800 dark:text-purple-200">
+                      Sertakan Bagian B: Item Masuk Di Luar BOQ (Kustom / Non-BOQ)
+                    </span>
+                  </label>
                 </div>
               ) : (
                 <div className="space-y-2">

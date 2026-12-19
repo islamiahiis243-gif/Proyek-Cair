@@ -2010,7 +2010,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           branding: tenantBranding,
           selectedColumns: config.selectedColumns,
           providerScope: config.filterScope.providerScope,
-          role: activeRole
+          role: activeRole,
+          includeCustomNonBoq: config.filterScope.includeCustomNonBoq ?? true
         });
         setNoticeMessage(`PDF Rekap Gudang (${materialsToExport.length} material · ${config.selectedColumns.length} kolom) berhasil diunduh.`);
       } catch (err: any) {
@@ -2074,7 +2075,9 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           orientation: config.orientation || 'landscape',
           mutations: stockMutations,
           physicalMaterials,
-          role: activeRole
+          role: activeRole,
+          includeCustomNonBoq: config.filterScope.includeCustomNonBoq ?? true,
+          providerScope: config.filterScope.providerScope
         });
         setNoticeMessage(`PDF Realisasi BOQ (${itemsToExport.length} pos · ${config.selectedColumns.length} kolom) berhasil diunduh.`);
       } catch (err: any) {
