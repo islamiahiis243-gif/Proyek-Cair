@@ -39,6 +39,14 @@ export interface ExportColumnDef {
   defaultSelected: boolean;
 }
 
+export interface ExportSelectableItem {
+  id: string;
+  code?: string;
+  label: string;
+  sub?: string;
+  isNonBoq?: boolean;
+}
+
 export interface ExportFilterScope {
   providerScope: 'ALL' | 'KONTRAKTOR' | 'KLIEN';
   statusScope: string;
@@ -52,6 +60,8 @@ export interface ExportFilterScope {
   onlyPendingReceipt?: boolean;
   hideRunningBalance?: boolean;
   includeCustomNonBoq?: boolean;
+  selectedItemIds?: string[];
+  selectedNonBoqKeys?: string[];
   cashPreset?: CashExportPresetKey;
 }
 
@@ -81,6 +91,7 @@ export interface ExportSettingsModalProps {
   initialCashPreset?: CashExportPresetKey;
   currentFilterLabel?: string;
   currentSortLabel?: string;
+  availableSelectableItems?: ExportSelectableItem[];
   onConfirmExport: (config: ExportSettingsConfig) => Promise<void>;
 }
 
@@ -95,6 +106,7 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
   initialCashPreset,
   currentFilterLabel,
   currentSortLabel,
+  availableSelectableItems,
   onConfirmExport
 }) => {
   const { activeRole, tenantBranding, user, canViewFinancials } = useApp();
@@ -250,6 +262,9 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
   const [onlyPendingReceipt, setOnlyPendingReceipt] = useState<boolean>(false);
   const [hideRunningBalance, setHideRunningBalance] = useState<boolean>(false);
   const [includeCustomNonBoq, setIncludeCustomNonBoq] = useState<boolean>(true);
+  const [manualPickEnabled, setManualPickEnabled] = useState<boolean>(false);
+  const [manualSearch, setManualSearch] = useState<string>('');
+  const [selectedManualIds, setSelectedManualIds] = useState<string[]>([]);
   const [cashPreset, setCashPreset] = useState<CashExportPresetKey | undefined>(initialCashPreset);
 
   // State 4: Sortir Kolom & Arah
@@ -279,6 +294,9 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
     );
     setOnlyActive(initialOnlyActive);
     setIncludeCustomNonBoq(true);
+    setManualPickEnabled(false);
+    setManualSearch('');
+    setSelectedManualIds([]);
     if (targetType === 'CASH') {
       applyCashPresetProfile(initialCashPreset || 'CASH_FULL');
       setOnlyActive(initialOnlyActive);
@@ -441,6 +459,10 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
 
   const handleNextQaStep = () => {
     setQaError('');
+    if (qaStep === 1 && manualPickEnabled && selectedManualIds.length === 0) {
+      setQaError('Pilih minimal 1 item untuk ditampilkan dalam laporan.');
+      return;
+    }
     if (qaStep === 2 && selectedColumns.length === 0) {
       setQaError('Pilih minimal 1 kolom untuk dicetak pada dokumen PDF.');
       return;
@@ -472,6 +494,13 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
         return true;
       });
 
+      const manualBoqIds = manualPickEnabled
+        ? selectedManualIds.filter((id) => !id.startsWith('nonboq:'))
+        : undefined;
+      const manualNonBoqKeys = manualPickEnabled
+        ? selectedManualIds.filter((id) => id.startsWith('nonboq:')).map((id) => id.slice('nonboq:'.length))
+        : undefined;
+
       await onConfirmExport({
         includeFinancials: safeIncludeFinancials,
         selectedColumns: finalColumns,
@@ -488,6 +517,8 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
           onlyPendingReceipt,
           hideRunningBalance,
           includeCustomNonBoq,
+          selectedItemIds: manualBoqIds,
+          selectedNonBoqKeys: manualNonBoqKeys,
           cashPreset
         },
         sortConfig: {
@@ -947,6 +978,144 @@ export const ExportSettingsModal: React.FC<ExportSettingsModalProps> = React.mem
               )}
             </div>
           </div>
+          )}
+
+          {availableSelectableItems && availableSelectableItems.length > 0 && (
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  Pilih Item Tertentu (Opsional):
+                </span>
+                <div className="inline-flex rounded-xl bg-slate-200/70 dark:bg-slate-800 p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualPickEnabled(false);
+                      setQaError('');
+                    }}
+                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                      !manualPickEnabled
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Semua Sesuai Filter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualPickEnabled(true);
+                      setQaError('');
+                    }}
+                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                      manualPickEnabled
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Pilih Manual ({selectedManualIds.length})
+                  </button>
+                </div>
+              </div>
+
+              {manualPickEnabled && (() => {
+                const q = manualSearch.trim().toLowerCase();
+                const visibleChoices = q
+                  ? availableSelectableItems.filter(
+                      (it) =>
+                        it.label.toLowerCase().includes(q) ||
+                        (it.code || '').toLowerCase().includes(q) ||
+                        (it.sub || '').toLowerCase().includes(q)
+                    )
+                  : availableSelectableItems;
+                return (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={manualSearch}
+                        onChange={(e) => setManualSearch(e.target.value)}
+                        placeholder="Cari nama item, kode BOQ, atau Non-BOQ..."
+                        className="flex-1 min-w-[180px] px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const addIds = visibleChoices.map((c) => c.id);
+                          setSelectedManualIds((prev) => Array.from(new Set([...prev, ...addIds])));
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[11px] font-bold hover:bg-blue-100 cursor-pointer"
+                      >
+                        Pilih Tampil ({visibleChoices.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedManualIds([])}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold hover:bg-slate-200 cursor-pointer"
+                      >
+                        Kosongkan
+                      </button>
+                    </div>
+
+                    <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+                      {visibleChoices.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-500">
+                          Tidak ada item yang cocok dengan pencarian.
+                        </div>
+                      ) : (
+                        visibleChoices.map((it) => {
+                          const checked = selectedManualIds.includes(it.id);
+                          return (
+                            <label
+                              key={it.id}
+                              className={`flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors ${
+                                checked
+                                  ? 'bg-blue-50/70 dark:bg-blue-950/40'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedManualIds((prev) =>
+                                    prev.includes(it.id) ? prev.filter((id) => id !== it.id) : [...prev, it.id]
+                                  )
+                                }
+                                className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {it.code && (
+                                    <span
+                                      className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                        it.isNonBoq
+                                          ? 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300'
+                                          : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {it.code}
+                                    </span>
+                                  )}
+                                  <span className="font-semibold text-slate-900 dark:text-white truncate">
+                                    {it.label}
+                                  </span>
+                                </div>
+                                {it.sub && (
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                    {it.sub}
+                                  </div>
+                                )}
+                              </div>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
           )}
           </div>
           )}

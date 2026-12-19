@@ -1300,6 +1300,7 @@ export async function generateBOQReportPDF(params: {
   role?: ImpersonateRole;
   includeCustomNonBoq?: boolean;
   providerScope?: 'ALL' | 'KONTRAKTOR' | 'KLIEN';
+  selectedNonBoqKeys?: string[];
 }): Promise<DokumenLaporan> {
   const {
     docId,
@@ -1318,15 +1319,20 @@ export async function generateBOQReportPDF(params: {
     physicalMaterials,
     role,
     includeCustomNonBoq = true,
-    providerScope = 'ALL'
+    providerScope = 'ALL',
+    selectedNonBoqKeys
   } = params;
-  const customNonBoqRows =
+  const rawNonBoqRows =
     includeCustomNonBoq && mutations
       ? summarizeCustomNonBoqItems(mutations, {
           hideContractorInternal: hideFinancials || role === 'Viewer/Pengamat',
           providerScope,
         })
       : [];
+  const customNonBoqRows =
+    selectedNonBoqKeys && selectedNonBoqKeys.length > 0
+      ? rawNonBoqRows.filter((r) => selectedNonBoqKeys.includes(`${r.nama_barang.toLowerCase()}|${r.satuan.toLowerCase()}`))
+      : rawNonBoqRows;
   const b = resolvePdfBranding(rawBranding, projectName);
   const evalContext = resolveEvalContext(role || (hideFinancials ? 'Viewer/Pengamat' : 'Foreman'), false, b);
   const doc = new jsPDF({
@@ -1640,30 +1646,32 @@ export async function generateBOQReportPDF(params: {
     };
   });
 
-  autoTable(doc, {
-    startY: hideFinancials ? 65 : 69,
-    head: [activeBOQCols.map(c => boqColumnMap[c].header)],
-    body: tableData,
-    theme: 'grid',
-    headStyles: {
-      fillColor: [30, 41, 59],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      fontSize: activeBOQCols.length <= 5 ? 9.5 : 8.8,
-    },
-    styles: {
-      font: 'helvetica',
-      fontSize: activeBOQCols.length <= 4 ? 9.5 : activeBOQCols.length <= 6 ? 8.8 : 8.0,
-      cellPadding: 2.4,
-      textColor: [15, 23, 42],
-      lineColor: [203, 213, 225],
-      lineWidth: 0.15,
-    },
-    columnStyles: columnStylesConfig,
-    margin: { left: 14, right: 14 },
-  });
+  if (tableData.length > 0 || customNonBoqRows.length === 0) {
+    autoTable(doc, {
+      startY: hideFinancials ? 65 : 69,
+      head: [activeBOQCols.map(c => boqColumnMap[c].header)],
+      body: tableData,
+      theme: 'grid',
+      headStyles: {
+        fillColor: [30, 41, 59],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: activeBOQCols.length <= 5 ? 9.5 : 8.8,
+      },
+      styles: {
+        font: 'helvetica',
+        fontSize: activeBOQCols.length <= 4 ? 9.5 : activeBOQCols.length <= 6 ? 8.8 : 8.0,
+        cellPadding: 2.4,
+        textColor: [15, 23, 42],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.15,
+      },
+      columnStyles: columnStylesConfig,
+      margin: { left: 14, right: 14 },
+    });
+  }
 
-  const finalBoqY = (doc as any).lastAutoTable?.finalY || 160;
+  const finalBoqY = tableData.length > 0 ? ((doc as any).lastAutoTable?.finalY || 160) : (hideFinancials ? 65 : 69);
   const finalY = appendCustomNonBoqPdfSection(doc, {
     startY: finalBoqY,
     pageWidth,
@@ -1810,6 +1818,7 @@ export async function generateWarehouseSummaryPDF(params: {
   orientation?: 'portrait' | 'landscape';
   role?: ImpersonateRole;
   includeCustomNonBoq?: boolean;
+  selectedNonBoqKeys?: string[];
 }): Promise<DokumenLaporan> {
   const {
     docId,
@@ -1825,17 +1834,22 @@ export async function generateWarehouseSummaryPDF(params: {
     providerScope = 'ALL',
     orientation: requestedOrientation,
     role,
-    includeCustomNonBoq = true
+    includeCustomNonBoq = true,
+    selectedNonBoqKeys
   } = params;
   const hideWarehouseFinancials =
     role === 'Viewer/Pengamat' ||
     (!selectedColumns?.includes('harga_beli_rata_rata') && !selectedColumns?.includes('total_nilai_belanja_riil'));
-  const customNonBoqRows = includeCustomNonBoq
+  const rawNonBoqRows = includeCustomNonBoq
     ? summarizeCustomNonBoqItems(stockMutations, {
         hideContractorInternal: role === 'Viewer/Pengamat',
         providerScope,
       })
     : [];
+  const customNonBoqRows =
+    selectedNonBoqKeys && selectedNonBoqKeys.length > 0
+      ? rawNonBoqRows.filter((r) => selectedNonBoqKeys.includes(`${r.nama_barang.toLowerCase()}|${r.satuan.toLowerCase()}`))
+      : rawNonBoqRows;
   const b = resolvePdfBranding(rawBranding, projectName);
   const evalContext = resolveEvalContext(role || 'Foreman', false, b);
   const providerLabels = { contractorName: b.contractorName, clientName: b.clientName };

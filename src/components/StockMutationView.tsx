@@ -83,6 +83,7 @@ import {
   buildOccurredAtIso,
   getTodayLocalDate,
   isClientProvidedRemark,
+  summarizeCustomNonBoqItems,
   summarizeMaterialIncomingDiscrepancy,
   toLocalDateInput
 } from '../lib/stockMutationEngine';
@@ -96,7 +97,7 @@ import {
   WarehouseRowEvaluation,
   BoqPosStatusKey
 } from '../lib/boqExecutionEngine';
-import type { ExportTargetType, ExportSettingsConfig } from './ExportSettingsModal';
+import type { ExportTargetType, ExportSettingsConfig, ExportSelectableItem } from './ExportSettingsModal';
 import { WarehouseMaterialRow } from './WarehouseMaterialRow';
 
 const StockMutationWizardModal = lazy(() =>
@@ -1812,6 +1813,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
     initialOnlyActive?: boolean;
     currentFilterLabel?: string;
     currentSortLabel?: string;
+    availableSelectableItems?: ExportSelectableItem[];
   }>({
     isOpen: false,
     targetType: 'BOQ',
@@ -1837,6 +1839,24 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           : 'Urut: Default';
         const searchPart = warehouseSearchQuery.trim() ? ` · Cari: "${warehouseSearchQuery.trim()}"` : '';
 
+        const nonBoqSelectable: ExportSelectableItem[] = summarizeCustomNonBoqItems(stockMutations, {
+          hideContractorInternal: isFinancialHidden,
+        }).map((r) => ({
+          id: `nonboq:${r.nama_barang.toLowerCase()}|${r.satuan.toLowerCase()}`,
+          code: 'NON-BOQ',
+          label: r.nama_barang,
+          sub: `${r.kategoriLabel} · Masuk: ${r.qtyMasuk} ${r.satuan} · Sisa: ${r.sisaStok} ${r.satuan}`,
+          isNonBoq: true,
+        }));
+        const whSelectable: ExportSelectableItem[] = [
+          ...filteredWarehouseMaterials.map((pm) => ({
+            id: pm.id,
+            label: pm.nama_barang,
+            sub: `BOQ: ${pm.total_qty_boq} ${pm.satuan} · Masuk: ${pm.total_qty_masuk} ${pm.satuan} · Stok: ${pm.stok_fisik} ${pm.satuan}`,
+          })),
+          ...nonBoqSelectable,
+        ];
+
         setExportModalState({
           isOpen: true,
           targetType: 'WAREHOUSE',
@@ -1844,7 +1864,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           itemCount: filteredWarehouseMaterials.length,
           initialIncludeFinancials: false,
           currentFilterLabel: `${filterLabelMap[warehouseFilter]}${searchPart}`,
-          currentSortLabel: sortLabel
+          currentSortLabel: sortLabel,
+          availableSelectableItems: whSelectable,
         });
       } else if (targetType === 'BOQ') {
         if (visibleBoqItems.length === 0) {
@@ -1863,6 +1884,25 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           : 'Urut: Default';
         const searchPart = boqSearchQuery.trim() ? ` · Cari: "${boqSearchQuery.trim()}"` : '';
 
+        const nonBoqSelectable: ExportSelectableItem[] = summarizeCustomNonBoqItems(stockMutations, {
+          hideContractorInternal: isFinancialHidden,
+        }).map((r) => ({
+          id: `nonboq:${r.nama_barang.toLowerCase()}|${r.satuan.toLowerCase()}`,
+          code: 'NON-BOQ',
+          label: r.nama_barang,
+          sub: `${r.kategoriLabel} · Masuk: ${r.qtyMasuk} ${r.satuan} · Sisa: ${r.sisaStok} ${r.satuan}`,
+          isNonBoq: true,
+        }));
+        const boqSelectable: ExportSelectableItem[] = [
+          ...items.map((it) => ({
+            id: it.id,
+            code: it.kode_boq || '-',
+            label: it.nama_barang,
+            sub: `Target: ${it.qty_boq} ${it.satuan} · Masuk: ${it.qty_masuk_total} ${it.satuan} · Sisa: ${it.qty_pemenuhan_sisa} ${it.satuan}`,
+          })),
+          ...nonBoqSelectable,
+        ];
+
         setExportModalState({
           isOpen: true,
           targetType: 'BOQ',
@@ -1870,7 +1910,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           itemCount: visibleBoqItems.length,
           initialIncludeFinancials: !isFinancialHidden,
           currentFilterLabel: `${providerLabel} · ${statusLabel}${searchPart}`,
-          currentSortLabel: sortLabel
+          currentSortLabel: sortLabel,
+          availableSelectableItems: boqSelectable,
         });
       } else if (targetType === 'STOCK_JOURNAL') {
         if (filteredMutations.length === 0) {
@@ -1901,7 +1942,8 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           initialIncludeFinancials: false,
           initialOnlyActive: deferredRecordStatusFilter === 'ACTIVE',
           currentFilterLabel: `${statusScopeLabel} · ${typeLabel}${searchPart}`,
-          currentSortLabel: sortLabel
+          currentSortLabel: sortLabel,
+          availableSelectableItems: undefined,
         });
       }
     });
@@ -1917,7 +1959,10 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
         const docId = `GDG-${getLocalDateIso().replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
 
         let materialsToExport = [...filteredWarehouseMaterials];
-        if (config.filterScope.providerScope === 'KONTRAKTOR') {
+        if (config.filterScope.selectedItemIds !== undefined) {
+          const pickedSet = new Set(config.filterScope.selectedItemIds);
+          materialsToExport = physicalMaterials.filter((pm) => pickedSet.has(pm.id));
+        } else if (config.filterScope.providerScope === 'KONTRAKTOR') {
           materialsToExport = materialsToExport.filter(pm => {
             const disc = summarizeMaterialIncomingDiscrepancy(pm, stockMutations, providerLabels);
             return (disc.kontraktorTargetQty || 0) > 0;
@@ -2011,7 +2056,11 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           selectedColumns: config.selectedColumns,
           providerScope: config.filterScope.providerScope,
           role: activeRole,
-          includeCustomNonBoq: config.filterScope.includeCustomNonBoq ?? true
+          includeCustomNonBoq:
+            config.filterScope.selectedNonBoqKeys !== undefined
+              ? config.filterScope.selectedNonBoqKeys.length > 0
+              : (config.filterScope.includeCustomNonBoq ?? true),
+          selectedNonBoqKeys: config.filterScope.selectedNonBoqKeys,
         });
         setNoticeMessage(`PDF Rekap Gudang (${materialsToExport.length} material · ${config.selectedColumns.length} kolom) berhasil diunduh.`);
       } catch (err: any) {
@@ -2027,7 +2076,10 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
         // Gunakan seluruh basis pos BOQ proyek (280 pos), lalu filter sesuai konfigurasi modal ekspor
         let itemsToExport = [...items];
-        if (config.filterScope.providerScope === 'KONTRAKTOR') {
+        if (config.filterScope.selectedItemIds !== undefined) {
+          const pickedSet = new Set(config.filterScope.selectedItemIds);
+          itemsToExport = itemsToExport.filter((it) => pickedSet.has(it.id));
+        } else if (config.filterScope.providerScope === 'KONTRAKTOR') {
           itemsToExport = itemsToExport.filter(it => !isClientProvidedRemark(it.keterangan, tenantBranding.clientName));
         } else if (config.filterScope.providerScope === 'KLIEN') {
           itemsToExport = itemsToExport.filter(it => isClientProvidedRemark(it.keterangan, tenantBranding.clientName));
@@ -2076,8 +2128,12 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           mutations: stockMutations,
           physicalMaterials,
           role: activeRole,
-          includeCustomNonBoq: config.filterScope.includeCustomNonBoq ?? true,
-          providerScope: config.filterScope.providerScope
+          includeCustomNonBoq:
+            config.filterScope.selectedNonBoqKeys !== undefined
+              ? config.filterScope.selectedNonBoqKeys.length > 0
+              : (config.filterScope.includeCustomNonBoq ?? true),
+          providerScope: config.filterScope.providerScope,
+          selectedNonBoqKeys: config.filterScope.selectedNonBoqKeys,
         });
         setNoticeMessage(`PDF Realisasi BOQ (${itemsToExport.length} pos · ${config.selectedColumns.length} kolom) berhasil diunduh.`);
       } catch (err: any) {
@@ -5445,6 +5501,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
           onConfirmExport={handleConfirmExport}
           currentFilterLabel={exportModalState.currentFilterLabel}
           currentSortLabel={exportModalState.currentSortLabel}
+          availableSelectableItems={exportModalState.availableSelectableItems}
         />
       )}
 
