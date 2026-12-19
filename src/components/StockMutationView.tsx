@@ -4024,28 +4024,32 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                     >
                       Aktif Saja ({mutationStats.totalActive})
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => startTransition(() => setRecordStatusFilter('ALL'))}
-                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                        recordStatusFilter === 'ALL'
-                          ? 'bg-indigo-600 text-white shadow-2xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      Semua (+Audit) ({stockMutations.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => startTransition(() => setRecordStatusFilter('EXCLUDED'))}
-                      className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                        recordStatusFilter === 'EXCLUDED'
-                          ? 'bg-rose-600 text-white shadow-2xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      Batal / Ganti ({mutationStats.totalExcluded})
-                    </button>
+                    {!isFinancialHidden && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startTransition(() => setRecordStatusFilter('ALL'))}
+                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                            recordStatusFilter === 'ALL'
+                              ? 'bg-indigo-600 text-white shadow-2xs'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          Semua (+Audit) ({stockMutations.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startTransition(() => setRecordStatusFilter('EXCLUDED'))}
+                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                            recordStatusFilter === 'EXCLUDED'
+                              ? 'bg-rose-600 text-white shadow-2xs'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          Batal / Ganti ({mutationStats.totalExcluded})
+                        </button>
+                      </>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -4645,6 +4649,14 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                         mut.tujuan_keperluan.trim() === '-' ||
                                         !mut.pic_penerima_penyerah ||
                                         mut.pic_penerima_penyerah.trim() === '-';
+
+                                  if (isFinancialHidden && !isClientProvided) {
+                                    return (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                        <CheckCircle2 className="h-3 w-3" /> Sah &amp; Lengkap
+                                      </span>
+                                    );
+                                  }
 
                                   if (mut.jenis === 'MASUK' && !hasNota) {
                                     return canCorrectRow ? (

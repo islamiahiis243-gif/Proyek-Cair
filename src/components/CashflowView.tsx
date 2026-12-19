@@ -820,6 +820,8 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
       let cashToExport = [...cashMutations];
       if (config.filterScope.onlyActive) {
         cashToExport = cashToExport.filter((c) => !isCashRowExcluded(c));
+      } else if (recordStatusFilter === 'EXCLUDED') {
+        cashToExport = cashToExport.filter((c) => isCashRowExcluded(c));
       }
       if (config.filterScope.transactionType === 'MASUK') {
         cashToExport = cashToExport.filter((c) => c.jenis === 'MASUK');
@@ -2250,28 +2252,32 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                   >
                     Aktif Saja ({cashRecordCounts.active})
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setRecordStatusFilter('ALL')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                      recordStatusFilter === 'ALL'
-                        ? 'bg-indigo-600 text-white shadow-2xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    Semua (+Audit) ({cashRecordCounts.total})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRecordStatusFilter('EXCLUDED')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                      recordStatusFilter === 'EXCLUDED'
-                        ? 'bg-rose-600 text-white shadow-2xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    Batal / Ganti ({cashRecordCounts.excluded})
-                  </button>
+                  {canViewFinancials && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setRecordStatusFilter('ALL')}
+                        className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                          recordStatusFilter === 'ALL'
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        Semua (+Audit) ({cashRecordCounts.total})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRecordStatusFilter('EXCLUDED')}
+                        className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                          recordStatusFilter === 'EXCLUDED'
+                            ? 'bg-rose-600 text-white shadow-2xs'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        Batal / Ganti ({cashRecordCounts.excluded})
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
