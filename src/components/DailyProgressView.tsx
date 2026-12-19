@@ -553,9 +553,13 @@ export const DailyProgressView: React.FC<DailyProgressViewProps> = ({
         const weekEndPlanPct =
           evalCurve.curvePoints.find((p) => p.week === evalCurve.currentWeek)?.plannedCumPct ??
           evalCurve.plannedCumPct;
+        const displayActualPct =
+          typeof report.actual_cum_pct === 'number'
+            ? report.actual_cum_pct
+            : evalCurve.actualCumPct;
         curveChartData = {
           title: projectSchedule.title || 'Grafik Kurva "S" — Rencana, Realisasi & Deviasi (%)',
-          subtitle: `Posisi s.d. ${report.report_date} (M${evalCurve.currentWeek}) · Target Harian ${evalCurve.plannedCumPct.toFixed(2)}% · Akhir M${evalCurve.currentWeek}: ${weekEndPlanPct.toFixed(2)}% · Realisasi ${evalCurve.actualCumPct.toFixed(2)}%`,
+          subtitle: `Posisi s.d. ${report.report_date} (M${evalCurve.currentWeek}) · Target Harian ${evalCurve.plannedCumPct.toFixed(2)}% · Akhir M${evalCurve.currentWeek}: ${weekEndPlanPct.toFixed(2)}% · Realisasi ${displayActualPct.toFixed(2)}%`,
           points: evalCurve.curvePoints,
           currentWeek: evalCurve.currentWeek,
           autoLivePoints: autoLiveCurve?.points,

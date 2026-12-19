@@ -1368,14 +1368,17 @@ export function evaluateScheduleProgress(
     }
   }
 
+  const isHistoricalAsOf = asOfDate < getLocalDateIso();
+
   const curvePoints: ScheduleCurvePoint[] = weekDates.map((w, idx) => {
     const weekEnd = addDaysToIso(w.date, 6);
+    const cutoffDate = isHistoricalAsOf && w.week === currentWeek ? asOfDate : weekEnd;
     const reportsInOrBeforeWeek = validReports.filter(
-      (r) => r.report_date <= weekEnd && typeof r.actual_cum_pct === 'number'
+      (r) => r.report_date <= cutoffDate && typeof r.actual_cum_pct === 'number'
     );
     let actualPoint: number | null = null;
 
-    if (recordedSeriesMap.has(w.week)) {
+    if (recordedSeriesMap.has(w.week) && !(isHistoricalAsOf && w.week === currentWeek)) {
       actualPoint = recordedSeriesMap.get(w.week) ?? null;
       if (actualPoint !== null) lastKnownActual = actualPoint;
     } else if (reportsInOrBeforeWeek.length > 0) {
@@ -1383,12 +1386,17 @@ export function evaluateScheduleProgress(
         Number(reportsInOrBeforeWeek[reportsInOrBeforeWeek.length - 1].actual_cum_pct)
       );
       lastKnownActual = actualPoint;
+    } else if (recordedSeriesMap.has(w.week)) {
+      actualPoint = recordedSeriesMap.get(w.week) ?? null;
+      if (actualPoint !== null) lastKnownActual = actualPoint;
     }
 
-    // Pada minggu aktif saat ini (atau terakhir), gunakan realisasi live terkini jika belum ada snapshot minggu tersebut atau jika live lebih baru
+    // Pada minggu aktif saat ini, gunakan realisasi live terkini (kecuali saat mengevaluasi tanggal historis yang sudah punya laporan pada tanggal tsb)
     if (currentWeek > 0 && w.week === currentWeek) {
-      actualPoint = actualCumPct;
-      lastKnownActual = actualCumPct;
+      if (!isHistoricalAsOf || actualPoint === null) {
+        actualPoint = actualCumPct;
+        lastKnownActual = actualCumPct;
+      }
     } else if (currentWeek > 0 && w.week < currentWeek && actualPoint === null && lastKnownActual !== null) {
       actualPoint = lastKnownActual;
     } else if (currentWeek > 0 && w.week > currentWeek) {
