@@ -277,9 +277,22 @@ export function generateDailyReportNo(
 }
 
 /**
- * Menghitung nomor hari kalender laporan berikutnya berdasarkan laporan aktif sebelumnya.
+ * Menghitung nomor hari kalender laporan berdasarkan tanggal mulai jadwal proyek (jika tersedia),
+ * atau fallback berurutan dari laporan aktif sebelumnya.
  */
-export function suggestNextDayNumber(existingReports: DailyProgressReport[]): number {
+export function suggestNextDayNumber(
+  existingReports: DailyProgressReport[],
+  reportDate?: string | null,
+  projectStartDate?: string | null
+): number {
+  if (reportDate && projectStartDate) {
+    const startMs = Date.parse(`${projectStartDate.slice(0, 10)}T00:00:00Z`);
+    const repMs = Date.parse(`${reportDate.slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(startMs) && Number.isFinite(repMs)) {
+      const diffDays = Math.floor((repMs - startMs) / 86_400_000);
+      if (diffDays >= 0) return diffDays + 1;
+    }
+  }
   const active = existingReports.filter((r) => !r.is_batal);
   if (active.length === 0) return 1;
   const maxDay = active.reduce((max, r) => Math.max(max, Number(r.day_number) || 0), 0);

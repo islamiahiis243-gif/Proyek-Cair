@@ -58,6 +58,8 @@ test('1. generateDailyReportNo & suggestNextDayNumber menghasilkan nomor multi-t
   assert.equal(generateDailyReportNo(existing, '2026-12-01', 'GDG-01'), 'LPH-GDG01-20261201-01');
   assert.equal(generateDailyReportNo(existing, '2026-12-01', 'GDG'), 'LPH-GDG-20261201-03');
   assert.equal(suggestNextDayNumber(existing), 6);
+  assert.equal(suggestNextDayNumber(existing, '2026-12-19', '2026-11-13'), 37);
+  assert.equal(suggestNextDayNumber(existing, '2026-11-13', '2026-11-13'), 1);
 });
 
 test('2. extractDailyMaterialSummary menarik log material harian POV-safe tanpa harga beli & abaikan baris batal', () => {

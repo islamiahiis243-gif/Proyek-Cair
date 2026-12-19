@@ -342,7 +342,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
       return {
         reportNo: targetReport.report_no,
-        dayNumber: targetReport.day_number ?? suggestNextDayNumber(existingReports),
+        dayNumber: targetReport.day_number ?? suggestNextDayNumber(existingReports, targetReport.report_date, projectSchedule?.start_date),
         location: targetReport.location || branding.projectName || 'Area Proyek',
         executiveSummary: targetReport.executive_summary || '',
         correctionNote: targetReport.review_meta?.correction_note || '',
@@ -422,7 +422,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
     return {
       reportNo: generateDailyReportNo(existingReports, targetDate, branding.projectCode),
-      dayNumber: suggestNextDayNumber(existingReports),
+      dayNumber: suggestNextDayNumber(existingReports, targetDate, projectSchedule?.start_date),
       location: branding.projectName || 'Area Proyek',
       executiveSummary: '',
       correctionNote: '',

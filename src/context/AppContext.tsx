@@ -3768,7 +3768,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const saveRes = await saveDailyProgressReport({
         report_date: dateIso,
         report_no: reportNo,
-        day_number: suggestNextDayNumber(dailyProgressReports),
+        day_number: suggestNextDayNumber(dailyProgressReports, dateIso, projectSchedule?.start_date),
         location: tenantBranding.projectName || 'Area Proyek',
         overall_status: 'LANCAR',
         executive_summary:
