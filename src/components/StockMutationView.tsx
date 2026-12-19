@@ -4177,7 +4177,9 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                             'center'
                           )}
                         </th>
-                        <th className="py-3 px-3.5 text-center">Koreksi Langsung (Batal / Ganti)</th>
+                        <th className="py-3 px-3 text-center sticky right-0 z-10 bg-slate-50/95 dark:bg-slate-800/95 backdrop-blur-xs shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.18)]">
+                          Aksi (Batal / Ganti)
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -4706,7 +4708,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                 })()}
                               </td>
 
-                              <td className="py-3 px-3.5 text-center whitespace-nowrap">
+                              <td className="py-3 px-3 text-center whitespace-nowrap sticky right-0 z-10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.18)]">
                                 {!isVoid && !isReplaced ? (
                                   canCorrectRow ? (
                                     <div className="flex items-center justify-center gap-1.5">

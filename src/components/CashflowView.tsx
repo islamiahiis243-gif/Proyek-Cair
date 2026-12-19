@@ -2426,7 +2426,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                         <th className="py-3 px-3 text-right whitespace-nowrap">Saldo Berjalan (Rp)</th>
                         <th className="py-3 px-3">PIC &amp; No. Bukti</th>
                         <th className="py-3 px-3 text-center">Status &amp; Alur</th>
-                        <th className="py-3 px-3.5 text-right">Aksi</th>
+                        <th className="py-3 px-3.5 text-right sticky right-0 z-10 bg-slate-100/95 dark:bg-slate-800/95 backdrop-blur-xs shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.18)]">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -2652,7 +2652,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                               </td>
 
                               {/* 8. Aksi — Setara Mutasi Barang (Tombol Smart Kontekstual + Batal & Ganti Langsung) */}
-                              <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                              <td className="py-3 px-3.5 text-right whitespace-nowrap sticky right-0 z-10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.18)]">
                                 <div className="inline-flex items-center justify-end gap-1.5">
                                   {!ev.isExcluded ? (
                                     <>
