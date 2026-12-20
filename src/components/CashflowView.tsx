@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useDeferredValue, startTransition, lazy, Suspense } from 'react';
 import { useApp, CashflowTabKey } from '../context/AppContext';
+import { TableScrollShell, useTablePagination } from './TableScrollShell';
 import { getLocalDateIso } from '../lib/dailyProgressEngine';
 import { deduplicateEntities } from '../lib/entityDeduplication';
 import {
@@ -601,6 +602,14 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
     });
     return list;
   }, [filteredCashList, sortField, sortDir]);
+
+  const cashPagination = useTablePagination(
+    sortedCashList,
+    `${deferredSearch}|${sortField}|${sortDir}|${filteredCashList.length}`,
+    25,
+    highlightedRowId,
+    (c) => c.id
+  );
 
   // Tab 4: Dokumen Resmi Kas
   const cashDocuments = useMemo(() => {
@@ -2397,7 +2406,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
 
               {/* TABEL JURNAL TRANSAKSI KAS (8 KOLOM BERSIH & ERGONOMIS) */}
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
+                <TableScrollShell pagination={cashPagination} itemLabel="transaksi kas">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold uppercase tracking-wider text-[10px]">
@@ -2408,17 +2417,17 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                               Boolean(rolePermissions.canCheck || rolePermissions.canApprove || rolePermissions.canAcknowledge)) && (
                               <input
                                 type="checkbox"
-                                aria-label="Pilih semua transaksi aktif"
+                                aria-label="Pilih semua transaksi aktif di halaman ini"
                                 checked={
-                                  sortedCashList.filter((c) => !isCashRowExcluded(c)).length > 0 &&
-                                  sortedCashList
+                                  cashPagination.pagedRows.filter((c) => !isCashRowExcluded(c)).length > 0 &&
+                                  cashPagination.pagedRows
                                     .filter((c) => !isCashRowExcluded(c))
                                     .every((c) => selectedRowIds.includes(c.id))
                                 }
                                 onChange={(e) => {
                                   if (e.target.checked) {
                                     setSelectedRowIds(
-                                      sortedCashList.filter((c) => !isCashRowExcluded(c)).map((c) => c.id)
+                                      cashPagination.pagedRows.filter((c) => !isCashRowExcluded(c)).map((c) => c.id)
                                     );
                                   } else {
                                     setSelectedRowIds([]);
@@ -2469,7 +2478,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                           </td>
                         </tr>
                       ) : (
-                        sortedCashList.map((c) => {
+                        cashPagination.pagedRows.map((c) => {
                           const ev = evaluateCashRow(c, cashEvalContext);
                           const runningBal = runningBalances.get(c.id);
                           const isSelected = selectedRowIdSet.has(c.id);
@@ -2793,7 +2802,7 @@ export const CashflowView: React.FC<CashflowViewProps> = ({
                       )}
                     </tbody>
                   </table>
-                </div>
+                </TableScrollShell>
               </div>
             </div>
           )}

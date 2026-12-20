@@ -1,5 +1,6 @@
 import { CurrencyInput } from './CurrencyInput';
 import { QuantityInput } from './QuantityInput';
+import { TableScrollShell, useTablePagination } from './TableScrollShell';
 import {
   OfficialDocBatalQaModal,
   OfficialDocGantiQaModal,
@@ -638,6 +639,14 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
       }
     });
   }, [stockMutations, deferredSearchQuery, deferredFilterType, deferredRecordStatusFilter, deferredJournalSort, physicalMaterials, providerLabels]);
+
+  const mutationPagination = useTablePagination(
+    filteredMutations,
+    `${deferredSearchQuery}|${deferredFilterType}|${deferredRecordStatusFilter}|${deferredJournalSort.key}|${deferredJournalSort.dir}`,
+    25,
+    highlightedMutationId,
+    (m) => m.id
+  );
 
   const providerMismatchCount = useMemo(
     () =>
@@ -4207,7 +4216,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
 
               {/* Tabel Riwayat Baris Transaksi (Tanpa Kolom Persetujuan per Baris!) */}
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden transition-colors">
-                <div className="overflow-x-auto">
+                <TableScrollShell pagination={mutationPagination} itemLabel="transaksi">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold uppercase tracking-wider text-[10px]">
@@ -4215,16 +4224,16 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                           {!isFinancialHidden && (
                             <input
                               type="checkbox"
-                              aria-label="Pilih semua mutasi aktif di layar"
-                              title="Pilih semua mutasi aktif untuk aksi massal (Lengkapi Nota / Batal Sekaligus)"
+                              aria-label="Pilih semua mutasi aktif di halaman ini"
+                              title="Pilih semua mutasi aktif di halaman ini untuk aksi massal (Lengkapi Nota / Batal Sekaligus)"
                               checked={(() => {
-                                const activeRows = filteredMutations.filter(
+                                const activeRows = mutationPagination.pagedRows.filter(
                                   (m) => !m.is_batal && !m.is_ganti && m.status_dokumen !== 'BATAL' && m.status_dokumen !== 'DIGANTI'
                                 );
                                 return activeRows.length > 0 && activeRows.every((m) => selectedMutationIds.includes(m.id));
                               })()}
                               onChange={() => {
-                                const activeIds = filteredMutations
+                                const activeIds = mutationPagination.pagedRows
                                   .filter((m) => !m.is_batal && !m.is_ganti && m.status_dokumen !== 'BATAL' && m.status_dokumen !== 'DIGANTI')
                                   .map((m) => m.id);
                                 const allChecked = activeIds.length > 0 && activeIds.every((id) => selectedMutationIds.includes(id));
@@ -4277,7 +4286,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                           </td>
                         </tr>
                       ) : (
-                        filteredMutations.map((mut, idx) => {
+                        mutationPagination.pagedRows.map((mut, idx) => {
                           const isVoid = mut.is_batal || mut.status_dokumen === 'BATAL';
                           const isReplaced = mut.is_ganti || mut.status_dokumen === 'DIGANTI';
                           const canCorrectRow = rolePermissions.canInitiateBatalGanti || rolePermissions.canInstructBatalGanti;
@@ -4326,7 +4335,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                                 )}
                               </td>
                               <td className="py-3 px-3.5 text-center text-slate-600 dark:text-slate-300 font-mono text-[11px] font-medium">
-                                <div>{idx + 1}</div>
+                                <div>{mutationPagination.startIndex + idx + 1}</div>
                                 <div className="text-[9px] text-slate-400 dark:text-slate-500 font-bold" title={`ID Transaksi: ${mut.id}`}>
                                   #{mut.jenis === 'MASUK' ? 'MSK' : 'KLR'}-{mut.id.slice(0, 6).toUpperCase()}
                                 </div>
@@ -4846,7 +4855,7 @@ export const StockMutationView: React.FC<StockMutationViewProps> = ({
                       )}
                     </tbody>
                   </table>
-                </div>
+                </TableScrollShell>
               </div>
 
             </div>

@@ -29,6 +29,49 @@
   -webkit-overflow-scrolling: touch;
 }
 
+/* Scrollbar Tema Aplikasi (Light & Dark) — Ramping, Halus, & Konsisten */
+.themed-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.55) rgba(226, 232, 240, 0.45);
+}
+.dark .themed-scrollbar {
+  scrollbar-color: rgba(59, 130, 246, 0.45) rgba(15, 23, 42, 0.75);
+}
+.themed-scrollbar::-webkit-scrollbar {
+  height: 9px;
+  width: 9px;
+}
+.themed-scrollbar::-webkit-scrollbar-track {
+  background: rgba(226, 232, 240, 0.55);
+  border-radius: 9999px;
+}
+.dark .themed-scrollbar::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.85);
+  border-radius: 9999px;
+}
+.themed-scrollbar::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, rgba(100, 116, 139, 0.6), rgba(59, 130, 246, 0.55));
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.themed-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.85), rgba(79, 70, 229, 0.85));
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+.dark .themed-scrollbar::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.55), rgba(99, 102, 241, 0.55));
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.dark .themed-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, rgba(96, 165, 250, 0.9), rgba(129, 140, 248, 0.9));
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+
 /* Proteksi font input di perangkat mobile agar iOS Safari / Android tidak memaksa auto-zoom */
 @media (max-width: 640px) {
   input[type="text"],
