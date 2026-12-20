@@ -1158,10 +1158,20 @@ export function buildAutoExecutiveSummary(params: {
 }): string {
   const doneItems = (params.workItems || [])
     .filter((w) => w.uraian_pekerjaan.trim() && w.status === 'SELESAI')
-    .map((w) => truncateAtWordBoundary(w.uraian_pekerjaan, 110));
+    .map((w) =>
+      truncateAtWordBoundary(
+        `${w.uraian_pekerjaan}${w.catatan?.trim() ? ` (${w.catatan.trim()})` : ''}`,
+        125
+      )
+    );
   const ongoingItems = (params.workItems || [])
     .filter((w) => w.uraian_pekerjaan.trim() && w.status !== 'SELESAI')
-    .map((w) => truncateAtWordBoundary(w.uraian_pekerjaan, 110));
+    .map((w) =>
+      truncateAtWordBoundary(
+        `${w.uraian_pekerjaan}${w.catatan?.trim() ? ` (${w.catatan.trim()})` : ''}`,
+        125
+      )
+    );
 
   const parts: string[] = [];
   const statusText =

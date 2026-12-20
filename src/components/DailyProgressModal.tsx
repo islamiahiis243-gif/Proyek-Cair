@@ -465,6 +465,7 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
 
   // Kartu 1: Pencarian cerdas QA&S Sub-Divisi BOQ / WBS
   const [workSearchQuery, setWorkSearchQuery] = useState<string>('');
+  const [expandedWorkNoteIds, setExpandedWorkNoteIds] = useState<Record<string, boolean>>({});
 
   // Kartu 2: Tenaga kerja & peralatan
   const [manpowerLogs, setManpowerLogs] = useState<DailyManpowerEntry[]>(initialHydrated.manpowerLogs);
@@ -1473,9 +1474,10 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                     <button
                       type="button"
                       onClick={handleAddCustomTypedWork}
+                      title="Tambahkan sebagai pekerjaan tambahan di luar jadwal BOQ / Kurva S"
                       className="shrink-0 rounded-2xl bg-slate-800 px-4 py-3 text-xs font-bold text-white hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 cursor-pointer"
                     >
-                      + Tambah Teks
+                      + Pekerjaan di Luar BOQ
                     </button>
                   )}
                 </div>
@@ -1708,6 +1710,52 @@ export const DailyProgressModal: React.FC<DailyProgressModalProps> = ({
                                 );
                               })}
                             </div>
+                          )}
+
+                          {/* Toggle Catatan Detail Aktivitas Hari Ini per Pos Pekerjaan */}
+                          {(expandedWorkNoteIds[w.id] || Boolean(w.catatan?.trim())) ? (
+                            <div className="mt-3 flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={w.catatan || ''}
+                                disabled={readOnly || !lockInfo.canEdit}
+                                onChange={(e) =>
+                                  setWorkItems((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, catatan: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                placeholder="Detail aktivitas hari ini (mis. pasang paku & skrup sisi utara)..."
+                                className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+                              />
+                              {!readOnly && lockInfo.canEdit && !w.catatan?.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedWorkNoteIds((prev) => ({ ...prev, [w.id]: false }))
+                                  }
+                                  className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-700/60 cursor-pointer"
+                                >
+                                  Tutup
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            !readOnly &&
+                            lockInfo.canEdit && (
+                              <div className="mt-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedWorkNoteIds((prev) => ({ ...prev, [w.id]: true }))
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-blue-400 hover:text-blue-600 dark:border-slate-600 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-400 cursor-pointer"
+                                >
+                                  + Catatan Hari Ini
+                                </button>
+                              </div>
+                            )
                           )}
                         </div>
                       );

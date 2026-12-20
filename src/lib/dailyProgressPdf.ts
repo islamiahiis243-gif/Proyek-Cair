@@ -369,7 +369,7 @@ export async function generateDailyProgressPDF(
           return [
             String(i + 1),
             w.area_zona || '-',
-            `${w.uraian_pekerjaan}${boqCodes ? `\n[BOQ: ${boqCodes}]` : ''}${w.metode_alat ? `\nAlat/Metode: ${w.metode_alat}` : ''}`,
+            `${w.uraian_pekerjaan}${boqCodes ? `\n[BOQ: ${boqCodes}]` : ''}${w.catatan?.trim() ? `\nCatatan: ${w.catatan.trim()}` : ''}${w.metode_alat ? `\nAlat/Metode: ${w.metode_alat}` : ''}`,
             w.target_rencana || '-',
             `${Number(w.realisasi_volume || 0).toLocaleString('id-ID')} ${w.satuan || ''}`.trim(),
             `${Number(w.progress_persen || 0)}%`,
