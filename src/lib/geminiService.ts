@@ -90,7 +90,8 @@ function enforceRolePrivacyGuard(
 }
 
 /**
- * Mendapatkan API Key Gemini dari penyimpanan lokal pengguna atau environment variable
+ * Mendapatkan API Key Gemini murni dari BYOK (Bring Your Own Key) di penyimpanan lokal pengguna.
+ * Tidak membaca env variable agar key developer tidak pernah terbawa ke bundle frontend.
  */
 export function getGeminiApiKey(): string {
   if (memoryApiKey) {
@@ -106,13 +107,7 @@ export function getGeminiApiKey(): string {
     }
   } catch {}
 
-  const env = (import.meta as any)?.env || {};
-  return (
-    env.VITE_GEMINI_API_KEY ||
-    env.GEMINI_API_KEY ||
-    (typeof process !== 'undefined' ? process.env?.GEMINI_API_KEY : '') ||
-    ''
-  ).trim();
+  return '';
 }
 
 /**
